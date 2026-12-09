@@ -47,16 +47,17 @@ class LocalAiClient {
         history: List<ApiMessage>,
         reasoningEffort: String? = null,
         enableTools: Boolean = false,
+        includeWebSearch: Boolean = false,
         onChunk: suspend (text: String, thinking: String) -> Unit
     ): List<ToolCallRequest> = withContext(Dispatchers.IO) {
         val cleanBase = api.baseUrl.trimEnd('/')
         when (api.provider.protocol) {
             ApiProtocol.OPENAI_COMPATIBLE ->
-                streamOpenAiCompatible(cleanBase, api.apiKey, modelId, history, reasoningEffort, enableTools, onChunk)
+                streamOpenAiCompatible(cleanBase, api.apiKey, modelId, history, reasoningEffort, enableTools, includeWebSearch, onChunk)
             ApiProtocol.GEMINI ->
-                streamGemini(cleanBase, api.apiKey, modelId, history, enableTools, onChunk)
+                streamGemini(cleanBase, api.apiKey, modelId, history, enableTools, includeWebSearch, onChunk)
             ApiProtocol.ANTHROPIC ->
-                streamAnthropic(cleanBase, api.apiKey, modelId, history, enableTools, onChunk)
+                streamAnthropic(cleanBase, api.apiKey, modelId, history, enableTools, includeWebSearch, onChunk)
             ApiProtocol.COHERE -> {
                 streamCohere(cleanBase, api.apiKey, modelId, history, onChunk)
                 emptyList()
@@ -98,7 +99,8 @@ class LocalAiClient {
         history: List<ApiMessage>,
         stream: Boolean,
         reasoningEffort: String? = null,
-        enableTools: Boolean = false
+        enableTools: Boolean = false,
+        includeWebSearch: Boolean = false
     ): String {
         val messagesArray = JSONArray().apply {
             history.forEach { msg ->
@@ -148,7 +150,7 @@ class LocalAiClient {
                 put("reasoning_effort", reasoningEffort)
             }
             if (enableTools) {
-                put("tools", ToolExecutor.openAiToolsArray())
+                put("tools", ToolExecutor.openAiToolsArray(includeWebSearch))
             }
         }.toString()
     }
@@ -169,6 +171,7 @@ class LocalAiClient {
         history: List<ApiMessage>,
         reasoningEffort: String?,
         enableTools: Boolean,
+        includeWebSearch: Boolean,
         onChunk: suspend (String, String) -> Unit
     ): List<ToolCallRequest> {
         val headers = buildMap {
@@ -182,7 +185,7 @@ class LocalAiClient {
 
         httpStreamSse(
             "$baseUrl/chat/completions",
-            buildOpenAiPayload(modelId, history, true, reasoningEffort, enableTools),
+            buildOpenAiPayload(modelId, history, true, reasoningEffort, enableTools, includeWebSearch),
             headers
         ) { data ->
             if (data == "[DONE]") return@httpStreamSse
@@ -222,7 +225,7 @@ class LocalAiClient {
         }
     }
 
-    private fun buildGeminiPayload(history: List<ApiMessage>, enableTools: Boolean = false): String {
+    private fun buildGeminiPayload(history: List<ApiMessage>, enableTools: Boolean = false, includeWebSearch: Boolean = false): String {
         val contents = JSONArray().apply {
             history.filter { it.role != "system" }.forEach { msg ->
                 val parts = JSONArray()
@@ -272,7 +275,7 @@ class LocalAiClient {
                 put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys.content))))
             }
             if (enableTools) {
-                put("tools", ToolExecutor.geminiToolsArray())
+                put("tools", ToolExecutor.geminiToolsArray(includeWebSearch))
             }
         }.toString()
     }
@@ -293,12 +296,13 @@ class LocalAiClient {
         modelId: String,
         history: List<ApiMessage>,
         enableTools: Boolean,
+        includeWebSearch: Boolean,
         onChunk: suspend (String, String) -> Unit
     ): List<ToolCallRequest> {
         val calls = mutableListOf<ToolCallRequest>()
         httpStreamSse(
             "$baseUrl/models/$modelId:streamGenerateContent?alt=sse&key=$apiKey",
-            buildGeminiPayload(history, enableTools),
+            buildGeminiPayload(history, enableTools, includeWebSearch),
             mapOf("Content-Type" to "application/json")
         ) { data ->
             val json = JSONObject(data)
@@ -327,7 +331,8 @@ class LocalAiClient {
         modelId: String,
         history: List<ApiMessage>,
         stream: Boolean,
-        enableTools: Boolean = false
+        enableTools: Boolean = false,
+        includeWebSearch: Boolean = false
     ): String {
         val messagesArray = JSONArray().apply {
             history.filter { it.role != "system" }.forEach { msg ->
@@ -389,7 +394,7 @@ class LocalAiClient {
             put("messages", messagesArray)
             val sys = history.firstOrNull { it.role == "system" }
             if (sys != null) put("system", sys.content)
-            if (enableTools) put("tools", ToolExecutor.anthropicToolsArray())
+            if (enableTools) put("tools", ToolExecutor.anthropicToolsArray(includeWebSearch))
         }.toString()
     }
 
@@ -409,6 +414,7 @@ class LocalAiClient {
         modelId: String,
         history: List<ApiMessage>,
         enableTools: Boolean,
+        includeWebSearch: Boolean,
         onChunk: suspend (String, String) -> Unit
     ): List<ToolCallRequest> {
         val headers = mapOf(
@@ -420,7 +426,7 @@ class LocalAiClient {
         val toolNames = mutableMapOf<Int, String>()
         val toolJson = mutableMapOf<Int, StringBuilder>()
 
-        httpStreamSse("$baseUrl/messages", buildAnthropicPayload(modelId, history, true, enableTools), headers) { data ->
+        httpStreamSse("$baseUrl/messages", buildAnthropicPayload(modelId, history, true, enableTools, includeWebSearch), headers) { data ->
             val json = JSONObject(data)
             when (json.optString("type")) {
                 "content_block_start" -> {

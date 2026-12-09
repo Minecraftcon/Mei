@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Environment
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -16,6 +17,7 @@ import com.shado.localai.data.ChatStorage
 import com.shado.localai.data.LocalAiClient
 import com.shado.localai.data.ModelConfig
 import com.shado.localai.data.ToolLogEntry
+import com.shado.localai.data.WebSearchProvider
 import com.shado.localai.tools.ToolDaemon
 import com.shado.localai.tools.ToolExecutor
 import kotlinx.coroutines.CancellationException
@@ -65,6 +67,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var reasoningEffort by mutableStateOf("medium")
     var enableTools by mutableStateOf(true)
 
+    var activeWebSearchProvider by mutableStateOf<WebSearchProvider?>(null)
+        private set
+    val webSearchKeys = mutableStateMapOf<WebSearchProvider, String>()
+
+    fun toggleWebSearchProvider(provider: WebSearchProvider) {
+        activeWebSearchProvider = if (activeWebSearchProvider == provider) null else provider
+        storage.setActiveWebSearchProvider(activeWebSearchProvider)
+    }
+
+    fun saveWebSearchKey(provider: WebSearchProvider, apiKey: String) {
+        val trimmed = apiKey.trim()
+        if (trimmed.isEmpty()) webSearchKeys.remove(provider) else webSearchKeys[provider] = trimmed
+        storage.saveWebSearchKeys(webSearchKeys)
+    }
+
     fun activeReasoningLevels(): List<String> {
         val model = activeModel ?: return emptyList()
         if (!model.reasoningControl) return emptyList()
@@ -105,6 +122,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         apis.addAll(storage.loadApis())
         models.addAll(storage.loadModels())
         activeModelId = storage.getActiveModelId() ?: models.firstOrNull()?.id
+        activeWebSearchProvider = storage.getActiveWebSearchProvider()
+        webSearchKeys.putAll(storage.loadWebSearchKeys())
 
         val storedConvs = storage.loadConversations()
         if (storedConvs.isEmpty()) {
@@ -330,6 +349,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .map { ApiMessage(it.role, it.content, it.imagesBase64) }
             .toMutableList()
 
+        val wsProvider = activeWebSearchProvider
+        val wsKey = wsProvider?.let { webSearchKeys[it].orEmpty() }.orEmpty()
+        val wsReady = useTools && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
+
         val basePrompt = buildString {
             appendLine("Running on Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). To display web or local images inline in chat, use Markdown image syntax: ![description](url_or_path).")
             appendLine("Storage paths:")
@@ -338,7 +361,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             appendLine("- Downloads: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath}")
             appendLine("- Pictures: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}")
             if (useTools) {
-                append("You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message. IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
+                val wsNote = if (wsReady) " Also use web_search for live web lookups." else ""
+                append("You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message.$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
             }
         }.trim()
 
@@ -390,7 +414,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 modelId = model.modelId,
                 history = apiHistory,
                 reasoningEffort = effort,
-                enableTools = useTools && round < 49
+                enableTools = useTools && round < 49,
+                includeWebSearch = wsReady
             ) { textChunk, thinkChunk ->
                 if (thinkChunk.isNotEmpty() && thoughtStartMs == 0L) {
                     thoughtStartMs = android.os.SystemClock.uptimeMillis()
@@ -455,8 +480,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             var finishedByFinal = false
             for (call in toolCalls) {
-                val res = withContext(Dispatchers.IO) { toolExecutor.execute(call) }
-                logs.add(ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput, thinkOffset = accumulatedThinkSb.length))
+                val thinkPos = accumulatedThinkSb.length
+                val searchingIdx = if (call.name == "web_search") {
+                    val q = runCatching {
+                        val o = org.json.JSONObject(call.argumentsJson)
+                        o.optString("query").ifBlank { o.optString("q") }.trim()
+                    }.getOrDefault("")
+                    logs.add(ToolLogEntry("Searching $q", thinkOffset = thinkPos, icon = "globe"))
+                    val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                    if (idx >= 0) {
+                        conv.messages[idx] = conv.messages[idx].copy(
+                            thinking = accumulatedThinkSb.toString().trim(),
+                            toolLogs = logs.toList()
+                        )
+                    }
+                    logs.lastIndex
+                } else -1
+
+                val res = withContext(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey) }
+                val finalEntry = ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput, thinkOffset = thinkPos, icon = res.uiIcon)
+                if (searchingIdx >= 0) logs[searchingIdx] = finalEntry else logs.add(finalEntry)
                 if (res.isFinalMessage && !res.finalText.isNullOrBlank()) {
                     if (accumulatedContentSb.isNotEmpty()) accumulatedContentSb.append("\n\n")
                     accumulatedContentSb.append(res.finalText.trim())

@@ -4,10 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import com.shado.localai.data.WebSearchProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicInteger
 
 data class ToolCallRequest(
@@ -21,6 +25,7 @@ data class ToolExecutionResult(
     val uiLabel: String,
     val uiDetail: String = "",
     val uiOutput: String = "",
+    val uiIcon: String = "terminal",
     val imageBase64: String? = null,
     val isFinalMessage: Boolean = false,
     val finalText: String? = null
@@ -42,13 +47,18 @@ class ToolExecutor(context: Context) {
         return if (f.isAbsolute) f else File(home, p)
     }
 
-    fun execute(call: ToolCallRequest): ToolExecutionResult {
+    fun execute(
+        call: ToolCallRequest,
+        webSearchProvider: WebSearchProvider? = null,
+        webSearchApiKey: String = ""
+    ): ToolExecutionResult {
         val args = runCatching { JSONObject(call.argumentsJson) }.getOrElse { JSONObject() }
         return when (call.name) {
             "read_file" -> execReadFile(args)
             "write_file" -> execWriteFile(args)
             "run_command" -> execRunCommand(args)
             "manage" -> execManage(args)
+            "web_search" -> execWebSearch(args, webSearchProvider, webSearchApiKey)
             "final_message" -> {
                 val msg = args.optString("message").ifBlank { args.optString("text") }
                 ToolExecutionResult(
@@ -204,6 +214,112 @@ class ToolExecutor(context: Context) {
         }
     }
 
+    private fun execWebSearch(
+        args: JSONObject,
+        provider: WebSearchProvider?,
+        apiKey: String
+    ): ToolExecutionResult {
+        val query = args.optString("query").ifBlank { args.optString("q") }.trim()
+        if (query.isBlank()) {
+            return ToolExecutionResult(
+                outputText = "{\"error\":\"Missing search query\"}",
+                uiLabel = "Search failed",
+                uiIcon = "globe"
+            )
+        }
+        if (provider == null) {
+            return ToolExecutionResult(
+                outputText = "{\"error\":\"Web search is disabled in Settings > Services > Web Search\"}",
+                uiLabel = "Search disabled: $query",
+                uiIcon = "globe"
+            )
+        }
+        if (provider.requiresKey && apiKey.isBlank()) {
+            return ToolExecutionResult(
+                outputText = "{\"error\":\"Missing API key for ${provider.displayName}\"}",
+                uiLabel = "Search key missing: $query",
+                uiIcon = "globe"
+            )
+        }
+
+        return runCatching {
+            val encodedQ = URLEncoder.encode(query, "UTF-8")
+            val rawResponse = when (provider) {
+                WebSearchProvider.TINYFISH -> httpRequest(
+                    url = "https://api.search.tinyfish.ai?query=$encodedQ",
+                    method = "GET",
+                    headers = mapOf("X-API-Key" to apiKey, "Accept" to "application/json")
+                )
+                WebSearchProvider.TAVILY -> httpRequest(
+                    url = "https://api.tavily.com/search",
+                    method = "POST",
+                    headers = mapOf("Content-Type" to "application/json"),
+                    body = JSONObject().apply {
+                        put("api_key", apiKey)
+                        put("query", query)
+                        put("max_results", 5)
+                    }.toString()
+                )
+                WebSearchProvider.BRAVE -> httpRequest(
+                    url = "https://api.search.brave.com/res/v1/web/search?q=$encodedQ&count=5",
+                    method = "GET",
+                    headers = mapOf("X-Subscription-Token" to apiKey, "Accept" to "application/json")
+                )
+                WebSearchProvider.SERPER -> httpRequest(
+                    url = "https://google.serper.dev/search",
+                    method = "POST",
+                    headers = mapOf("X-API-Key" to apiKey, "Content-Type" to "application/json"),
+                    body = JSONObject().apply { put("q", query) }.toString()
+                )
+                WebSearchProvider.DUCKDUCKGO -> httpRequest(
+                    url = "https://api.duckduckgo.com/?q=$encodedQ&format=json&no_html=1&skip_disambig=1",
+                    method = "GET",
+                    headers = mapOf("Accept" to "application/json")
+                )
+            }
+            ToolExecutionResult(
+                outputText = rawResponse.take(16000),
+                uiLabel = "Searched $query",
+                uiDetail = "${provider.displayName}: $query",
+                uiOutput = rawResponse.take(2000),
+                uiIcon = "globe"
+            )
+        }.getOrElse { e ->
+            ToolExecutionResult(
+                outputText = "{\"error\":\"${e.message ?: "Search request failed"}\"}",
+                uiLabel = "Search failed: $query",
+                uiDetail = "${provider.displayName}: $query",
+                uiOutput = e.message.orEmpty(),
+                uiIcon = "globe"
+            )
+        }
+    }
+
+    private fun httpRequest(
+        url: String,
+        method: String,
+        headers: Map<String, String> = emptyMap(),
+        body: String? = null
+    ): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 15000
+            readTimeout = 20000
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            if (body != null) {
+                doOutput = true
+                outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) {
+            throw IllegalStateException("HTTP $code: ${text.take(400)}")
+        }
+        return text
+    }
+
     private fun encodeImageFile(file: File): String? = runCatching {
         val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return null
         val maxDim = 1024
@@ -217,7 +333,7 @@ class ToolExecutor(context: Context) {
     }.getOrNull()
 
     companion object {
-        fun openAiToolsArray(): JSONArray = JSONArray().apply {
+        fun openAiToolsArray(includeWebSearch: Boolean = false): JSONArray = JSONArray().apply {
             put(tool("read_file", "Read a text file (with optional 1-based start_line/end_line) or an image file inside the workspace.", obj(
                 "path" to prop("string", "File path relative to home or absolute"),
                 "start_line" to prop("integer", "1-based start line (optional)"),
@@ -243,23 +359,29 @@ class ToolExecutor(context: Context) {
                 "input" to prop("string", "Input text or control key for send_input")
             ), listOf("action", "id")))
 
+            if (includeWebSearch) {
+                put(tool("web_search", "Search the web for up-to-date information.", obj(
+                    "query" to prop("string", "Search query")
+                ), listOf("query")))
+            }
+
             put(tool("final_message", "Deliver the final response to the user and end tool execution.", obj(
                 "message" to prop("string", "Final response text")
             ), listOf("message")))
         }
 
-        fun geminiToolsArray(): JSONArray {
+        fun geminiToolsArray(includeWebSearch: Boolean = false): JSONArray {
             val decls = JSONArray()
-            val openAi = openAiToolsArray()
+            val openAi = openAiToolsArray(includeWebSearch)
             for (i in 0 until openAi.length()) {
                 decls.put(openAi.getJSONObject(i).getJSONObject("function"))
             }
             return JSONArray().put(JSONObject().put("functionDeclarations", decls))
         }
 
-        fun anthropicToolsArray(): JSONArray {
+        fun anthropicToolsArray(includeWebSearch: Boolean = false): JSONArray {
             val arr = JSONArray()
-            val openAi = openAiToolsArray()
+            val openAi = openAiToolsArray(includeWebSearch)
             for (i in 0 until openAi.length()) {
                 val fn = openAi.getJSONObject(i).getJSONObject("function")
                 arr.put(JSONObject().apply {

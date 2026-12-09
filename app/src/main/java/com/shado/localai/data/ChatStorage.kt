@@ -52,11 +52,24 @@ data class ModelConfig(
     val customReasoningLevels: String = ""
 )
 
+enum class WebSearchProvider(
+    val displayName: String,
+    val requiresKey: Boolean,
+    val hint: String
+) {
+    TINYFISH("TinyFish Web Search", true, "api.search.tinyfish.ai"),
+    TAVILY("Tavily Search", true, "api.tavily.com"),
+    BRAVE("Brave Search", true, "api.search.brave.com"),
+    SERPER("Serper (Google)", true, "google.serper.dev"),
+    DUCKDUCKGO("DuckDuckGo", false, "No API key required")
+}
+
 data class ToolLogEntry(
     val label: String,
     val detail: String = "",
     val output: String = "",
-    val thinkOffset: Int = -1
+    val thinkOffset: Int = -1,
+    val icon: String = "terminal"
 )
 
 data class ChatMessage(
@@ -171,6 +184,48 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
         val cv = ContentValues().apply {
             put("k", "active_model_id")
             put("v", modelId.toString())
+        }
+        writableDatabase.insertWithOnConflict("prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getActiveWebSearchProvider(): WebSearchProvider? {
+        val c = readableDatabase.rawQuery("SELECT v FROM prefs WHERE k = 'web_search_provider'", null)
+        val raw = c.use { if (it.moveToFirst()) it.getString(0) else "" }
+        if (raw.isBlank()) return null
+        return runCatching { WebSearchProvider.valueOf(raw) }.getOrNull()
+    }
+
+    fun setActiveWebSearchProvider(provider: WebSearchProvider?) {
+        val cv = ContentValues().apply {
+            put("k", "web_search_provider")
+            put("v", provider?.name ?: "")
+        }
+        writableDatabase.insertWithOnConflict("prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun loadWebSearchKeys(): Map<WebSearchProvider, String> {
+        val c = readableDatabase.rawQuery("SELECT v FROM prefs WHERE k = 'web_search_keys'", null)
+        val raw = c.use { if (it.moveToFirst()) it.getString(0) else "{}" }
+        val out = mutableMapOf<WebSearchProvider, String>()
+        runCatching {
+            val obj = org.json.JSONObject(raw)
+            WebSearchProvider.entries.forEach { p ->
+                val k = obj.optString(p.name)
+                if (k.isNotBlank()) out[p] = k
+            }
+        }
+        return out
+    }
+
+    fun saveWebSearchKeys(keys: Map<WebSearchProvider, String>) {
+        val obj = org.json.JSONObject().apply {
+            keys.forEach { (p, k) ->
+                if (k.isNotBlank()) put(p.name, k)
+            }
+        }
+        val cv = ContentValues().apply {
+            put("k", "web_search_keys")
+            put("v", obj.toString())
         }
         writableDatabase.insertWithOnConflict("prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -305,7 +360,8 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                             label = o.optString("label"),
                             detail = o.optString("detail"),
                             output = o.optString("output"),
-                            thinkOffset = o.optInt("thinkOffset", -1)
+                            thinkOffset = o.optInt("thinkOffset", -1),
+                            icon = o.optString("icon", "terminal")
                         )
                     }
                 }.getOrElse { emptyList() }
@@ -339,6 +395,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                             put("detail", entry.detail)
                             put("output", entry.output)
                             put("thinkOffset", entry.thinkOffset)
+                            put("icon", entry.icon)
                         })
                     }
                 }

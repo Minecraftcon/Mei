@@ -50,21 +50,30 @@ import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Cpu
+import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Key
+import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.Volume2
 import com.shado.localai.data.ApiConfig
 import com.shado.localai.data.BuiltInProvider
 import com.shado.localai.data.ModelConfig
+import com.shado.localai.data.WebSearchProvider
 
 private enum class SettingsPage {
     MAIN,
     API_MANAGEMENT,
     MODELS,
-    API_EDITOR
+    API_EDITOR,
+    SERVICES,
+    WEB_SEARCH,
+    NEURAL_VOICE,
+    TEXT_TO_SPEECH
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,11 +88,16 @@ fun SettingsScreen(
     var showAddModelForApi by remember { mutableStateOf<ApiConfig?>(null) }
     var editingModel by remember { mutableStateOf<ModelConfig?>(null) }
     var modelSearch by remember { mutableStateOf("") }
+    var editingWebSearchProvider by remember { mutableStateOf<WebSearchProvider?>(null) }
 
     fun handleBack() {
         when (page) {
             SettingsPage.MAIN -> onBack()
             SettingsPage.API_MANAGEMENT -> page = SettingsPage.MAIN
+            SettingsPage.SERVICES -> page = SettingsPage.MAIN
+            SettingsPage.WEB_SEARCH,
+            SettingsPage.NEURAL_VOICE,
+            SettingsPage.TEXT_TO_SPEECH -> page = SettingsPage.SERVICES
             SettingsPage.API_EDITOR -> {
                 editingApi = null
                 page = SettingsPage.API_MANAGEMENT
@@ -121,6 +135,10 @@ fun SettingsScreen(
                             SettingsPage.API_MANAGEMENT -> "API Management"
                             SettingsPage.API_EDITOR -> if (editingApi == null) "Add API" else "Edit API"
                             SettingsPage.MODELS -> selectedApiForModels?.name ?: "Models"
+                            SettingsPage.SERVICES -> "Services"
+                            SettingsPage.WEB_SEARCH -> "Web Search"
+                            SettingsPage.NEURAL_VOICE -> "Neural Voice"
+                            SettingsPage.TEXT_TO_SPEECH -> "Text To Speech"
                         },
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -142,6 +160,10 @@ fun SettingsScreen(
                 val forward = when {
                     targetState.first == SettingsPage.MAIN -> false
                     initialState.first == SettingsPage.MAIN -> true
+                    targetState.first == SettingsPage.SERVICES &&
+                        initialState.first in setOf(SettingsPage.WEB_SEARCH, SettingsPage.NEURAL_VOICE, SettingsPage.TEXT_TO_SPEECH) -> false
+                    initialState.first == SettingsPage.SERVICES &&
+                        targetState.first in setOf(SettingsPage.WEB_SEARCH, SettingsPage.NEURAL_VOICE, SettingsPage.TEXT_TO_SPEECH) -> true
                     targetState.first == SettingsPage.API_EDITOR -> true
                     initialState.first == SettingsPage.API_EDITOR -> false
                     targetState.second != null && initialState.second == null -> true
@@ -163,6 +185,7 @@ fun SettingsScreen(
                 SettingsPage.MAIN -> {
                     val apiCount = viewModel.apis.size
                     val activeModelName = viewModel.activeModel?.displayName ?: "None selected"
+                    val activeSearchName = viewModel.activeWebSearchProvider?.displayName
 
                     SettingsRow(
                         icon = Lucide.Key,
@@ -175,6 +198,12 @@ fun SettingsScreen(
                         title = "Models",
                         subtitle = "Active: $activeModelName",
                         onClick = { page = SettingsPage.MODELS }
+                    )
+                    SettingsRow(
+                        icon = Lucide.Layers,
+                        title = "Services",
+                        subtitle = if (activeSearchName != null) "Web Search: $activeSearchName" else "Voice, TTS & Web Search",
+                        onClick = { page = SettingsPage.SERVICES }
                     )
                 }
 
@@ -407,9 +436,130 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                SettingsPage.SERVICES -> {
+                    val activeSearch = viewModel.activeWebSearchProvider?.displayName ?: "Disabled"
+                    SettingsRow(
+                        icon = Lucide.Mic,
+                        title = "Neural Voice",
+                        subtitle = "Coming soon",
+                        onClick = { page = SettingsPage.NEURAL_VOICE }
+                    )
+                    SettingsRow(
+                        icon = Lucide.Volume2,
+                        title = "Text To Speech",
+                        subtitle = "Coming soon",
+                        onClick = { page = SettingsPage.TEXT_TO_SPEECH }
+                    )
+                    SettingsRow(
+                        icon = Lucide.Globe,
+                        title = "Web Search",
+                        subtitle = "Active: $activeSearch",
+                        onClick = { page = SettingsPage.WEB_SEARCH }
+                    )
+                }
+
+                SettingsPage.WEB_SEARCH -> {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(WebSearchProvider.entries, key = { it.name }) { provider ->
+                            val isEnabled = viewModel.activeWebSearchProvider == provider
+                            val savedKey = viewModel.webSearchKeys[provider].orEmpty()
+                            val sub = when {
+                                !provider.requiresKey -> provider.hint
+                                savedKey.isNotBlank() -> "${provider.hint} • ••••${savedKey.takeLast(4)}"
+                                else -> "${provider.hint} • Tap to set API key"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = provider.requiresKey) {
+                                        editingWebSearchProvider = provider
+                                    }
+                                    .padding(vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text(
+                                        text = provider.displayName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = Color(0xFFE3E3E3)
+                                    )
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF8E918F)
+                                    )
+                                }
+                                Switch(
+                                    checked = isEnabled,
+                                    onCheckedChange = {
+                                        if (provider.requiresKey && savedKey.isBlank() && !isEnabled) {
+                                            editingWebSearchProvider = provider
+                                        }
+                                        viewModel.toggleWebSearchProvider(provider)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFFA8C7FA),
+                                        checkedTrackColor = Color(0xFF1B3A6B)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingsPage.NEURAL_VOICE -> {
+                    Text(
+                        text = "Neural Voice service configuration will appear here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF8E918F),
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                }
+
+                SettingsPage.TEXT_TO_SPEECH -> {
+                    Text(
+                        text = "Text To Speech service configuration will appear here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF8E918F),
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                }
             }
             }
         }
+    }
+
+    editingWebSearchProvider?.let { provider ->
+        var keyInput by remember(provider) { mutableStateOf(viewModel.webSearchKeys[provider].orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { editingWebSearchProvider = null },
+            containerColor = Color(0xFF121315),
+            title = { Text(provider.displayName, color = Color(0xFFE3E3E3)) },
+            text = {
+                OutlinedTextField(
+                    value = keyInput,
+                    onValueChange = { keyInput = it },
+                    label = { Text("API Key") },
+                    placeholder = { Text(provider.hint, color = Color(0xFF6E7175)) },
+                    singleLine = true,
+                    colors = minimalFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.saveWebSearchKey(provider, keyInput)
+                    editingWebSearchProvider = null
+                }) { Text("Save", color = Color(0xFFA8C7FA)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingWebSearchProvider = null }) {
+                    Text("Cancel", color = Color(0xFF8E918F))
+                }
+            }
+        )
     }
 
     showAddModelForApi?.let { api ->

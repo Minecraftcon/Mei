@@ -110,6 +110,7 @@ import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.GitFork
+import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Menu
 import com.composables.icons.lucide.MessageSquare
@@ -1396,7 +1397,7 @@ private fun ReasoningBuffer(
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     Icon(
-                                        Lucide.Terminal,
+                                        if (entry.icon == "globe") Lucide.Globe else Lucide.Terminal,
                                         contentDescription = null,
                                         tint = Color(0xFFA8C7FA),
                                         modifier = Modifier
