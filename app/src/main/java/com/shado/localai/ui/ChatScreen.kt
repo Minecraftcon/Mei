@@ -10,9 +10,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
@@ -75,6 +79,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Copy
+import com.composables.icons.lucide.GitFork
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Menu
 import com.composables.icons.lucide.MessageSquare
@@ -102,13 +107,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shado.localai.data.ChatMessage
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(viewModel: ChatViewModel) {
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var expandedMessageId by remember { mutableStateOf<Long?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var menuForConvId by remember { mutableStateOf<Long?>(null) }
+    var renamingConv by remember { mutableStateOf<Conversation?>(null) }
     val attachedImages = remember { mutableStateListOf<Pair<String, ImageBitmap>>() }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -242,13 +249,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             itemsIndexed(savedChats, key = { _, conv -> conv.id }) { index, conv ->
                                 val selected = conv.id == viewModel.activeConversationId
                                 val itemShift = (1f - drawerProgress) * -(18f + index.coerceAtMost(6) * 8f)
-                                Surface(
-                                    onClick = {
-                                        viewModel.selectConversation(conv.id)
-                                        scope.launch { drawerState.close() }
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (selected) Color(0xFF171A21) else Color.Transparent,
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .graphicsLayer {
@@ -256,38 +257,80 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             alpha = drawerProgress
                                         }
                                 ) {
-                                    Row(
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) Color(0xFF171A21) else Color.Transparent,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .combinedClickable(
+                                                onClick = {
+                                                    viewModel.selectConversation(conv.id)
+                                                    scope.launch { drawerState.close() }
+                                                },
+                                                onLongClick = { menuForConvId = conv.id }
+                                            )
                                     ) {
-                                        Icon(
-                                            Lucide.MessageSquare,
-                                            contentDescription = null,
-                                            tint = if (selected) Color(0xFFA8C7FA) else Color(0xFF6E7175),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Text(
-                                            text = conv.title,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = if (selected) Color(0xFFE3E3E3) else Color(0xFFBDC1C6),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(
-                                            onClick = { viewModel.deleteConversation(conv.id) },
-                                            modifier = Modifier.size(28.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Icon(
-                                                Lucide.X,
-                                                contentDescription = "Delete chat",
-                                                tint = Color(0xFF5A5D63),
-                                                modifier = Modifier.size(14.dp)
+                                                Lucide.MessageSquare,
+                                                contentDescription = null,
+                                                tint = if (selected) Color(0xFFA8C7FA) else Color(0xFF6E7175),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = conv.title,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = if (selected) Color(0xFFE3E3E3) else Color(0xFFBDC1C6),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = Modifier.weight(1f)
                                             )
                                         }
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = menuForConvId == conv.id,
+                                        onDismissRequest = { menuForConvId = null },
+                                        containerColor = Color(0xFF14161B)
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Rename", color = Color(0xFFE3E3E3)) },
+                                            leadingIcon = {
+                                                Icon(Lucide.Pencil, contentDescription = null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(16.dp))
+                                            },
+                                            onClick = {
+                                                menuForConvId = null
+                                                renamingConv = conv
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Fork", color = Color(0xFFE3E3E3)) },
+                                            leadingIcon = {
+                                                Icon(Lucide.GitFork, contentDescription = null, tint = Color(0xFFA8C7FA), modifier = Modifier.size(16.dp))
+                                            },
+                                            onClick = {
+                                                menuForConvId = null
+                                                viewModel.forkConversation(conv.id)
+                                                scope.launch { drawerState.close() }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                            leadingIcon = {
+                                                Icon(Lucide.Trash2, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                            },
+                                            onClick = {
+                                                menuForConvId = null
+                                                viewModel.deleteConversation(conv.id)
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -622,7 +665,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     editingMessage?.let { msg ->
         var draft by remember(msg.id) { mutableStateOf(msg.content) }
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             containerColor = Color(0xFF121316),
             onDismissRequest = { editingMessage = null },
             title = { Text("Edit Message", color = Color(0xFFE3E3E3)) },
@@ -652,6 +695,44 @@ fun ChatScreen(viewModel: ChatViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { editingMessage = null }) {
+                    Text("Cancel", color = Color(0xFF8E918F))
+                }
+            }
+        )
+    }
+
+    renamingConv?.let { conv ->
+        var titleDraft by remember(conv.id) { mutableStateOf(conv.title) }
+        AlertDialog(
+            containerColor = Color(0xFF121316),
+            onDismissRequest = { renamingConv = null },
+            title = { Text("Rename Chat", color = Color(0xFFE3E3E3)) },
+            text = {
+                OutlinedTextField(
+                    value = titleDraft,
+                    onValueChange = { titleDraft = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color(0xFFE3E3E3),
+                        unfocusedTextColor = Color(0xFFE3E3E3),
+                        focusedBorderColor = Color(0xFF3A4254),
+                        unfocusedBorderColor = Color(0xFF232426)
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.renameConversation(conv.id, titleDraft)
+                        renamingConv = null
+                    }
+                ) {
+                    Text("Save", color = Color(0xFFA8C7FA))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingConv = null }) {
                     Text("Cancel", color = Color(0xFF8E918F))
                 }
             }

@@ -123,6 +123,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun renameConversation(id: Long, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        val idx = conversations.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            val updated = conversations[idx].copy(title = trimmed.take(40))
+            conversations[idx] = updated
+            storage.upsertConversation(id, updated.title)
+        }
+    }
+
+    fun forkConversation(id: Long) {
+        if (isGenerating) return
+        val source = conversations.firstOrNull { it.id == id } ?: return
+        val newId = System.nanoTime()
+        val forkedTitle = "${source.title.take(32)} (Fork)"
+        val copiedMessages = mutableStateListOf<ChatMessage>().apply {
+            source.messages.forEachIndexed { idx, msg ->
+                add(msg.copy(id = newId + idx + 1))
+            }
+        }
+        val forked = Conversation(id = newId, title = forkedTitle, messages = copiedMessages)
+        conversations.add(0, forked)
+        activeConversationId = newId
+        storage.upsertConversation(newId, forkedTitle)
+        storage.replaceMessages(newId, copiedMessages)
+    }
+
     fun saveApi(api: ApiConfig) {
         storage.saveApi(api)
         val idx = apis.indexOfFirst { it.id == api.id }
