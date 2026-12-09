@@ -370,7 +370,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 IconButton(
                                     onClick = { imagePicker.launch("image/*") },
                                     modifier = Modifier
-                                        .padding(bottom = 4.dp)
+                                        .padding(bottom = 8.dp)
                                         .size(40.dp)
                                 ) {
                                     Icon(
@@ -425,7 +425,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     disabledContentColor = Color(0xFF6E7175)
                                 ),
                                 modifier = Modifier
-                                    .padding(bottom = 2.dp)
+                                    .padding(bottom = 6.dp)
                                     .size(44.dp)
                             ) {
                                 if (viewModel.isGenerating) {
