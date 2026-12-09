@@ -307,7 +307,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (textChunk.isNotEmpty()) rawContentSb.append(textChunk)
             if (thinkChunk.isNotEmpty()) explicitThinkSb.append(thinkChunk)
             val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastFlush >= 120L) {
+            if (now - lastFlush >= 150L) {
                 lastFlush = now
                 val (cSnap, tSnap) = splitThinkTags()
                 withContext(Dispatchers.Main) {

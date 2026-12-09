@@ -908,10 +908,10 @@ private fun ThinkingIndicator(
 ) {
     val transition = rememberInfiniteTransition(label = "thinkingShimmer")
     val shimmerX by transition.animateFloat(
-        initialValue = -150f,
-        targetValue = 450f,
+        initialValue = -180f,
+        targetValue = 420f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            animation = tween(durationMillis = 2800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "shimmerX"
@@ -954,9 +954,17 @@ private fun ReasoningBuffer(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val displayText = remember(thinking, autoScroll) {
+        if (autoScroll && thinking.length > 1200) {
+            "…" + thinking.takeLast(1200)
+        } else {
+            thinking
+        }
+    }
+
     if (autoScroll) {
-        LaunchedEffect(thinking.length) {
-            scrollState.animateScrollTo(scrollState.maxValue)
+        LaunchedEffect(scrollState.maxValue) {
+            scrollState.scrollTo(scrollState.maxValue)
         }
     }
 
@@ -973,12 +981,40 @@ private fun ReasoningBuffer(
                 )
             }
             .padding(start = 14.dp)
-            .verticalScroll(scrollState)
     ) {
-        Text(
-            text = thinking,
-            style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFF8E918F)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(vertical = 10.dp)
+        ) {
+            Text(
+                text = displayText,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF8E918F)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(16.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF000000), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(16.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color(0xFF000000))
+                    )
+                )
         )
     }
 }
@@ -990,7 +1026,7 @@ private fun ThreeDotsCrossingLoader(modifier: Modifier = Modifier) {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3900, easing = LinearEasing),
+            animation = tween(durationMillis = 7200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "u"
