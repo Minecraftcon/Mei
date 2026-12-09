@@ -134,6 +134,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -177,12 +179,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     var stickToBottom by remember { mutableStateOf(true) }
 
-    LaunchedEffect(listState.isScrollInProgress, listState.canScrollForward) {
-        if (listState.isScrollInProgress && listState.canScrollForward) {
-            stickToBottom = false
-        } else if (!listState.canScrollForward) {
-            stickToBottom = true
-        }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
+            .distinctUntilChanged()
+            .collect { (scrolling, canFwd) ->
+                if (scrolling && canFwd) {
+                    stickToBottom = false
+                } else if (!canFwd) {
+                    stickToBottom = true
+                }
+            }
     }
 
     LaunchedEffect(viewModel.messages.size) {
