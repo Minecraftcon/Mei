@@ -69,6 +69,8 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -94,6 +96,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.GitFork
 import com.composables.icons.lucide.Lucide
@@ -128,6 +132,7 @@ import com.shado.localai.data.ChatMessage
 fun ChatScreen(viewModel: ChatViewModel) {
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    var showModelMenu by remember { mutableStateOf(false) }
     var expandedMessageId by remember { mutableStateOf<Long?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var menuForConvId by remember { mutableStateOf<Long?>(null) }
@@ -463,16 +468,134 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         }
                     },
                     title = {
+                        val activeApi = viewModel.activeApi
                         val shortModel = (viewModel.activeModel?.displayName ?: "No model")
                             .substringAfterLast('/')
-                        Text(
-                            text = shortModel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF8E918F),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 180.dp)
+                        val chevronRotation by animateFloatAsState(
+                            targetValue = if (showModelMenu) 180f else 0f,
+                            label = "chevronRot"
                         )
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showModelMenu = !showModelMenu }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = shortModel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF8E918F),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 180.dp)
+                                )
+                                Icon(
+                                    Lucide.ChevronDown,
+                                    contentDescription = "Select model",
+                                    tint = Color(0xFF8E918F),
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .graphicsLayer { rotationZ = chevronRotation }
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = showModelMenu,
+                                onDismissRequest = { showModelMenu = false },
+                                containerColor = Color(0xFF121316),
+                                modifier = Modifier.widthIn(min = 220.dp, max = 270.dp)
+                            ) {
+                                val providerModels = activeApi?.let { api ->
+                                    viewModel.models.filter { it.apiId == api.id }
+                                } ?: viewModel.models
+
+                                Text(
+                                    text = activeApi?.name ?: "No Provider",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF8E918F),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                                HorizontalDivider(color = Color(0xFF232426))
+
+                                if (providerModels.isEmpty()) {
+                                    Text(
+                                        text = "No models saved",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF5A5D63),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                    )
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 132.dp) // 3 models max visible, scrollable
+                                            .verticalScroll(rememberScrollState())
+                                    ) {
+                                        providerModels.forEach { m ->
+                                            val isSelected = m.id == viewModel.activeModelId
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        viewModel.selectModel(m.id)
+                                                        showModelMenu = false
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = m.displayName.substringAfterLast('/'),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = if (isSelected) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (isSelected) {
+                                                    Icon(
+                                                        Lucide.Check,
+                                                        contentDescription = "Active",
+                                                        tint = Color(0xFFA8C7FA),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = Color(0xFF232426))
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.enableReasoning = !viewModel.enableReasoning }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Reasoning",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFE3E3E3)
+                                    )
+                                    Switch(
+                                        checked = viewModel.enableReasoning,
+                                        onCheckedChange = { viewModel.enableReasoning = it },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color(0xFFA8C7FA),
+                                            checkedTrackColor = Color(0xFF1B3A6B),
+                                            uncheckedThumbColor = Color(0xFF8E918F),
+                                            uncheckedTrackColor = Color(0xFF232426)
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
                 )
             }
@@ -856,14 +979,22 @@ private fun MessageBubble(
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             )
         } else if (isStreaming && message.content.isEmpty()) {
-            ThinkingIndicator(
-                thinking = message.thinking,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-            )
+            if (viewModel.enableReasoning) {
+                ThinkingIndicator(
+                    thinking = message.thinking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+            } else {
+                ThreeDotsCrossingLoader(
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .size(28.dp)
+                )
+            }
         } else {
-            if (message.thinking.isNotBlank()) {
+            if (viewModel.enableReasoning && message.thinking.isNotBlank()) {
                 var showThought by remember(message.id) { mutableStateOf(false) }
                 Column(
                     modifier = Modifier

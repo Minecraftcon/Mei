@@ -54,6 +54,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var streamingMessageId by mutableStateOf<Long?>(null)
         private set
+    var enableReasoning by mutableStateOf(true)
 
     private var generationJob: Job? = null
 
