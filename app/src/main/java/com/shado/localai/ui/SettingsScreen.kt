@@ -72,6 +72,7 @@ private enum class SettingsPage {
     API_EDITOR,
     SERVICES,
     WEB_SEARCH,
+    WEB_SEARCH_KEYS,
     NEURAL_VOICE,
     TEXT_TO_SPEECH
 }
@@ -98,6 +99,7 @@ fun SettingsScreen(
             SettingsPage.WEB_SEARCH,
             SettingsPage.NEURAL_VOICE,
             SettingsPage.TEXT_TO_SPEECH -> page = SettingsPage.SERVICES
+            SettingsPage.WEB_SEARCH_KEYS -> page = SettingsPage.WEB_SEARCH
             SettingsPage.API_EDITOR -> {
                 editingApi = null
                 page = SettingsPage.API_MANAGEMENT
@@ -137,6 +139,7 @@ fun SettingsScreen(
                             SettingsPage.MODELS -> selectedApiForModels?.name ?: "Models"
                             SettingsPage.SERVICES -> "Services"
                             SettingsPage.WEB_SEARCH -> "Web Search"
+                            SettingsPage.WEB_SEARCH_KEYS -> "Keys"
                             SettingsPage.NEURAL_VOICE -> "Neural Voice"
                             SettingsPage.TEXT_TO_SPEECH -> "Text To Speech"
                         },
@@ -164,6 +167,8 @@ fun SettingsScreen(
                         initialState.first in setOf(SettingsPage.WEB_SEARCH, SettingsPage.NEURAL_VOICE, SettingsPage.TEXT_TO_SPEECH) -> false
                     initialState.first == SettingsPage.SERVICES &&
                         targetState.first in setOf(SettingsPage.WEB_SEARCH, SettingsPage.NEURAL_VOICE, SettingsPage.TEXT_TO_SPEECH) -> true
+                    targetState.first == SettingsPage.WEB_SEARCH && initialState.first == SettingsPage.WEB_SEARCH_KEYS -> false
+                    initialState.first == SettingsPage.WEB_SEARCH && targetState.first == SettingsPage.WEB_SEARCH_KEYS -> true
                     targetState.first == SettingsPage.API_EDITOR -> true
                     initialState.first == SettingsPage.API_EDITOR -> false
                     targetState.second != null && initialState.second == null -> true
@@ -466,14 +471,17 @@ fun SettingsScreen(
                             val savedKey = viewModel.webSearchKeys[provider].orEmpty()
                             val sub = when {
                                 !provider.requiresKey -> provider.hint
-                                savedKey.isNotBlank() -> "${provider.hint} • ••••${savedKey.takeLast(4)}"
-                                else -> "${provider.hint} • Tap to set API key"
+                                savedKey.isNotBlank() -> "${provider.hint} • Key configured"
+                                else -> "${provider.hint} • Missing key"
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = provider.requiresKey) {
-                                        editingWebSearchProvider = provider
+                                    .clickable {
+                                        if (provider.requiresKey && savedKey.isBlank() && !isEnabled) {
+                                            editingWebSearchProvider = provider
+                                        }
+                                        viewModel.toggleWebSearchProvider(provider)
                                     }
                                     .padding(vertical = 14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -503,6 +511,55 @@ fun SettingsScreen(
                                         checkedThumbColor = Color(0xFFA8C7FA),
                                         checkedTrackColor = Color(0xFF1B3A6B)
                                     )
+                                )
+                            }
+                        }
+
+                        item {
+                            val configuredCount = WebSearchProvider.entries.count {
+                                it.requiresKey && !viewModel.webSearchKeys[it].isNullOrBlank()
+                            }
+                            SettingsRow(
+                                icon = Lucide.Key,
+                                title = "Keys",
+                                subtitle = if (configuredCount == 0) "Configure search API keys" else "$configuredCount key${if (configuredCount == 1) "" else "s"} configured",
+                                onClick = { page = SettingsPage.WEB_SEARCH_KEYS }
+                            )
+                        }
+                    }
+                }
+
+                SettingsPage.WEB_SEARCH_KEYS -> {
+                    val keyProviders = remember { WebSearchProvider.entries.filter { it.requiresKey } }
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(keyProviders, key = { it.name }) { provider ->
+                            val savedKey = viewModel.webSearchKeys[provider].orEmpty()
+                            val masked = if (savedKey.length > 4) "••••${savedKey.takeLast(4)}" else if (savedKey.isBlank()) "Not set" else "••••"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { editingWebSearchProvider = provider }
+                                    .padding(vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = provider.displayName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = Color(0xFFE3E3E3)
+                                    )
+                                    Text(
+                                        text = masked,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF8E918F)
+                                    )
+                                }
+                                Icon(
+                                    Lucide.ChevronRight,
+                                    contentDescription = null,
+                                    tint = Color(0xFF6E7175),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
