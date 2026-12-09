@@ -24,7 +24,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -112,6 +111,7 @@ import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Copy
+import com.composables.icons.lucide.CornerDownRight
 import com.composables.icons.lucide.GitFork
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Lucide
@@ -1259,16 +1259,25 @@ private fun MessageBubble(
                 message.followups.forEach { prompt ->
                     Surface(
                         onClick = { onFollowupClick(prompt) },
-                        shape = CircleShape,
-                        color = Color(0xFF16171A),
-                        border = BorderStroke(1.dp, Color(0xFF282A2E))
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF1E1F20)
                     ) {
-                        Text(
-                            text = prompt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD6D8DC),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = prompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFE3E3E3)
+                            )
+                            Icon(
+                                Lucide.CornerDownRight,
+                                contentDescription = null,
+                                tint = Color(0xFF8E918F),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
