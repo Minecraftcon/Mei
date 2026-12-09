@@ -4,9 +4,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.text.Spanned
-import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.util.LruCache
 import android.util.TypedValue
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.foundation.BorderStroke
@@ -40,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,9 +151,11 @@ fun MarkdownLatexText(
     markdown: String,
     modifier: Modifier = Modifier,
     isStreaming: Boolean = false,
-    textColor: Int = Color.parseColor("#E3E3E3")
+    textColor: Int = Color.parseColor("#E3E3E3"),
+    onTap: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val currentOnTap = rememberUpdatedState(onTap)
     val markwon = remember(context, isStreaming) {
         MarkwonCache.get(context, textColor, enableLatex = !isStreaming)
     }
@@ -176,7 +181,31 @@ fun MarkdownLatexText(
                                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                                 typeface = Typeface.MONOSPACE
                                 setLineSpacing(0f, 1.25f)
-                                movementMethod = LinkMovementMethod.getInstance()
+                                val tv = this
+                                val detector = GestureDetector(
+                                    ctx,
+                                    object : GestureDetector.SimpleOnGestureListener() {
+                                        override fun onDown(e: MotionEvent): Boolean = true
+                                        override fun onSingleTapUp(e: MotionEvent): Boolean {
+                                            val spanned = tv.text as? Spanned
+                                            val layout = tv.layout
+                                            if (spanned != null && layout != null) {
+                                                val x = (e.x - tv.totalPaddingLeft + tv.scrollX).toInt()
+                                                val y = (e.y - tv.totalPaddingTop + tv.scrollY).toInt()
+                                                val line = layout.getLineForVertical(y)
+                                                val off = layout.getOffsetForHorizontal(line, x.toFloat())
+                                                val links = spanned.getSpans(off, off, ClickableSpan::class.java)
+                                                if (links.isNotEmpty()) {
+                                                    links[0].onClick(tv)
+                                                    return true
+                                                }
+                                            }
+                                            currentOnTap.value?.invoke()
+                                            return true
+                                        }
+                                    }
+                                )
+                                setOnTouchListener { _, event -> detector.onTouchEvent(event) }
                             }
                         },
                         update = { view ->

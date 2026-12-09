@@ -1191,6 +1191,7 @@ private fun MessageBubble(
             MarkdownLatexText(
                 markdown = message.content,
                 isStreaming = isStreaming,
+                onTap = onToggle,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp)
