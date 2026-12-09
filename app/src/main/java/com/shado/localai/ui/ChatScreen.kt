@@ -173,7 +173,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val lastMsg = viewModel.messages.lastOrNull()
     LaunchedEffect(lastMsg?.thinking?.length, lastMsg?.content?.length) {
         if (viewModel.messages.isNotEmpty() && viewModel.isGenerating && stickToBottom && !listState.isScrollInProgress) {
-            listState.animateScrollToItem(viewModel.messages.lastIndex, scrollOffset = 100_000)
+            listState.scrollToItem(viewModel.messages.lastIndex, scrollOffset = 100_000)
         }
     }
 
@@ -879,6 +879,7 @@ private fun MessageBubble(
             }
             MarkdownLatexText(
                 markdown = message.content,
+                isStreaming = isStreaming,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp)

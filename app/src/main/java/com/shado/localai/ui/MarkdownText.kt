@@ -48,41 +48,52 @@ private sealed class MdSegment {
 
 private object MarkwonCache {
     @Volatile
-    private var instance: Markwon? = null
+    private var fullInstance: Markwon? = null
+    @Volatile
+    private var proseInstance: Markwon? = null
 
-    fun get(context: android.content.Context, textColor: Int): Markwon {
-        return instance ?: synchronized(this) {
-            instance ?: run {
-                val appCtx = context.applicationContext
-                val textSizePx = TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP,
-                    16f,
-                    appCtx.resources.displayMetrics
-                )
-                Markwon.builder(appCtx)
-                    .usePlugin(MarkwonInlineParserPlugin.create())
-                    .usePlugin(StrikethroughPlugin.create())
-                    .usePlugin(
-                        JLatexMathPlugin.create(textSizePx) { builder ->
-                            builder.inlinesEnabled(true)
-                            builder.blocksEnabled(true)
-                            builder.theme().textColor(textColor)
-                        }
-                    )
-                    .usePlugin(object : AbstractMarkwonPlugin() {
-                        override fun configureTheme(builder: MarkwonTheme.Builder) {
-                            builder
-                                .codeTextColor(Color.parseColor("#A8C7FA"))
-                                .codeBackgroundColor(Color.parseColor("#1E1F20"))
-                                .codeTypeface(Typeface.MONOSPACE)
-                                .blockQuoteColor(Color.parseColor("#3A4254"))
-                                .linkColor(Color.parseColor("#A8C7FA"))
-                        }
-                    })
-                    .build()
-                    .also { instance = it }
+    fun get(context: android.content.Context, textColor: Int, enableLatex: Boolean): Markwon {
+        if (enableLatex) {
+            return fullInstance ?: synchronized(this) {
+                fullInstance ?: build(context, textColor, true).also { fullInstance = it }
             }
         }
+        return proseInstance ?: synchronized(this) {
+            proseInstance ?: build(context, textColor, false).also { proseInstance = it }
+        }
+    }
+
+    private fun build(context: android.content.Context, textColor: Int, enableLatex: Boolean): Markwon {
+        val appCtx = context.applicationContext
+        val textSizePx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            16f,
+            appCtx.resources.displayMetrics
+        )
+        val builder = Markwon.builder(appCtx)
+            .usePlugin(MarkwonInlineParserPlugin.create())
+            .usePlugin(StrikethroughPlugin.create())
+        if (enableLatex) {
+            builder.usePlugin(
+                JLatexMathPlugin.create(textSizePx) { b ->
+                    b.inlinesEnabled(true)
+                    b.blocksEnabled(true)
+                    b.theme().textColor(textColor)
+                }
+            )
+        }
+        return builder
+            .usePlugin(object : AbstractMarkwonPlugin() {
+                override fun configureTheme(b: MarkwonTheme.Builder) {
+                    b
+                        .codeTextColor(Color.parseColor("#A8C7FA"))
+                        .codeBackgroundColor(Color.parseColor("#1E1F20"))
+                        .codeTypeface(Typeface.MONOSPACE)
+                        .blockQuoteColor(Color.parseColor("#3A4254"))
+                        .linkColor(Color.parseColor("#A8C7FA"))
+                }
+            })
+            .build()
     }
 }
 
@@ -90,10 +101,13 @@ private object MarkwonCache {
 fun MarkdownLatexText(
     markdown: String,
     modifier: Modifier = Modifier,
+    isStreaming: Boolean = false,
     textColor: Int = Color.parseColor("#E3E3E3")
 ) {
     val context = LocalContext.current
-    val markwon = remember(context) { MarkwonCache.get(context, textColor) }
+    val markwon = remember(context, isStreaming) {
+        MarkwonCache.get(context, textColor, enableLatex = !isStreaming)
+    }
 
     val segments = remember(markdown) {
         splitMarkdownSegments(normalizeLatexDelimiters(markdown))
@@ -282,9 +296,20 @@ private fun parseTableRows(lines: List<String>): List<List<String>> {
 }
 
 private fun normalizeLatexDelimiters(input: String): String {
-    return input
+    var out = input
         .replace("\\[", "$$")
         .replace("\\]", "$$")
         .replace("\\(", "$$")
         .replace("\\)", "$$")
+    // Convert single $...$ inline LaTeX to $$...$$ (which Markwon JLatexMathPlugin expects)
+    val singleDollarRegex = Regex("(?<!\\$)\\$(?!\\$)([^\\n$]+?)(?<!\\$)\\$(?!\\$)")
+    out = singleDollarRegex.replace(out) { m ->
+        val inner = m.groupValues[1]
+        if (inner.isBlank() || inner.first().isDigit() && !inner.contains('\\') && !inner.contains('^') && !inner.contains('_')) {
+            m.value // keep currency like $5 or $10
+        } else {
+            "$$${inner}$$"
+        }
+    }
+    return out
 }
