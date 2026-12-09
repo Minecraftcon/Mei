@@ -103,6 +103,9 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -111,7 +114,6 @@ import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Copy
-import com.composables.icons.lucide.CornerDownRight
 import com.composables.icons.lucide.GitFork
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Lucide
@@ -1253,14 +1255,17 @@ private fun MessageBubble(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp, start = 4.dp, end = 4.dp),
+                maxItemsInEachRow = 2,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 message.followups.forEach { prompt ->
+                    val isSmall = prompt.length <= 24
                     Surface(
                         onClick = { onFollowupClick(prompt) },
                         shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFF1E1F20)
+                        color = Color(0xFF1E1F20),
+                        modifier = if (isSmall) Modifier.weight(1f) else Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1271,12 +1276,19 @@ private fun MessageBubble(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFE3E3E3)
                             )
-                            Icon(
-                                Lucide.CornerDownRight,
-                                contentDescription = null,
-                                tint = Color(0xFF8E918F),
-                                modifier = Modifier.size(15.dp)
-                            )
+                            Canvas(modifier = Modifier.size(16.dp)) {
+                                val sw = 2.2.dp.toPx()
+                                val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                val p = androidx.compose.ui.graphics.Path().apply {
+                                    moveTo(size.width * 0.2f, size.height * 0.16f)
+                                    lineTo(size.width * 0.2f, size.height * 0.62f)
+                                    lineTo(size.width * 0.82f, size.height * 0.62f)
+                                    moveTo(size.width * 0.58f, size.height * 0.38f)
+                                    lineTo(size.width * 0.82f, size.height * 0.62f)
+                                    lineTo(size.width * 0.58f, size.height * 0.86f)
+                                }
+                                drawPath(p, color = Color(0xFF8E918F), style = stroke)
+                            }
                         }
                     }
                 }
