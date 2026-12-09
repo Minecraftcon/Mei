@@ -59,6 +59,7 @@ data class ChatMessage(
     val isError: Boolean = false,
     val imagesBase64: List<String> = emptyList(),
     val thinking: String = "",
+    val thoughtSeconds: Int = 0,
     val toolLogs: List<String> = emptyList()
 )
 

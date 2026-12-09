@@ -153,11 +153,12 @@ class ToolExecutor(context: Context) {
         val timeoutSec = args.optInt("timeout_seconds", 0).coerceAtLeast(0)
         val jsonStr = ToolDaemon.runCommand(id = id, command = cmd, path = path, waitMs = 5000, timeoutSec = timeoutSec)
         val status = runCatching { JSONObject(jsonStr).optString("status", "running") }.getOrDefault("running")
+        val shortCmd = cmd.trim().replace("\n", " ").take(36)
         val label = when (status) {
-            "ended" -> "Executed ($id)"
-            "waiting_for_input" -> "Waiting for input ($id)"
-            "timed_out" -> "Timed out ($id)"
-            else -> "Executing ($id)"
+            "ended" -> "Executed $shortCmd"
+            "waiting_for_input" -> "Waiting for input: $shortCmd"
+            "timed_out" -> "Timed out: $shortCmd"
+            else -> "Executing $shortCmd"
         }
         return ToolExecutionResult(outputText = jsonStr, uiLabel = label)
     }

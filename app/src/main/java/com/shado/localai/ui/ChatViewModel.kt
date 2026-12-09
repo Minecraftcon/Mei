@@ -343,6 +343,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val logs = mutableListOf<String>()
+        var thoughtStartMs = 0L
+        var totalThoughtMs = 0L
 
         for (round in 0 until 12) {
             val rawContentSb = StringBuilder()
@@ -372,6 +374,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 reasoningEffort = effort,
                 enableTools = useTools
             ) { textChunk, thinkChunk ->
+                if (thinkChunk.isNotEmpty() && thoughtStartMs == 0L) {
+                    thoughtStartMs = android.os.SystemClock.uptimeMillis()
+                }
+                if (textChunk.isNotEmpty() && thoughtStartMs > 0L) {
+                    totalThoughtMs += android.os.SystemClock.uptimeMillis() - thoughtStartMs
+                    thoughtStartMs = 0L
+                }
                 if (textChunk.isNotEmpty()) rawContentSb.append(textChunk)
                 if (thinkChunk.isNotEmpty()) explicitThinkSb.append(thinkChunk)
                 val now = android.os.SystemClock.uptimeMillis()
@@ -387,6 +396,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            if (thoughtStartMs > 0L) {
+                totalThoughtMs += android.os.SystemClock.uptimeMillis() - thoughtStartMs
+                thoughtStartMs = 0L
+            }
+            val thoughtSec = if (totalThoughtMs > 0L) ((totalThoughtMs + 500L) / 1000L).toInt().coerceAtLeast(1) else 0
+
             val (roundContent, roundThinking) = splitThinkTags()
             if (toolCalls.isEmpty()) {
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
@@ -394,6 +409,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     conv.messages[idx] = conv.messages[idx].copy(
                         content = roundContent.trim(),
                         thinking = roundThinking.trim(),
+                        thoughtSeconds = thoughtSec,
                         toolLogs = logs.toList()
                     )
                 }
@@ -417,6 +433,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     conv.messages[idx] = conv.messages[idx].copy(
                         content = if (res.isFinalMessage) (res.finalText ?: roundContent).trim() else "",
                         thinking = roundThinking.trim(),
+                        thoughtSeconds = thoughtSec,
                         toolLogs = logs.toList()
                     )
                 }

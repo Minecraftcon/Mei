@@ -1149,8 +1149,12 @@ private fun MessageBubble(
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
+                    val thoughtLabel = buildString {
+                        append(if (showThought) "Hide thought" else "Thought")
+                        if (message.thoughtSeconds > 0) append(" • ${message.thoughtSeconds}s")
+                    }
                     Text(
-                        text = if (showThought) "Hide thought" else "Thought",
+                        text = thoughtLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF6E7175),
                         modifier = Modifier
