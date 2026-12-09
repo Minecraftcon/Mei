@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.compose.runtime.Immutable
 
 enum class ApiProtocol {
     OPENAI_COMPATIBLE,
@@ -64,6 +65,7 @@ enum class WebSearchProvider(
     DUCKDUCKGO("DuckDuckGo", false, "No API key required")
 }
 
+@Immutable
 data class ToolLogEntry(
     val label: String,
     val detail: String = "",
@@ -72,6 +74,7 @@ data class ToolLogEntry(
     val icon: String = "terminal"
 )
 
+@Immutable
 data class ChatMessage(
     val id: Long = System.nanoTime(),
     val role: String, // "user", "assistant", or "system"

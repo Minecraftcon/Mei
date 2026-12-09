@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -76,8 +77,10 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 
 private sealed class MdSegment {
     data class Prose(val text: String) : MdSegment()
+    @Immutable
     data class Table(val rows: List<List<String>>) : MdSegment()
     data class Code(val code: String, val lang: String) : MdSegment()
+    @Immutable
     data class ImageRow(val images: List<Pair<String, String>>) : MdSegment()
 }
 
