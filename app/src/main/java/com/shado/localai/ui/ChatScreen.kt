@@ -311,7 +311,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = if (attachedImages.isEmpty()) CircleShape else RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(36.dp),
                     color = Color(0xFF1E1F20),
                     tonalElevation = 0.dp,
                     modifier = Modifier
@@ -364,12 +364,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.Bottom
                         ) {
                             if (viewModel.activeModel?.isMultimodal == true) {
                                 IconButton(
                                     onClick = { imagePicker.launch("image/*") },
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier
+                                        .padding(bottom = 4.dp)
+                                        .size(40.dp)
                                 ) {
                                     Icon(
                                         Lucide.Plus,
@@ -422,7 +424,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     disabledContainerColor = Color(0xFF2B2D30),
                                     disabledContentColor = Color(0xFF6E7175)
                                 ),
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier
+                                    .padding(bottom = 2.dp)
+                                    .size(44.dp)
                             ) {
                                 if (viewModel.isGenerating) {
                                     Box(
