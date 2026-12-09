@@ -83,7 +83,8 @@ data class ChatMessage(
     val imagesBase64: List<String> = emptyList(),
     val thinking: String = "",
     val thoughtSeconds: Int = 0,
-    val toolLogs: List<ToolLogEntry> = emptyList()
+    val toolLogs: List<ToolLogEntry> = emptyList(),
+    val followups: List<String> = emptyList()
 )
 
 data class StoredConversation(
@@ -92,7 +93,7 @@ data class StoredConversation(
     val updatedAt: Long
 )
 
-class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 5) {
+class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 6) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -120,7 +121,8 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                 created_at INTEGER NOT NULL,
                 thinking TEXT NOT NULL DEFAULT '',
                 thought_seconds INTEGER NOT NULL DEFAULT 0,
-                tool_logs TEXT NOT NULL DEFAULT '[]'
+                tool_logs TEXT NOT NULL DEFAULT '[]',
+                followups TEXT NOT NULL DEFAULT '[]'
             )
             """.trimIndent()
         )
@@ -175,6 +177,9 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
         if (oldVersion < 5) {
             db.execSQL("ALTER TABLE messages ADD COLUMN thought_seconds INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE messages ADD COLUMN tool_logs TEXT NOT NULL DEFAULT '[]'")
+        }
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE messages ADD COLUMN followups TEXT NOT NULL DEFAULT '[]'")
         }
     }
 
@@ -349,7 +354,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
     fun loadMessages(conversationId: Long): List<ChatMessage> {
         val list = mutableListOf<ChatMessage>()
         val c = readableDatabase.rawQuery(
-            "SELECT id, role, content, is_error, thinking, thought_seconds, tool_logs FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
+            "SELECT id, role, content, is_error, thinking, thought_seconds, tool_logs, followups FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
             arrayOf(conversationId.toString())
         )
         c.use {
@@ -368,6 +373,13 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                         )
                     }
                 }.getOrElse { emptyList() }
+                val followupsJson = it.getString(7)
+                val parsedFollowups = runCatching {
+                    val arr = org.json.JSONArray(followupsJson)
+                    (0 until arr.length()).mapNotNull { idx ->
+                        arr.optString(idx).trim().takeIf { s -> s.isNotEmpty() }
+                    }
+                }.getOrElse { emptyList() }
                 list.add(
                     ChatMessage(
                         id = it.getLong(0),
@@ -376,7 +388,8 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                         isError = it.getInt(3) == 1,
                         thinking = it.getString(4),
                         thoughtSeconds = it.getInt(5),
-                        toolLogs = parsedLogs
+                        toolLogs = parsedLogs,
+                        followups = parsedFollowups
                     )
                 )
             }
@@ -402,6 +415,9 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                         })
                     }
                 }
+                val followupsArr = org.json.JSONArray().apply {
+                    msg.followups.forEach { put(it) }
+                }
                 val cv = ContentValues().apply {
                     put("id", msg.id)
                     put("conversation_id", conversationId)
@@ -412,6 +428,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                     put("thinking", msg.thinking)
                     put("thought_seconds", msg.thoughtSeconds)
                     put("tool_logs", logsArr.toString())
+                    put("followups", followupsArr.toString())
                 }
                 db.insert("messages", null, cv)
             }

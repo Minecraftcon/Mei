@@ -364,6 +364,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val wsNote = if (wsReady) " Also use web_search for live web lookups." else ""
                 append("You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message.$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
             }
+            appendLine()
+            append("At the very end of your final response, suggest up to 5 concise follow-up prompts (3-8 words each) for the user inside XML tags: <followups><followup>...</followup></followups>.")
         }.trim()
 
         val sysIdx = apiHistory.indexOfFirst { it.role == "system" }
@@ -432,10 +434,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val (cSnap, tSnap) = splitThinkTags()
                     val combinedC = if (prefixContent.isNotEmpty() && cSnap.isNotEmpty()) "$prefixContent\n\n$cSnap" else (prefixContent + cSnap)
                     val combinedT = if (prefixThink.isNotEmpty() && tSnap.isNotEmpty()) "$prefixThink\n\n$tSnap" else (prefixThink + tSnap)
+                    val (cleanC, parsedFollowups) = parseFollowups(combinedC)
                     withContext(Dispatchers.Main) {
                         val idx = conv.messages.indexOfFirst { it.id == assistantId }
                         if (idx >= 0) {
-                            conv.messages[idx] = conv.messages[idx].copy(content = combinedC, thinking = combinedT)
+                            conv.messages[idx] = conv.messages[idx].copy(
+                                content = cleanC,
+                                thinking = combinedT,
+                                followups = parsedFollowups
+                            )
                         }
                     }
                 }
@@ -458,13 +465,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (toolCalls.isEmpty()) {
+                val (cleanC, parsedFollowups) = parseFollowups(accumulatedContentSb.toString().trim())
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
                 if (idx >= 0) {
                     conv.messages[idx] = conv.messages[idx].copy(
-                        content = accumulatedContentSb.toString().trim(),
+                        content = cleanC,
                         thinking = accumulatedThinkSb.toString().trim(),
                         thoughtSeconds = thoughtSec,
-                        toolLogs = logs.toList()
+                        toolLogs = logs.toList(),
+                        followups = parsedFollowups
                     )
                 }
                 break
@@ -504,13 +513,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     if (accumulatedContentSb.isNotEmpty()) accumulatedContentSb.append("\n\n")
                     accumulatedContentSb.append(res.finalText.trim())
                 }
+                val (cleanC, parsedFollowups) = parseFollowups(accumulatedContentSb.toString().trim())
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
                 if (idx >= 0) {
                     conv.messages[idx] = conv.messages[idx].copy(
-                        content = accumulatedContentSb.toString().trim(),
+                        content = cleanC,
                         thinking = accumulatedThinkSb.toString().trim(),
                         thoughtSeconds = thoughtSec,
-                        toolLogs = logs.toList()
+                        toolLogs = logs.toList(),
+                        followups = parsedFollowups
                     )
                 }
                 apiHistory.add(
@@ -541,6 +552,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 apiHistory.add(ApiMessage(role = "user", content = "[Task Notifications]\n$midNotes"))
             }
         }
+    }
+
+    private fun parseFollowups(raw: String): Pair<String, List<String>> {
+        val openWrapIdx = raw.indexOf("<followups", ignoreCase = true)
+        val openItemIdx = raw.indexOf("<followup", ignoreCase = true)
+        val cutIdx = when {
+            openWrapIdx >= 0 && openItemIdx >= 0 -> minOf(openWrapIdx, openItemIdx)
+            openWrapIdx >= 0 -> openWrapIdx
+            openItemIdx >= 0 -> openItemIdx
+            else -> -1
+        }
+        if (cutIdx < 0) return raw to emptyList()
+
+        val cleanContent = raw.substring(0, cutIdx).trimEnd()
+        val xmlTail = raw.substring(cutIdx)
+        val items = FOLLOWUP_ITEM_REGEX.findAll(xmlTail)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .take(5)
+            .toList()
+        return cleanContent to items
+    }
+
+    companion object {
+        private val FOLLOWUP_ITEM_REGEX = Regex("<followup>(.*?)</followup>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     }
 
     private suspend fun generateChatTitle(

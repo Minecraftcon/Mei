@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -35,6 +36,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -894,6 +897,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         MessageBubble(
                             message = message,
                             isStreaming = message.id == viewModel.streamingMessageId,
+                            isLastMessage = message.id == viewModel.messages.lastOrNull()?.id,
                             enableReasoning = viewModel.enableReasoning,
                             isExpanded = expandedMessageId == message.id,
                             onToggle = {
@@ -910,6 +914,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             onRegen = {
                                 viewModel.regenerateFromMessage(message.id)
                                 expandedMessageId = null
+                            },
+                            onFollowupClick = { prompt ->
+                                expandedMessageId = null
+                                viewModel.sendPrompt(prompt)
                             }
                         )
                     }
@@ -1008,16 +1016,19 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
     isStreaming: Boolean,
+    isLastMessage: Boolean,
     enableReasoning: Boolean,
     isExpanded: Boolean,
     onToggle: () -> Unit,
     onCopy: () -> Unit,
     onEdit: () -> Unit,
-    onRegen: () -> Unit
+    onRegen: () -> Unit,
+    onFollowupClick: (String) -> Unit
 ) {
     val isUser = message.role == "user"
     val interactionSource = remember { MutableInteractionSource() }
@@ -1233,6 +1244,32 @@ private fun MessageBubble(
                         tint = Color(0xFF8E918F),
                         modifier = Modifier.size(16.dp)
                     )
+                }
+            }
+        }
+
+        if (!isUser && isLastMessage && !isStreaming && !message.isError && message.followups.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 4.dp, end = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                message.followups.forEach { prompt ->
+                    Surface(
+                        onClick = { onFollowupClick(prompt) },
+                        shape = CircleShape,
+                        color = Color(0xFF16171A),
+                        border = BorderStroke(1.dp, Color(0xFF282A2E))
+                    ) {
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFD6D8DC),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
                 }
             }
         }
