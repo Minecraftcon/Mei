@@ -1,6 +1,8 @@
 package com.shado.localai.ui
 
 import android.app.Application
+import android.os.Build
+import android.os.Environment
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -328,15 +330,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .map { ApiMessage(it.role, it.content, it.imagesBase64) }
             .toMutableList()
 
-        if (useTools) {
-            val sysIdx = apiHistory.indexOfFirst { it.role == "system" }
-            val toolNote = "You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. " +
-                "Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message."
-            if (sysIdx >= 0) {
-                apiHistory[sysIdx] = apiHistory[sysIdx].copy(content = "${apiHistory[sysIdx].content}\n$toolNote")
-            } else {
-                apiHistory.add(0, ApiMessage(role = "system", content = toolNote))
+        val basePrompt = buildString {
+            appendLine("Running on Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). To display web or local images inline in chat, use Markdown image syntax: ![description](url_or_path).")
+            appendLine("Storage paths:")
+            appendLine("- Home: ${ToolDaemon.homeDir.absolutePath}")
+            appendLine("- External Storage: ${Environment.getExternalStorageDirectory().absolutePath}")
+            appendLine("- Downloads: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath}")
+            appendLine("- Pictures: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}")
+            if (useTools) {
+                append("You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message.")
             }
+        }.trim()
+
+        val sysIdx = apiHistory.indexOfFirst { it.role == "system" }
+        if (sysIdx >= 0) {
+            apiHistory[sysIdx] = apiHistory[sysIdx].copy(content = "$basePrompt\n${apiHistory[sysIdx].content}")
+        } else {
+            apiHistory.add(0, ApiMessage(role = "system", content = basePrompt))
+        }
+
+        if (useTools) {
             val pendingNotes = ToolDaemon.pollNotifications()
             if (pendingNotes != "[]" && pendingNotes.isNotBlank()) {
                 apiHistory.add(ApiMessage(role = "user", content = "[Task Notifications]\n$pendingNotes"))

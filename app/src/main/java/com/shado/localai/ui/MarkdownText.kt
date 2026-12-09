@@ -1,5 +1,6 @@
 package com.shado.localai.ui
 
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.text.Spanned
@@ -9,6 +10,7 @@ import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -26,26 +29,39 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.shado.localai.tools.ToolDaemon
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
 import io.noties.markwon.core.MarkwonTheme
 import io.noties.markwon.ext.latex.JLatexMathPlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.inlineparser.MarkwonInlineParserPlugin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.compose.ui.graphics.Color as ComposeColor
 
 private sealed class MdSegment {
     data class Prose(val text: String) : MdSegment()
     data class Table(val rows: List<List<String>>) : MdSegment()
     data class Code(val code: String, val lang: String) : MdSegment()
+    data class Image(val alt: String, val source: String) : MdSegment()
 }
 
 private object MarkwonCache {
@@ -187,7 +203,95 @@ fun MarkdownLatexText(
                         }
                     }
                 }
+
+                is MdSegment.Image -> {
+                    ComposeMarkdownImage(alt = seg.alt, source = seg.source)
+                }
             }
+        }
+    }
+}
+
+private object MarkdownImageCache {
+    private val cache = LruCache<String, ImageBitmap>(20)
+
+    suspend fun load(source: String): ImageBitmap? {
+        cache.get(source)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes: ByteArray? = when {
+                    source.startsWith("http://", ignoreCase = true) ||
+                        source.startsWith("https://", ignoreCase = true) -> {
+                        val conn = (URL(source).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 10_000
+                            readTimeout = 20_000
+                            setRequestProperty("User-Agent", "LocalAI/1.0")
+                        }
+                        try {
+                            if (conn.responseCode in 200..299) {
+                                conn.inputStream.use { it.readBytes() }
+                            } else null
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                    else -> {
+                        val cleaned = source.removePrefix("file://").trim()
+                        val file = when {
+                            cleaned.startsWith("~/") -> File(ToolDaemon.homeDir, cleaned.removePrefix("~/"))
+                            File(cleaned).isAbsolute -> File(cleaned)
+                            else -> File(ToolDaemon.homeDir, cleaned)
+                        }
+                        if (file.exists() && file.isFile) file.readBytes() else null
+                    }
+                }
+                if (bytes == null || bytes.isEmpty()) return@runCatching null
+
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                var sample = 1
+                while (opts.outWidth / sample > 1024 || opts.outHeight / sample > 1024) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()?.also {
+                    cache.put(source, it)
+                }
+            }.getOrNull()
+        }
+    }
+}
+
+@Composable
+private fun ComposeMarkdownImage(alt: String, source: String) {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = source) {
+        value = MarkdownImageCache.load(source)
+    }
+
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = alt.ifBlank { "Image" },
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 360.dp)
+                .clip(RoundedCornerShape(14.dp))
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(ComposeColor(0xFF141517))
+                .padding(12.dp)
+        ) {
+            Text(
+                text = alt.ifBlank { source },
+                style = MaterialTheme.typography.bodySmall,
+                color = ComposeColor(0xFF8E918F)
+            )
         }
     }
 }
@@ -290,7 +394,22 @@ private fun splitMarkdownSegments(input: String): List<MdSegment> {
             tableLines.add(trimmed)
         } else {
             flushTable()
-            proseBuf.appendLine(line)
+            val imgRegex = Regex("!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)")
+            val matches = imgRegex.findAll(line).toList()
+            if (matches.isEmpty()) {
+                proseBuf.appendLine(line)
+            } else {
+                var cursor = 0
+                for (m in matches) {
+                    val before = line.substring(cursor, m.range.first)
+                    if (before.isNotBlank()) proseBuf.appendLine(before)
+                    flushProse()
+                    result.add(MdSegment.Image(m.groupValues[1], m.groupValues[2]))
+                    cursor = m.range.last + 1
+                }
+                val after = line.substring(cursor)
+                if (after.isNotBlank()) proseBuf.appendLine(after)
+            }
         }
     }
 
