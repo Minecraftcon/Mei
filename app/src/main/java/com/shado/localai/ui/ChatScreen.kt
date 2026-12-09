@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -19,6 +20,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -189,14 +194,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     }
 
-    if (showSettings) {
-        SettingsScreen(
-            viewModel = viewModel,
-            onBack = { showSettings = false }
-        )
-        return
+    BackHandler(enabled = drawerState.isOpen && !showSettings) {
+        scope.launch { drawerState.close() }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = true,
@@ -957,6 +959,18 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 }
             }
         )
+    }
+
+    AnimatedVisibility(
+        visible = showSettings,
+        enter = slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220)),
+        exit = slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180))
+    ) {
+        SettingsScreen(
+            viewModel = viewModel,
+            onBack = { showSettings = false }
+        )
+    }
     }
 }
 

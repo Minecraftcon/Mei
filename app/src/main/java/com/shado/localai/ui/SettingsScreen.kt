@@ -1,5 +1,13 @@
 package com.shado.localai.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,6 +80,27 @@ fun SettingsScreen(
     var editingModel by remember { mutableStateOf<ModelConfig?>(null) }
     var modelSearch by remember { mutableStateOf("") }
 
+    fun handleBack() {
+        when (page) {
+            SettingsPage.MAIN -> onBack()
+            SettingsPage.API_MANAGEMENT -> page = SettingsPage.MAIN
+            SettingsPage.API_EDITOR -> {
+                editingApi = null
+                page = SettingsPage.API_MANAGEMENT
+            }
+            SettingsPage.MODELS -> {
+                if (selectedApiForModels != null) {
+                    selectedApiForModels = null
+                    modelSearch = ""
+                } else {
+                    page = SettingsPage.MAIN
+                }
+            }
+        }
+    }
+
+    BackHandler(onBack = ::handleBack)
+
     Scaffold(
         containerColor = Color(0xFF000000),
         topBar = {
@@ -81,24 +110,7 @@ fun SettingsScreen(
                     titleContentColor = Color(0xFFE3E3E3)
                 ),
                 navigationIcon = {
-                    IconButton(onClick = {
-                        when (page) {
-                            SettingsPage.MAIN -> onBack()
-                            SettingsPage.API_MANAGEMENT -> page = SettingsPage.MAIN
-                            SettingsPage.API_EDITOR -> {
-                                editingApi = null
-                                page = SettingsPage.API_MANAGEMENT
-                            }
-                            SettingsPage.MODELS -> {
-                                if (selectedApiForModels != null) {
-                                    selectedApiForModels = null
-                                    modelSearch = ""
-                                } else {
-                                    page = SettingsPage.MAIN
-                                }
-                            }
-                        }
-                    }) {
+                    IconButton(onClick = ::handleBack) {
                         Icon(Lucide.ArrowLeft, contentDescription = "Back", tint = Color(0xFFE3E3E3))
                     }
                 },
@@ -123,14 +135,31 @@ fun SettingsScreen(
             )
         }
     ) { padding ->
-        Column(
+        val navState = Triple(page, selectedApiForModels?.id, editingApi?.id)
+        AnimatedContent(
+            targetState = navState,
+            transitionSpec = {
+                val forward = when {
+                    targetState.first == SettingsPage.MAIN -> false
+                    initialState.first == SettingsPage.MAIN -> true
+                    targetState.first == SettingsPage.API_EDITOR -> true
+                    initialState.first == SettingsPage.API_EDITOR -> false
+                    targetState.second != null && initialState.second == null -> true
+                    else -> false
+                }
+                val dir = if (forward) 1 else -1
+                (slideInHorizontally(tween(220)) { it / 4 * dir } + fadeIn(tween(200)))
+                    .togetherWith(slideOutHorizontally(tween(200)) { -it / 4 * dir } + fadeOut(tween(160)))
+            },
+            label = "settingsNav",
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-        ) {
-            when (page) {
+        ) { (currentPage, _, _) ->
+            Column(modifier = Modifier.fillMaxSize()) {
+            when (currentPage) {
                 SettingsPage.MAIN -> {
                     val apiCount = viewModel.apis.size
                     val activeModelName = viewModel.activeModel?.displayName ?: "None selected"
@@ -378,6 +407,7 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
