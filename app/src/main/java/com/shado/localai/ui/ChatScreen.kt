@@ -99,6 +99,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.GitFork
 import com.composables.icons.lucide.Lucide
@@ -1007,17 +1008,49 @@ private fun MessageBubble(
                 }
             }
             if (message.content.isNotBlank()) {
+                var isUserTextExpanded by remember(message.id) { mutableStateOf(false) }
+                var isLongUserText by remember(message.id, message.content) { mutableStateOf(false) }
+
                 Surface(
                     color = Color(0xFF1E1F20),
                     contentColor = Color(0xFFE3E3E3),
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier.widthIn(max = 310.dp)
                 ) {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(
+                            text = message.content,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = if (isUserTextExpanded) Int.MAX_VALUE else 3,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { res ->
+                                if (res.hasVisualOverflow) isLongUserText = true
+                            },
+                            modifier = Modifier.padding(
+                                bottom = if (isLongUserText && isUserTextExpanded) 26.dp else 0.dp
+                            )
+                        )
+                        if (isLongUserText) {
+                            Surface(
+                                onClick = { isUserTextExpanded = !isUserTextExpanded },
+                                shape = CircleShape,
+                                color = Color(0xFF2D2F34),
+                                modifier = Modifier.align(Alignment.BottomEnd)
+                            ) {
+                                Icon(
+                                    Lucide.ChevronRight,
+                                    contentDescription = if (isUserTextExpanded) "Collapse" else "Expand",
+                                    tint = Color(0xFFE3E3E3),
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .size(14.dp)
+                                        .graphicsLayer {
+                                            rotationZ = if (isUserTextExpanded) 90f else 0f
+                                        }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         } else if (message.isError) {
