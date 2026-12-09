@@ -34,13 +34,14 @@ class LocalAiClient {
         api: ApiConfig,
         modelId: String,
         history: List<ChatMessage>,
+        reasoningEffort: String? = null,
         onChunk: suspend (text: String, thinking: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cleanBase = api.baseUrl.trimEnd('/')
         val validHistory = history.filter { !it.isError }
 
         when (api.provider.protocol) {
-            ApiProtocol.OPENAI_COMPATIBLE -> streamOpenAiCompatible(cleanBase, api.apiKey, modelId, validHistory, onChunk)
+            ApiProtocol.OPENAI_COMPATIBLE -> streamOpenAiCompatible(cleanBase, api.apiKey, modelId, validHistory, reasoningEffort, onChunk)
             ApiProtocol.GEMINI -> streamGemini(cleanBase, api.apiKey, modelId, validHistory, onChunk)
             ApiProtocol.ANTHROPIC -> streamAnthropic(cleanBase, api.apiKey, modelId, validHistory, onChunk)
             ApiProtocol.COHERE -> streamCohere(cleanBase, api.apiKey, modelId, validHistory, onChunk)
@@ -76,7 +77,12 @@ class LocalAiClient {
         }
     }
 
-    private fun buildOpenAiPayload(modelId: String, history: List<ChatMessage>, stream: Boolean): String {
+    private fun buildOpenAiPayload(
+        modelId: String,
+        history: List<ChatMessage>,
+        stream: Boolean,
+        reasoningEffort: String? = null
+    ): String {
         val messagesArray = JSONArray().apply {
             history.forEach { msg ->
                 put(JSONObject().apply {
@@ -104,6 +110,9 @@ class LocalAiClient {
             put("model", modelId)
             put("messages", messagesArray)
             put("stream", stream)
+            if (!reasoningEffort.isNullOrBlank()) {
+                put("reasoning_effort", reasoningEffort)
+            }
         }.toString()
     }
 
@@ -121,6 +130,7 @@ class LocalAiClient {
         apiKey: String,
         modelId: String,
         history: List<ChatMessage>,
+        reasoningEffort: String?,
         onChunk: suspend (String, String) -> Unit
     ) {
         val headers = buildMap {
@@ -128,7 +138,7 @@ class LocalAiClient {
             put("Accept", "text/event-stream")
             if (apiKey.isNotBlank()) put("Authorization", "Bearer $apiKey")
         }
-        httpStreamSse("$baseUrl/chat/completions", buildOpenAiPayload(modelId, history, true), headers) { data ->
+        httpStreamSse("$baseUrl/chat/completions", buildOpenAiPayload(modelId, history, true, reasoningEffort), headers) { data ->
             if (data == "[DONE]") return@httpStreamSse
             val json = JSONObject(data)
             val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return@httpStreamSse

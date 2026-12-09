@@ -24,6 +24,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -505,27 +506,62 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             DropdownMenu(
                                 expanded = showModelMenu,
                                 onDismissRequest = { showModelMenu = false },
-                                containerColor = Color(0xFF121316),
-                                modifier = Modifier.widthIn(min = 220.dp, max = 270.dp)
+                                shape = RoundedCornerShape(24.dp),
+                                containerColor = Color(0xFF1E1F20),
+                                modifier = Modifier.widthIn(min = 240.dp, max = 290.dp)
                             ) {
-                                val providerModels = activeApi?.let { api ->
-                                    viewModel.models.filter { it.apiId == api.id }
+                                var browsingApiId by remember(showModelMenu, activeApi?.id) {
+                                    mutableStateOf(activeApi?.id ?: viewModel.apis.firstOrNull()?.id)
+                                }
+                                val providerModels = browsingApiId?.let { id ->
+                                    viewModel.models.filter { it.apiId == id }
                                 } ?: viewModel.models
 
-                                Text(
-                                    text = activeApi?.name ?: "No Provider",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF8E918F),
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                                HorizontalDivider(color = Color(0xFF232426))
+                                if (viewModel.apis.isEmpty()) {
+                                    Text(
+                                        text = "No providers",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF8E918F),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        viewModel.apis.forEach { api ->
+                                            val isSelectedApi = api.id == browsingApiId
+                                            Surface(
+                                                onClick = {
+                                                    browsingApiId = api.id
+                                                    viewModel.selectApi(api.id)
+                                                },
+                                                shape = CircleShape,
+                                                color = if (isSelectedApi) Color(0xFF2E323B) else Color(0xFF141518)
+                                            ) {
+                                                Text(
+                                                    text = api.name,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isSelectedApi) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                HorizontalDivider(color = Color(0xFF2C2E33))
 
                                 if (providerModels.isEmpty()) {
                                     Text(
                                         text = "No models saved",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF5A5D63),
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                        color = Color(0xFF6E7175),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                                     )
                                 } else {
                                     Column(
@@ -543,7 +579,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                         viewModel.selectModel(m.id)
                                                         showModelMenu = false
                                                     }
-                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -568,31 +604,44 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     }
                                 }
 
-                                HorizontalDivider(color = Color(0xFF232426))
+                                val reasoningLevels = viewModel.activeReasoningLevels()
+                                if (reasoningLevels.isNotEmpty()) {
+                                    HorizontalDivider(color = Color(0xFF2C2E33))
 
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { viewModel.enableReasoning = !viewModel.enableReasoning }
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Reasoning",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFE3E3E3)
-                                    )
-                                    Switch(
-                                        checked = viewModel.enableReasoning,
-                                        onCheckedChange = { viewModel.enableReasoning = it },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color(0xFFA8C7FA),
-                                            checkedTrackColor = Color(0xFF1B3A6B),
-                                            uncheckedThumbColor = Color(0xFF8E918F),
-                                            uncheckedTrackColor = Color(0xFF232426)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Reasoning",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF9AA0A6)
                                         )
-                                    )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            reasoningLevels.forEach { level ->
+                                                val isChosen = level.equals(viewModel.reasoningEffort, ignoreCase = true)
+                                                Surface(
+                                                    onClick = { viewModel.reasoningEffort = level },
+                                                    shape = CircleShape,
+                                                    color = if (isChosen) Color(0xFF1B3A6B) else Color(0xFF141518)
+                                                ) {
+                                                    Text(
+                                                        text = level,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isChosen) Color(0xFFA8C7FA) else Color(0xFFBDC1C6),
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

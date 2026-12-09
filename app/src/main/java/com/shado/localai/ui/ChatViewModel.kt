@@ -55,6 +55,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var streamingMessageId by mutableStateOf<Long?>(null)
         private set
     var enableReasoning by mutableStateOf(true)
+    var reasoningEffort by mutableStateOf("medium")
+
+    fun activeReasoningLevels(): List<String> {
+        val model = activeModel ?: return emptyList()
+        if (!model.reasoningControl) return emptyList()
+        val parsed = model.customReasoningLevels
+            .split(',', ' ', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return parsed.ifEmpty { listOf("low", "medium", "high") }
+    }
+
+    fun selectApi(apiId: Long) {
+        val firstModel = models.firstOrNull { it.apiId == apiId }
+        if (firstModel != null) {
+            selectModel(firstModel.id)
+        }
+    }
 
     private var generationJob: Job? = null
 
@@ -195,6 +213,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun selectModel(modelId: Long) {
         activeModelId = modelId
         storage.setActiveModelId(modelId)
+        val levels = activeReasoningLevels()
+        if (levels.isNotEmpty() && reasoningEffort !in levels) {
+            reasoningEffort = levels.first()
+        }
     }
 
     fun fetchModelsForApi(api: ApiConfig) {
@@ -310,7 +332,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        client.streamMessage(api = api, modelId = model.modelId, history = history) { textChunk, thinkChunk ->
+        val effort = if (model.reasoningControl && reasoningEffort.isNotBlank() && !reasoningEffort.equals("off", ignoreCase = true)) {
+            reasoningEffort
+        } else {
+            null
+        }
+        client.streamMessage(
+            api = api,
+            modelId = model.modelId,
+            history = history,
+            reasoningEffort = effort
+        ) { textChunk, thinkChunk ->
             if (textChunk.isNotEmpty()) rawContentSb.append(textChunk)
             if (thinkChunk.isNotEmpty()) explicitThinkSb.append(thinkChunk)
             val now = android.os.SystemClock.uptimeMillis()

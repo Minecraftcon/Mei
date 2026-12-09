@@ -309,6 +309,7 @@ fun SettingsScreen(
                                                 add("${m.contextLimit / 1000}k ctx")
                                                 if (m.isMultimodal) add("Multimodal")
                                                 if (m.supportsTools) add("Tools")
+                                                if (m.reasoningControl) add("Reasoning")
                                             }.joinToString(" • ")
                                             Text("${m.modelId} • $flags", color = Color(0xFF8E918F), style = MaterialTheme.typography.bodySmall)
                                         }
@@ -567,6 +568,8 @@ private fun ModelEditorDialog(
     var contextLimit by remember { mutableStateOf((initial?.contextLimit ?: 64000).toString()) }
     var isMultimodal by remember { mutableStateOf(initial?.isMultimodal ?: false) }
     var supportsTools by remember { mutableStateOf(initial?.supportsTools ?: false) }
+    var reasoningControl by remember { mutableStateOf(initial?.reasoningControl ?: false) }
+    var customReasoningLevels by remember { mutableStateOf(initial?.customReasoningLevels ?: "") }
 
     AlertDialog(
         containerColor = Color(0xFF121316),
@@ -601,6 +604,28 @@ private fun ModelEditorDialog(
                         colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFA8C7FA), checkedTrackColor = Color(0xFF1B3A6B))
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Reasoning Control", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = reasoningControl,
+                        onCheckedChange = { reasoningControl = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFA8C7FA), checkedTrackColor = Color(0xFF1B3A6B))
+                    )
+                }
+                if (reasoningControl) {
+                    OutlinedTextField(
+                        value = customReasoningLevels,
+                        onValueChange = { customReasoningLevels = it },
+                        label = { Text("Levels (e.g. low medium high)") },
+                        placeholder = { Text("low, medium, high", color = Color(0xFF6E7175)) },
+                        singleLine = true,
+                        colors = minimalFieldColors()
+                    )
+                }
             }
         },
         confirmButton = {
@@ -615,7 +640,9 @@ private fun ModelEditorDialog(
                             displayName = displayName.trim().ifEmpty { idTrim },
                             contextLimit = contextLimit.toIntOrNull()?.coerceAtLeast(4096) ?: 64000,
                             isMultimodal = isMultimodal,
-                            supportsTools = supportsTools
+                            supportsTools = supportsTools,
+                            reasoningControl = reasoningControl,
+                            customReasoningLevels = customReasoningLevels.trim()
                         )
                     )
                 }

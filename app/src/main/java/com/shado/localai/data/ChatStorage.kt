@@ -47,7 +47,9 @@ data class ModelConfig(
     val displayName: String,
     val contextLimit: Int = 64000,
     val isMultimodal: Boolean = false,
-    val supportsTools: Boolean = false
+    val supportsTools: Boolean = false,
+    val reasoningControl: Boolean = false,
+    val customReasoningLevels: String = ""
 )
 
 data class ChatMessage(
@@ -65,7 +67,7 @@ data class StoredConversation(
     val updatedAt: Long
 )
 
-class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 3) {
+class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 4) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -115,7 +117,9 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                 display_name TEXT NOT NULL,
                 context_limit INTEGER NOT NULL DEFAULT 64000,
                 is_multimodal INTEGER NOT NULL DEFAULT 0,
-                supports_tools INTEGER NOT NULL DEFAULT 0
+                supports_tools INTEGER NOT NULL DEFAULT 0,
+                reasoning_control INTEGER NOT NULL DEFAULT 0,
+                custom_reasoning_levels TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -136,6 +140,10 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
         }
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE messages ADD COLUMN thinking TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE models ADD COLUMN reasoning_control INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE models ADD COLUMN custom_reasoning_levels TEXT NOT NULL DEFAULT ''")
         }
     }
 
@@ -198,7 +206,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
     fun loadModels(): List<ModelConfig> {
         val list = mutableListOf<ModelConfig>()
         val c = readableDatabase.rawQuery(
-            "SELECT id, api_id, model_id, display_name, context_limit, is_multimodal, supports_tools FROM models ORDER BY id ASC",
+            "SELECT id, api_id, model_id, display_name, context_limit, is_multimodal, supports_tools, reasoning_control, custom_reasoning_levels FROM models ORDER BY id ASC",
             null
         )
         c.use {
@@ -211,7 +219,9 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                         displayName = it.getString(3),
                         contextLimit = it.getInt(4),
                         isMultimodal = it.getInt(5) == 1,
-                        supportsTools = it.getInt(6) == 1
+                        supportsTools = it.getInt(6) == 1,
+                        reasoningControl = it.getInt(7) == 1,
+                        customReasoningLevels = it.getString(8)
                     )
                 )
             }
@@ -228,6 +238,8 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
             put("context_limit", model.contextLimit)
             put("is_multimodal", if (model.isMultimodal) 1 else 0)
             put("supports_tools", if (model.supportsTools) 1 else 0)
+            put("reasoning_control", if (model.reasoningControl) 1 else 0)
+            put("custom_reasoning_levels", model.customReasoningLevels)
         }
         writableDatabase.insertWithOnConflict("models", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
