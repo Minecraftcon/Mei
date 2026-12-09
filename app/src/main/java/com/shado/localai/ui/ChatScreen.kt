@@ -1027,25 +1027,26 @@ private fun MessageBubble(
                                 if (res.hasVisualOverflow) isLongUserText = true
                             },
                             modifier = Modifier.padding(
-                                bottom = if (isLongUserText && isUserTextExpanded) 26.dp else 0.dp
+                                end = if (isLongUserText && !isUserTextExpanded) 34.dp else 0.dp,
+                                bottom = if (isLongUserText && isUserTextExpanded) 28.dp else 0.dp
                             )
                         )
                         if (isLongUserText) {
                             Surface(
                                 onClick = { isUserTextExpanded = !isUserTextExpanded },
                                 shape = CircleShape,
-                                color = Color(0xFF2D2F34),
+                                color = Color(0xFF2B2D32),
                                 modifier = Modifier.align(Alignment.BottomEnd)
                             ) {
                                 Icon(
-                                    Lucide.ChevronRight,
+                                    Lucide.ChevronDown,
                                     contentDescription = if (isUserTextExpanded) "Collapse" else "Expand",
-                                    tint = Color(0xFFE3E3E3),
+                                    tint = Color(0xFFA8C7FA),
                                     modifier = Modifier
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                         .size(14.dp)
                                         .graphicsLayer {
-                                            rotationZ = if (isUserTextExpanded) 90f else 0f
+                                            rotationZ = if (isUserTextExpanded) 180f else 0f
                                         }
                                 )
                             }
