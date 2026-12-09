@@ -153,19 +153,27 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     }
 
+    var stickToBottom by remember { mutableStateOf(true) }
+
+    LaunchedEffect(listState.isScrollInProgress, listState.canScrollForward) {
+        if (listState.isScrollInProgress && listState.canScrollForward) {
+            stickToBottom = false
+        } else if (!listState.canScrollForward) {
+            stickToBottom = true
+        }
+    }
+
     LaunchedEffect(viewModel.messages.size) {
         if (viewModel.messages.isNotEmpty()) {
+            stickToBottom = true
             listState.animateScrollToItem(viewModel.messages.lastIndex, scrollOffset = 100_000)
         }
     }
 
     val lastMsg = viewModel.messages.lastOrNull()
     LaunchedEffect(lastMsg?.thinking?.length, lastMsg?.content?.length) {
-        if (viewModel.messages.isNotEmpty() && viewModel.isGenerating && !listState.isScrollInProgress) {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            if (lastVisible >= viewModel.messages.lastIndex - 1) {
-                listState.scrollToItem(viewModel.messages.lastIndex, scrollOffset = 100_000)
-            }
+        if (viewModel.messages.isNotEmpty() && viewModel.isGenerating && stickToBottom && !listState.isScrollInProgress) {
+            listState.animateScrollToItem(viewModel.messages.lastIndex, scrollOffset = 100_000)
         }
     }
 
@@ -966,8 +974,9 @@ private fun ReasoningBuffer(
 ) {
     val scrollState = rememberScrollState()
     val displayText = remember(thinking, autoScroll) {
-        if (autoScroll && thinking.length > 1200) {
-            "…" + thinking.takeLast(1200)
+        if (autoScroll && thinking.length > 4000) {
+            val cut = thinking.indexOf('\n', thinking.length - 4000)
+            if (cut > 0) thinking.substring(cut + 1) else thinking.takeLast(4000)
         } else {
             thinking
         }
@@ -977,7 +986,7 @@ private fun ReasoningBuffer(
         LaunchedEffect(scrollState.maxValue) {
             scrollState.animateScrollTo(
                 value = scrollState.maxValue,
-                animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+                animationSpec = tween(durationMillis = 120, easing = LinearEasing)
             )
         }
     }
@@ -1000,7 +1009,7 @@ private fun ReasoningBuffer(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
-                .padding(vertical = 10.dp)
+                .padding(vertical = 22.dp)
         ) {
             Text(
                 text = displayText,
@@ -1011,22 +1020,30 @@ private fun ReasoningBuffer(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(16.dp)
+                .height(32.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xFF000000), Color.Transparent)
+                        colors = listOf(
+                            Color(0xFF000000),
+                            Color(0xCC000000),
+                            Color.Transparent
+                        )
                     )
                 )
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(16.dp)
+                .height(32.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color(0xFF000000))
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xCC000000),
+                            Color(0xFF000000)
+                        )
                     )
                 )
         )
