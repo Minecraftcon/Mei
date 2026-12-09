@@ -7,6 +7,9 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -66,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.composables.icons.lucide.ArrowUp
@@ -109,6 +114,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerProgress by animateFloatAsState(
+        targetValue = if (drawerState.targetValue == DrawerValue.Open) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "drawerProgress"
+    )
     val scope = rememberCoroutineScope()
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -141,107 +151,193 @@ fun ChatScreen(viewModel: ChatViewModel) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = true,
+        scrimColor = Color(0xBF000000),
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier.fillMaxWidth(0.84f),
-                drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                drawerContainerColor = Color(0xFF121316),
+                drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                drawerContainerColor = Color(0xFF0A0B0E),
                 drawerContentColor = Color(0xFFE3E3E3)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .statusBarsPadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .graphicsLayer {
+                            translationX = (1f - drawerProgress) * -36f
+                            alpha = 0.25f + 0.75f * drawerProgress
+                        }
                 ) {
-                    TextButton(
+                    Surface(
                         onClick = {
                             viewModel.newChat()
                             scope.launch { drawerState.close() }
-                        }
+                        },
+                        shape = CircleShape,
+                        color = Color(0xFF17191E),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(
-                            Lucide.SquarePen,
-                            contentDescription = "New chat",
-                            tint = Color(0xFFE3E3E3),
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.size(10.dp))
-                        Text(
-                            text = "New chat",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFFE3E3E3)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Lucide.SquarePen,
+                                    contentDescription = "New chat",
+                                    tint = Color(0xFFA8C7FA),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "New chat",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color(0xFFE3E3E3)
+                                )
+                            }
+                            Icon(
+                                Lucide.Plus,
+                                contentDescription = null,
+                                tint = Color(0xFF8E918F),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    val savedChats = viewModel.conversations.filter { it.messages.isNotEmpty() }
+                    if (savedChats.isNotEmpty()) {
+                        Text(
+                            text = "Recent",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF6E7175),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
 
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(viewModel.conversations.filter { it.messages.isNotEmpty() }, key = { it.id }) { conv ->
-                            val selected = conv.id == viewModel.activeConversationId
-                            Surface(
-                                onClick = {
-                                    viewModel.selectConversation(conv.id)
-                                    scope.launch { drawerState.close() }
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (selected) Color(0xFF24262B) else Color(0xFF1A1B1F),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
+                        if (savedChats.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "No conversations yet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF5A5D63),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
+                                )
+                            }
+                        } else {
+                            itemsIndexed(savedChats, key = { _, conv -> conv.id }) { index, conv ->
+                                val selected = conv.id == viewModel.activeConversationId
+                                val itemShift = (1f - drawerProgress) * -(18f + index.coerceAtMost(6) * 8f)
+                                Surface(
+                                    onClick = {
+                                        viewModel.selectConversation(conv.id)
+                                        scope.launch { drawerState.close() }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) Color(0xFF171A21) else Color.Transparent,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        .graphicsLayer {
+                                            translationX = itemShift
+                                            alpha = drawerProgress
+                                        }
                                 ) {
-                                    Icon(
-                                        Lucide.MessageSquare,
-                                        contentDescription = null,
-                                        tint = if (selected) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = conv.title,
-                                        maxLines = 1,
-                                        color = if (selected) Color(0xFFE3E3E3) else Color(0xFFBDC1C6),
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            Lucide.MessageSquare,
+                                            contentDescription = null,
+                                            tint = if (selected) Color(0xFFA8C7FA) else Color(0xFF6E7175),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = conv.title,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = if (selected) Color(0xFFE3E3E3) else Color(0xFFBDC1C6),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.deleteConversation(conv.id) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Lucide.X,
+                                                contentDescription = "Delete chat",
+                                                tint = Color(0xFF5A5D63),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    TextButton(
+                    Surface(
                         onClick = {
                             scope.launch { drawerState.close() }
                             showSettings = true
                         },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF13151A),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                Lucide.Settings,
-                                contentDescription = "Settings",
-                                tint = Color(0xFFE3E3E3),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.size(10.dp))
-                            Text(
-                                text = "Settings",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color(0xFFE3E3E3)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Lucide.Settings,
+                                    contentDescription = "Settings",
+                                    tint = Color(0xFFE3E3E3),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Settings",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color(0xFFE3E3E3)
+                                )
+                            }
+                            viewModel.activeApi?.let { api ->
+                                Text(
+                                    text = api.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF6E7175),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 110.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -249,6 +345,12 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     ) {
     Scaffold(
+        modifier = Modifier.graphicsLayer {
+            translationX = drawerProgress * 28f
+            val s = 1f - drawerProgress * 0.025f
+            scaleX = s
+            scaleY = s
+        },
         containerColor = Color(0xFF000000),
         topBar = {
             Box(

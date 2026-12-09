@@ -110,6 +110,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteConversation(id: Long) {
+        if (isGenerating) return
+        storage.deleteConversation(id)
+        conversations.removeAll { it.id == id }
+        if (conversations.isEmpty()) {
+            val fresh = Conversation()
+            conversations.add(fresh)
+            activeConversationId = fresh.id
+        } else if (activeConversationId == id) {
+            activeConversationId = conversations.first().id
+        }
+    }
+
     fun saveApi(api: ApiConfig) {
         storage.saveApi(api)
         val idx = apis.indexOfFirst { it.id == api.id }

@@ -240,6 +240,11 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
         writableDatabase.insertWithOnConflict("conversations", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun deleteConversation(conversationId: Long) {
+        writableDatabase.delete("messages", "conversation_id = ?", arrayOf(conversationId.toString()))
+        writableDatabase.delete("conversations", "id = ?", arrayOf(conversationId.toString()))
+    }
+
     fun loadMessages(conversationId: Long): List<ChatMessage> {
         val list = mutableListOf<ChatMessage>()
         val c = readableDatabase.rawQuery(
