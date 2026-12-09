@@ -8,6 +8,7 @@ import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -1010,12 +1011,24 @@ private fun MessageBubble(
             if (message.content.isNotBlank()) {
                 var isUserTextExpanded by remember(message.id) { mutableStateOf(false) }
                 var isLongUserText by remember(message.id, message.content) { mutableStateOf(false) }
+                val expandChevronRot = animateFloatAsState(
+                    targetValue = if (isUserTextExpanded) 180f else 0f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                    label = "userExpandRot"
+                )
 
                 Surface(
                     color = Color(0xFF1E1F20),
                     contentColor = Color(0xFFE3E3E3),
                     shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier.widthIn(max = 310.dp)
+                    modifier = Modifier
+                        .widthIn(max = 310.dp)
+                        .animateContentSize(
+                            animationSpec = spring(
+                                dampingRatio = 0.85f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )
                 ) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                         Text(
@@ -1046,7 +1059,7 @@ private fun MessageBubble(
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                         .size(14.dp)
                                         .graphicsLayer {
-                                            rotationZ = if (isUserTextExpanded) 180f else 0f
+                                            rotationZ = expandChevronRot.value
                                         }
                                 )
                             }
