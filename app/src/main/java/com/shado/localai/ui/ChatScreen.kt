@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -154,7 +155,17 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     LaunchedEffect(viewModel.messages.size) {
         if (viewModel.messages.isNotEmpty()) {
-            listState.animateScrollToItem(viewModel.messages.size - 1)
+            listState.animateScrollToItem(viewModel.messages.lastIndex, scrollOffset = 100_000)
+        }
+    }
+
+    val lastMsg = viewModel.messages.lastOrNull()
+    LaunchedEffect(lastMsg?.thinking?.length, lastMsg?.content?.length) {
+        if (viewModel.messages.isNotEmpty() && viewModel.isGenerating && !listState.isScrollInProgress) {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            if (lastVisible >= viewModel.messages.lastIndex - 1) {
+                listState.scrollToItem(viewModel.messages.lastIndex, scrollOffset = 100_000)
+            }
         }
     }
 
@@ -962,16 +973,19 @@ private fun ReasoningBuffer(
         }
     }
 
-    if (autoScroll) {
+    if (autoScroll && !scrollState.isScrollInProgress) {
         LaunchedEffect(scrollState.maxValue) {
-            scrollState.scrollTo(scrollState.maxValue)
+            scrollState.animateScrollTo(
+                value = scrollState.maxValue,
+                animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
+            )
         }
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 152.dp) // ~8 lines
+            .heightIn(max = 266.dp) // ~14 lines
             .drawBehind {
                 drawLine(
                     color = Color(0xFF3A4254),
