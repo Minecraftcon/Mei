@@ -55,7 +55,8 @@ data class ChatMessage(
     val role: String, // "user", "assistant", or "system"
     val content: String,
     val isError: Boolean = false,
-    val imagesBase64: List<String> = emptyList()
+    val imagesBase64: List<String> = emptyList(),
+    val thinking: String = ""
 )
 
 data class StoredConversation(
@@ -64,7 +65,7 @@ data class StoredConversation(
     val updatedAt: Long
 )
 
-class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 2) {
+class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -84,7 +85,8 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                 role TEXT NOT NULL,
                 content TEXT NOT NULL,
                 is_error INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                thinking TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -126,6 +128,9 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE models ADD COLUMN is_multimodal INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE models ADD COLUMN supports_tools INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE messages ADD COLUMN thinking TEXT NOT NULL DEFAULT ''")
         }
     }
 
@@ -248,12 +253,20 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
     fun loadMessages(conversationId: Long): List<ChatMessage> {
         val list = mutableListOf<ChatMessage>()
         val c = readableDatabase.rawQuery(
-            "SELECT id, role, content, is_error FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
+            "SELECT id, role, content, is_error, thinking FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
             arrayOf(conversationId.toString())
         )
         c.use {
             while (it.moveToNext()) {
-                list.add(ChatMessage(it.getLong(0), it.getString(1), it.getString(2), it.getInt(3) == 1))
+                list.add(
+                    ChatMessage(
+                        id = it.getLong(0),
+                        role = it.getString(1),
+                        content = it.getString(2),
+                        isError = it.getInt(3) == 1,
+                        thinking = it.getString(4)
+                    )
+                )
             }
         }
         return list
@@ -273,6 +286,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                     put("content", msg.content)
                     put("is_error", if (msg.isError) 1 else 0)
                     put("created_at", now + idx)
+                    put("thinking", msg.thinking)
                 }
                 db.insert("messages", null, cv)
             }

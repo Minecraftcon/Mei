@@ -44,8 +44,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -80,6 +82,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -821,12 +824,40 @@ private fun MessageBubble(
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             )
         } else if (isStreaming && message.content.isEmpty()) {
-            ThreeDotsCrossingLoader(
+            ThinkingIndicator(
+                thinking = message.thinking,
                 modifier = Modifier
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-                    .size(36.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
             )
         } else {
+            if (message.thinking.isNotBlank()) {
+                var showThought by remember(message.id) { mutableStateOf(false) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (showThought) "Hide thought" else "Thought",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF6E7175),
+                        modifier = Modifier
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { showThought = !showThought }
+                            .padding(vertical = 4.dp)
+                    )
+                    AnimatedVisibility(visible = showThought) {
+                        ReasoningBuffer(
+                            thinking = message.thinking,
+                            autoScroll = false,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
+                }
+            }
             MarkdownLatexText(
                 markdown = message.content,
                 modifier = Modifier
@@ -867,6 +898,88 @@ private fun MessageBubble(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ThinkingIndicator(
+    thinking: String,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "thinkingShimmer")
+    val shimmerX by transition.animateFloat(
+        initialValue = -150f,
+        targetValue = 450f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerX"
+    )
+
+    val shimmerBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFF6E7175),
+            Color(0xFFFFFFFF),
+            Color(0xFF6E7175)
+        ),
+        start = Offset(shimmerX, 0f),
+        end = Offset(shimmerX + 140f, 0f)
+    )
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ThreeDotsCrossingLoader(modifier = Modifier.size(28.dp))
+            Text(
+                text = "Thinking",
+                style = MaterialTheme.typography.titleSmall.copy(brush = shimmerBrush)
+            )
+        }
+        if (thinking.isNotBlank()) {
+            ReasoningBuffer(thinking = thinking, autoScroll = true)
+        }
+    }
+}
+
+@Composable
+private fun ReasoningBuffer(
+    thinking: String,
+    autoScroll: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val scrollState = rememberScrollState()
+    if (autoScroll) {
+        LaunchedEffect(thinking.length) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = 152.dp) // ~8 lines
+            .drawBehind {
+                drawLine(
+                    color = Color(0xFF3A4254),
+                    start = Offset(4.dp.toPx(), 2.dp.toPx()),
+                    end = Offset(4.dp.toPx(), size.height - 2.dp.toPx()),
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+            .padding(start = 14.dp)
+            .verticalScroll(scrollState)
+    ) {
+        Text(
+            text = thinking,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF8E918F)
+        )
     }
 }
 

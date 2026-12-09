@@ -283,26 +283,48 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         model: ModelConfig,
         history: List<ChatMessage>
     ) {
-        val sb = StringBuilder()
+        val rawContentSb = StringBuilder()
+        val explicitThinkSb = StringBuilder()
         var lastFlush = 0L
-        client.streamMessage(api = api, modelId = model.modelId, history = history) { chunk ->
-            sb.append(chunk)
+
+        fun splitThinkTags(): Pair<String, String> {
+            val raw = rawContentSb.toString()
+            val explicit = explicitThinkSb.toString()
+            if (explicit.isNotEmpty() || !raw.startsWith("<think>")) {
+                return raw to explicit
+            }
+            val endIdx = raw.indexOf("</think>")
+            return if (endIdx < 0) {
+                "" to raw.removePrefix("<think>")
+            } else {
+                val thinkPart = raw.substring(7, endIdx).trim()
+                val ansPart = raw.substring(endIdx + 8).trimStart()
+                ansPart to thinkPart
+            }
+        }
+
+        client.streamMessage(api = api, modelId = model.modelId, history = history) { textChunk, thinkChunk ->
+            if (textChunk.isNotEmpty()) rawContentSb.append(textChunk)
+            if (thinkChunk.isNotEmpty()) explicitThinkSb.append(thinkChunk)
             val now = android.os.SystemClock.uptimeMillis()
             if (now - lastFlush >= 120L) {
                 lastFlush = now
-                val snapshot = sb.toString()
+                val (cSnap, tSnap) = splitThinkTags()
                 withContext(Dispatchers.Main) {
                     val idx = conv.messages.indexOfFirst { it.id == assistantId }
                     if (idx >= 0) {
-                        conv.messages[idx] = conv.messages[idx].copy(content = snapshot)
+                        conv.messages[idx] = conv.messages[idx].copy(content = cSnap, thinking = tSnap)
                     }
                 }
             }
         }
-        val finalText = sb.toString().trim()
+        val (finalContent, finalThinking) = splitThinkTags()
         val idx = conv.messages.indexOfFirst { it.id == assistantId }
         if (idx >= 0) {
-            conv.messages[idx] = conv.messages[idx].copy(content = finalText)
+            conv.messages[idx] = conv.messages[idx].copy(
+                content = finalContent.trim(),
+                thinking = finalThinking.trim()
+            )
         }
     }
 

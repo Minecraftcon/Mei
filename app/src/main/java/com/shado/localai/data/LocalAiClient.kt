@@ -34,7 +34,7 @@ class LocalAiClient {
         api: ApiConfig,
         modelId: String,
         history: List<ChatMessage>,
-        onChunk: suspend (String) -> Unit
+        onChunk: suspend (text: String, thinking: String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val cleanBase = api.baseUrl.trimEnd('/')
         val validHistory = history.filter { !it.isError }
@@ -121,7 +121,7 @@ class LocalAiClient {
         apiKey: String,
         modelId: String,
         history: List<ChatMessage>,
-        onChunk: suspend (String) -> Unit
+        onChunk: suspend (String, String) -> Unit
     ) {
         val headers = buildMap {
             put("Content-Type", "application/json")
@@ -131,9 +131,12 @@ class LocalAiClient {
         httpStreamSse("$baseUrl/chat/completions", buildOpenAiPayload(modelId, history, true), headers) { data ->
             if (data == "[DONE]") return@httpStreamSse
             val json = JSONObject(data)
-            val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
-            val content = delta?.optString("content")
-            if (!content.isNullOrEmpty()) onChunk(content)
+            val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return@httpStreamSse
+            val reasoning = delta.optString("reasoning_content").ifEmpty { delta.optString("reasoning") }
+            val content = delta.optString("content")
+            if (reasoning.isNotEmpty() || content.isNotEmpty()) {
+                onChunk(content, reasoning)
+            }
         }
     }
 
@@ -182,7 +185,7 @@ class LocalAiClient {
         apiKey: String,
         modelId: String,
         history: List<ChatMessage>,
-        onChunk: suspend (String) -> Unit
+        onChunk: suspend (String, String) -> Unit
     ) {
         httpStreamSse(
             "$baseUrl/models/$modelId:streamGenerateContent?alt=sse&key=$apiKey",
@@ -190,9 +193,19 @@ class LocalAiClient {
             mapOf("Content-Type" to "application/json")
         ) { data ->
             val json = JSONObject(data)
-            val text = json.optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)?.optString("text")
-            if (!text.isNullOrEmpty()) onChunk(text)
+            val parts = json.optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts") ?: return@httpStreamSse
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i) ?: continue
+                val text = part.optString("text")
+                if (text.isNotEmpty()) {
+                    if (part.optBoolean("thought", false)) {
+                        onChunk("", text)
+                    } else {
+                        onChunk(text, "")
+                    }
+                }
+            }
         }
     }
 
@@ -251,7 +264,7 @@ class LocalAiClient {
         apiKey: String,
         modelId: String,
         history: List<ChatMessage>,
-        onChunk: suspend (String) -> Unit
+        onChunk: suspend (String, String) -> Unit
     ) {
         val headers = mapOf(
             "Content-Type" to "application/json",
@@ -261,8 +274,17 @@ class LocalAiClient {
         httpStreamSse("$baseUrl/messages", buildAnthropicPayload(modelId, history, true), headers) { data ->
             val json = JSONObject(data)
             if (json.optString("type") == "content_block_delta") {
-                val text = json.optJSONObject("delta")?.optString("text")
-                if (!text.isNullOrEmpty()) onChunk(text)
+                val delta = json.optJSONObject("delta") ?: return@httpStreamSse
+                when (delta.optString("type")) {
+                    "thinking_delta" -> {
+                        val t = delta.optString("thinking")
+                        if (t.isNotEmpty()) onChunk("", t)
+                    }
+                    else -> {
+                        val t = delta.optString("text")
+                        if (t.isNotEmpty()) onChunk(t, "")
+                    }
+                }
             }
         }
     }
@@ -294,7 +316,7 @@ class LocalAiClient {
         apiKey: String,
         modelId: String,
         history: List<ChatMessage>,
-        onChunk: suspend (String) -> Unit
+        onChunk: suspend (String, String) -> Unit
     ) {
         val headers = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer $apiKey")
         httpStreamSse("$baseUrl/chat", buildCoherePayload(modelId, history, true), headers) { data ->
@@ -302,7 +324,7 @@ class LocalAiClient {
             if (json.optString("type") == "content-delta") {
                 val text = json.optJSONObject("delta")?.optJSONObject("message")
                     ?.optJSONObject("content")?.optString("text")
-                if (!text.isNullOrEmpty()) onChunk(text)
+                if (!text.isNullOrEmpty()) onChunk(text, "")
             }
         }
     }
