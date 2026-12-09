@@ -1,0 +1,279 @@
+package com.shado.localai.tools
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+
+data class ToolCallRequest(
+    val callId: String,
+    val name: String,
+    val argumentsJson: String
+)
+
+data class ToolExecutionResult(
+    val outputText: String,
+    val uiLabel: String,
+    val imageBase64: String? = null,
+    val isFinalMessage: Boolean = false,
+    val finalText: String? = null
+)
+
+class ToolExecutor(context: Context) {
+    init {
+        ToolDaemon.ensureInit(context)
+    }
+
+    private val taskCounter = AtomicInteger(1)
+
+    fun resolvePath(rawPath: String?): File {
+        val home = ToolDaemon.homeDir
+        val p = rawPath?.trim().orEmpty()
+        if (p.isEmpty() || p == "~") return home
+        if (p.startsWith("~/")) return File(home, p.removePrefix("~/"))
+        val f = File(p)
+        return if (f.isAbsolute) f else File(home, p)
+    }
+
+    fun execute(call: ToolCallRequest): ToolExecutionResult {
+        val args = runCatching { JSONObject(call.argumentsJson) }.getOrElse { JSONObject() }
+        return when (call.name) {
+            "read_file" -> execReadFile(args)
+            "write_file" -> execWriteFile(args)
+            "run_command" -> execRunCommand(args)
+            "manage" -> execManage(args)
+            "final_message" -> {
+                val msg = args.optString("message").ifBlank { args.optString("text") }
+                ToolExecutionResult(
+                    outputText = "{\"delivered\":true}",
+                    uiLabel = "Finalized",
+                    isFinalMessage = true,
+                    finalText = msg
+                )
+            }
+            else -> ToolExecutionResult(
+                outputText = "{\"error\":\"Unknown tool: ${call.name}\"}",
+                uiLabel = "Unknown tool ${call.name}"
+            )
+        }
+    }
+
+    private fun execReadFile(args: JSONObject): ToolExecutionResult {
+        val rawPath = args.optString("path").ifBlank { args.optString("filename") }
+        val file = resolvePath(rawPath)
+        if (!file.exists() || !file.isFile) {
+            return ToolExecutionResult(
+                outputText = "{\"error\":\"File not found: ${file.absolutePath}\"}",
+                uiLabel = "Read failed: ${file.name}"
+            )
+        }
+
+        val ext = file.extension.lowercase()
+        if (ext in setOf("png", "jpg", "jpeg", "webp", "gif")) {
+            val b64 = encodeImageFile(file)
+            return if (b64 != null) {
+                ToolExecutionResult(
+                    outputText = "{\"path\":\"${file.absolutePath}\",\"type\":\"image\",\"note\":\"Image attached for visual inspection\"}",
+                    uiLabel = "Read ${file.name}",
+                    imageBase64 = b64
+                )
+            } else {
+                ToolExecutionResult(
+                    outputText = "{\"error\":\"Failed to decode image\"}",
+                    uiLabel = "Read failed: ${file.name}"
+                )
+            }
+        }
+
+        val startLine = args.optInt("start_line", 1).coerceAtLeast(1)
+        val endLine = args.optInt("end_line", startLine + 199).coerceAtLeast(startLine)
+        val lines = runCatching { file.readLines() }.getOrElse {
+            return ToolExecutionResult(
+                outputText = "{\"error\":\"${it.message}\"}",
+                uiLabel = "Read failed: ${file.name}"
+            )
+        }
+        val fromIdx = (startLine - 1).coerceAtMost(lines.size)
+        val toIdx = endLine.coerceAtMost(lines.size)
+        val slice = buildString {
+            for (i in fromIdx until toIdx) {
+                append(i + 1).append(": ").appendLine(lines[i])
+            }
+        }
+        val resultJson = JSONObject().apply {
+            put("path", file.absolutePath)
+            put("total_lines", lines.size)
+            put("start_line", startLine)
+            put("end_line", toIdx)
+            put("content", slice.take(16000))
+        }.toString()
+
+        return ToolExecutionResult(
+            outputText = resultJson,
+            uiLabel = "Read ${file.name}"
+        )
+    }
+
+    private fun execWriteFile(args: JSONObject): ToolExecutionResult {
+        val rawPath = args.optString("path").ifBlank { args.optString("filename") }
+        if (rawPath.isBlank()) {
+            return ToolExecutionResult("{\"error\":\"Missing path\"}", "Write failed")
+        }
+        val file = resolvePath(rawPath)
+        val content = args.optString("content")
+        val append = args.optBoolean("append", false)
+        return runCatching {
+            file.parentFile?.mkdirs()
+            if (append) file.appendText(content) else file.writeText(content)
+            ToolExecutionResult(
+                outputText = JSONObject().apply {
+                    put("ok", true)
+                    put("path", file.absolutePath)
+                    put("bytes", content.toByteArray().size)
+                }.toString(),
+                uiLabel = "Wrote ${file.name}"
+            )
+        }.getOrElse {
+            ToolExecutionResult("{\"error\":\"${it.message}\"}", "Write failed: ${file.name}")
+        }
+    }
+
+    private fun execRunCommand(args: JSONObject): ToolExecutionResult {
+        val cmd = args.optString("command")
+        if (cmd.isBlank()) {
+            return ToolExecutionResult("{\"error\":\"Missing command\"}", "Run failed")
+        }
+        val path = resolvePath(args.optString("path")).absolutePath
+        val id = args.optString("id").ifBlank { "task_${taskCounter.getAndIncrement()}" }
+        val timeoutSec = args.optInt("timeout_seconds", 0).coerceAtLeast(0)
+        val jsonStr = ToolDaemon.runCommand(id = id, command = cmd, path = path, waitMs = 5000, timeoutSec = timeoutSec)
+        val status = runCatching { JSONObject(jsonStr).optString("status", "running") }.getOrDefault("running")
+        val label = when (status) {
+            "ended" -> "Executed ($id)"
+            "waiting_for_input" -> "Waiting for input ($id)"
+            "timed_out" -> "Timed out ($id)"
+            else -> "Executing ($id)"
+        }
+        return ToolExecutionResult(outputText = jsonStr, uiLabel = label)
+    }
+
+    private fun execManage(args: JSONObject): ToolExecutionResult {
+        val action = args.optString("action").lowercase()
+        val id = args.optString("id")
+        if (id.isBlank()) {
+            return ToolExecutionResult("{\"error\":\"Missing task id\"}", "Manage failed")
+        }
+        return when (action) {
+            "inspect" -> {
+                val jsonStr = ToolDaemon.inspect(id)
+                val status = runCatching { JSONObject(jsonStr).optString("status", "unknown") }.getOrDefault("unknown")
+                ToolExecutionResult(jsonStr, "Inspect $id: $status")
+            }
+            "send_input" -> {
+                val input = args.optString("input")
+                val jsonStr = ToolDaemon.sendInput(id, input)
+                ToolExecutionResult(jsonStr, "Sent input to $id")
+            }
+            "kill" -> {
+                val jsonStr = ToolDaemon.kill(id)
+                ToolExecutionResult(jsonStr, "Killed $id")
+            }
+            else -> ToolExecutionResult("{\"error\":\"Unknown action: $action\"}", "Manage failed")
+        }
+    }
+
+    private fun encodeImageFile(file: File): String? = runCatching {
+        val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+        val maxDim = 1024
+        val scale = minOf(maxDim.toFloat() / raw.width, maxDim.toFloat() / raw.height, 1f)
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt(), (raw.height * scale).toInt(), true)
+        } else raw
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }.getOrNull()
+
+    companion object {
+        fun openAiToolsArray(): JSONArray = JSONArray().apply {
+            put(tool("read_file", "Read a text file (with optional 1-based start_line/end_line) or an image file inside the workspace.", obj(
+                "path" to prop("string", "File path relative to home or absolute"),
+                "start_line" to prop("integer", "1-based start line (optional)"),
+                "end_line" to prop("integer", "1-based end line (optional)")
+            ), listOf("path")))
+
+            put(tool("write_file", "Create, overwrite, or append to a file inside the workspace.", obj(
+                "path" to prop("string", "Target file path or filename"),
+                "content" to prop("string", "File content to write"),
+                "append" to prop("boolean", "Append instead of overwriting (default false)")
+            ), listOf("path", "content")))
+
+            put(tool("run_command", "Run a shell command in /system/bin/sh inside a real PTY. Waits 5s; if still running, returns background task status and id.", obj(
+                "command" to prop("string", "Shell command to execute"),
+                "path" to prop("string", "Working directory (defaults to home)"),
+                "id" to prop("string", "Optional task id"),
+                "timeout_seconds" to prop("integer", "Optional timeout in seconds; notifies on timeout")
+            ), listOf("command")))
+
+            put(tool("manage", "Manage a background PTY task: inspect status/output, send_input (text, <enter>, <ctrl+c>, <ctrl+d>), or kill.", obj(
+                "action" to prop("string", "inspect, send_input, or kill"),
+                "id" to prop("string", "Task id"),
+                "input" to prop("string", "Input text or control key for send_input")
+            ), listOf("action", "id")))
+
+            put(tool("final_message", "Deliver the final response to the user and end tool execution.", obj(
+                "message" to prop("string", "Final response text")
+            ), listOf("message")))
+        }
+
+        fun geminiToolsArray(): JSONArray {
+            val decls = JSONArray()
+            val openAi = openAiToolsArray()
+            for (i in 0 until openAi.length()) {
+                decls.put(openAi.getJSONObject(i).getJSONObject("function"))
+            }
+            return JSONArray().put(JSONObject().put("functionDeclarations", decls))
+        }
+
+        fun anthropicToolsArray(): JSONArray {
+            val arr = JSONArray()
+            val openAi = openAiToolsArray()
+            for (i in 0 until openAi.length()) {
+                val fn = openAi.getJSONObject(i).getJSONObject("function")
+                arr.put(JSONObject().apply {
+                    put("name", fn.getString("name"))
+                    put("description", fn.getString("description"))
+                    put("input_schema", fn.getJSONObject("parameters"))
+                })
+            }
+            return arr
+        }
+
+        private fun tool(name: String, desc: String, props: JSONObject, req: List<String>) = JSONObject().apply {
+            put("type", "function")
+            put("function", JSONObject().apply {
+                put("name", name)
+                put("description", desc)
+                put("parameters", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", props)
+                    put("required", JSONArray(req))
+                })
+            })
+        }
+
+        private fun obj(vararg pairs: Pair<String, JSONObject>) = JSONObject().apply {
+            pairs.forEach { (k, v) -> put(k, v) }
+        }
+
+        private fun prop(type: String, desc: String) = JSONObject().apply {
+            put("type", type)
+            put("description", desc)
+        }
+    }
+}

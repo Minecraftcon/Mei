@@ -1,5 +1,7 @@
 package com.shado.localai.data
 
+import com.shado.localai.tools.ToolCallRequest
+import com.shado.localai.tools.ToolExecutor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -12,6 +14,15 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class ApiMessage(
+    val role: String, // "system", "user", "assistant", "tool"
+    val content: String = "",
+    val imagesBase64: List<String> = emptyList(),
+    val toolCalls: List<ToolCallRequest> = emptyList(),
+    val toolCallId: String? = null,
+    val toolName: String? = null
+)
+
 class LocalAiClient {
 
     suspend fun sendMessage(
@@ -20,31 +31,36 @@ class LocalAiClient {
         history: List<ChatMessage>
     ): String = withContext(Dispatchers.IO) {
         val cleanBase = api.baseUrl.trimEnd('/')
-        val validHistory = history.filter { !it.isError }
+        val valid = history.filter { !it.isError }.map { ApiMessage(it.role, it.content, it.imagesBase64) }
 
         when (api.provider.protocol) {
-            ApiProtocol.OPENAI_COMPATIBLE -> sendOpenAiCompatible(cleanBase, api.apiKey, modelId, validHistory)
-            ApiProtocol.GEMINI -> sendGemini(cleanBase, api.apiKey, modelId, validHistory)
-            ApiProtocol.ANTHROPIC -> sendAnthropic(cleanBase, api.apiKey, modelId, validHistory)
-            ApiProtocol.COHERE -> sendCohere(cleanBase, api.apiKey, modelId, validHistory)
+            ApiProtocol.OPENAI_COMPATIBLE -> sendOpenAiCompatible(cleanBase, api.apiKey, modelId, valid)
+            ApiProtocol.GEMINI -> sendGemini(cleanBase, api.apiKey, modelId, valid)
+            ApiProtocol.ANTHROPIC -> sendAnthropic(cleanBase, api.apiKey, modelId, valid)
+            ApiProtocol.COHERE -> sendCohere(cleanBase, api.apiKey, modelId, valid)
         }
     }
 
-    suspend fun streamMessage(
+    suspend fun streamWithTools(
         api: ApiConfig,
         modelId: String,
-        history: List<ChatMessage>,
+        history: List<ApiMessage>,
         reasoningEffort: String? = null,
+        enableTools: Boolean = false,
         onChunk: suspend (text: String, thinking: String) -> Unit
-    ) = withContext(Dispatchers.IO) {
+    ): List<ToolCallRequest> = withContext(Dispatchers.IO) {
         val cleanBase = api.baseUrl.trimEnd('/')
-        val validHistory = history.filter { !it.isError }
-
         when (api.provider.protocol) {
-            ApiProtocol.OPENAI_COMPATIBLE -> streamOpenAiCompatible(cleanBase, api.apiKey, modelId, validHistory, reasoningEffort, onChunk)
-            ApiProtocol.GEMINI -> streamGemini(cleanBase, api.apiKey, modelId, validHistory, onChunk)
-            ApiProtocol.ANTHROPIC -> streamAnthropic(cleanBase, api.apiKey, modelId, validHistory, onChunk)
-            ApiProtocol.COHERE -> streamCohere(cleanBase, api.apiKey, modelId, validHistory, onChunk)
+            ApiProtocol.OPENAI_COMPATIBLE ->
+                streamOpenAiCompatible(cleanBase, api.apiKey, modelId, history, reasoningEffort, enableTools, onChunk)
+            ApiProtocol.GEMINI ->
+                streamGemini(cleanBase, api.apiKey, modelId, history, enableTools, onChunk)
+            ApiProtocol.ANTHROPIC ->
+                streamAnthropic(cleanBase, api.apiKey, modelId, history, enableTools, onChunk)
+            ApiProtocol.COHERE -> {
+                streamCohere(cleanBase, api.apiKey, modelId, history, onChunk)
+                emptyList()
+            }
         }
     }
 
@@ -79,15 +95,33 @@ class LocalAiClient {
 
     private fun buildOpenAiPayload(
         modelId: String,
-        history: List<ChatMessage>,
+        history: List<ApiMessage>,
         stream: Boolean,
-        reasoningEffort: String? = null
+        reasoningEffort: String? = null,
+        enableTools: Boolean = false
     ): String {
         val messagesArray = JSONArray().apply {
             history.forEach { msg ->
                 put(JSONObject().apply {
                     put("role", msg.role)
-                    if (msg.imagesBase64.isEmpty()) {
+                    if (msg.role == "tool") {
+                        put("tool_call_id", msg.toolCallId ?: "")
+                        put("content", msg.content)
+                    } else if (msg.toolCalls.isNotEmpty()) {
+                        if (msg.content.isNotBlank()) put("content", msg.content) else put("content", JSONObject.NULL)
+                        put("tool_calls", JSONArray().apply {
+                            msg.toolCalls.forEach { tc ->
+                                put(JSONObject().apply {
+                                    put("id", tc.callId)
+                                    put("type", "function")
+                                    put("function", JSONObject().apply {
+                                        put("name", tc.name)
+                                        put("arguments", tc.argumentsJson)
+                                    })
+                                })
+                            }
+                        })
+                    } else if (msg.imagesBase64.isEmpty()) {
                         put("content", msg.content)
                     } else {
                         val parts = JSONArray()
@@ -113,10 +147,13 @@ class LocalAiClient {
             if (!reasoningEffort.isNullOrBlank()) {
                 put("reasoning_effort", reasoningEffort)
             }
+            if (enableTools) {
+                put("tools", ToolExecutor.openAiToolsArray())
+            }
         }.toString()
     }
 
-    private fun sendOpenAiCompatible(baseUrl: String, apiKey: String, modelId: String, history: List<ChatMessage>): String {
+    private fun sendOpenAiCompatible(baseUrl: String, apiKey: String, modelId: String, history: List<ApiMessage>): String {
         val headers = buildMap {
             put("Content-Type", "application/json")
             if (apiKey.isNotBlank()) put("Authorization", "Bearer $apiKey")
@@ -129,16 +166,25 @@ class LocalAiClient {
         baseUrl: String,
         apiKey: String,
         modelId: String,
-        history: List<ChatMessage>,
+        history: List<ApiMessage>,
         reasoningEffort: String?,
+        enableTools: Boolean,
         onChunk: suspend (String, String) -> Unit
-    ) {
+    ): List<ToolCallRequest> {
         val headers = buildMap {
             put("Content-Type", "application/json")
             put("Accept", "text/event-stream")
             if (apiKey.isNotBlank()) put("Authorization", "Bearer $apiKey")
         }
-        httpStreamSse("$baseUrl/chat/completions", buildOpenAiPayload(modelId, history, true, reasoningEffort), headers) { data ->
+        val callIds = mutableMapOf<Int, String>()
+        val callNames = mutableMapOf<Int, String>()
+        val callArgs = mutableMapOf<Int, StringBuilder>()
+
+        httpStreamSse(
+            "$baseUrl/chat/completions",
+            buildOpenAiPayload(modelId, history, true, reasoningEffort, enableTools),
+            headers
+        ) { data ->
             if (data == "[DONE]") return@httpStreamSse
             val json = JSONObject(data)
             val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return@httpStreamSse
@@ -147,23 +193,71 @@ class LocalAiClient {
             if (reasoning.isNotEmpty() || content.isNotEmpty()) {
                 onChunk(content, reasoning)
             }
+            val tcArr = delta.optJSONArray("tool_calls")
+            if (tcArr != null) {
+                for (i in 0 until tcArr.length()) {
+                    val tc = tcArr.optJSONObject(i) ?: continue
+                    val idx = tc.optInt("index", i)
+                    val id = tc.optString("id")
+                    if (id.isNotEmpty()) callIds[idx] = id
+                    val fn = tc.optJSONObject("function")
+                    if (fn != null) {
+                        val name = fn.optString("name")
+                        if (name.isNotEmpty()) callNames[idx] = name
+                        val argChunk = fn.optString("arguments")
+                        if (argChunk.isNotEmpty()) {
+                            callArgs.getOrPut(idx) { StringBuilder() }.append(argChunk)
+                        }
+                    }
+                }
+            }
+        }
+
+        return callNames.keys.sorted().map { idx ->
+            ToolCallRequest(
+                callId = callIds[idx] ?: "call_$idx",
+                name = callNames[idx].orEmpty(),
+                argumentsJson = callArgs[idx]?.toString().orEmpty().ifBlank { "{}" }
+            )
         }
     }
 
-    private fun buildGeminiPayload(history: List<ChatMessage>): String {
+    private fun buildGeminiPayload(history: List<ApiMessage>, enableTools: Boolean = false): String {
         val contents = JSONArray().apply {
             history.filter { it.role != "system" }.forEach { msg ->
                 val parts = JSONArray()
-                if (msg.content.isNotBlank()) {
-                    parts.put(JSONObject().put("text", msg.content))
-                }
-                msg.imagesBase64.forEach { b64 ->
+                if (msg.role == "tool") {
                     parts.put(
                         JSONObject().put(
-                            "inlineData",
-                            JSONObject().put("mimeType", "image/jpeg").put("data", b64)
+                            "functionResponse",
+                            JSONObject().apply {
+                                put("name", msg.toolName ?: "tool")
+                                put("response", JSONObject().put("result", msg.content))
+                            }
                         )
                     )
+                } else if (msg.toolCalls.isNotEmpty()) {
+                    msg.toolCalls.forEach { tc ->
+                        parts.put(
+                            JSONObject().put(
+                                "functionCall",
+                                JSONObject().apply {
+                                    put("name", tc.name)
+                                    put("args", runCatching { JSONObject(tc.argumentsJson) }.getOrElse { JSONObject() })
+                                }
+                            )
+                        )
+                    }
+                } else {
+                    if (msg.content.isNotBlank()) parts.put(JSONObject().put("text", msg.content))
+                    msg.imagesBase64.forEach { b64 ->
+                        parts.put(
+                            JSONObject().put(
+                                "inlineData",
+                                JSONObject().put("mimeType", "image/jpeg").put("data", b64)
+                            )
+                        )
+                    }
                 }
                 put(JSONObject().apply {
                     put("role", if (msg.role == "assistant") "model" else "user")
@@ -177,10 +271,13 @@ class LocalAiClient {
             if (sys != null) {
                 put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys.content))))
             }
+            if (enableTools) {
+                put("tools", ToolExecutor.geminiToolsArray())
+            }
         }.toString()
     }
 
-    private fun sendGemini(baseUrl: String, apiKey: String, modelId: String, history: List<ChatMessage>): String {
+    private fun sendGemini(baseUrl: String, apiKey: String, modelId: String, history: List<ApiMessage>): String {
         val resp = httpPost(
             "$baseUrl/models/$modelId:generateContent?key=$apiKey",
             buildGeminiPayload(history),
@@ -194,12 +291,14 @@ class LocalAiClient {
         baseUrl: String,
         apiKey: String,
         modelId: String,
-        history: List<ChatMessage>,
+        history: List<ApiMessage>,
+        enableTools: Boolean,
         onChunk: suspend (String, String) -> Unit
-    ) {
+    ): List<ToolCallRequest> {
+        val calls = mutableListOf<ToolCallRequest>()
         httpStreamSse(
             "$baseUrl/models/$modelId:streamGenerateContent?alt=sse&key=$apiKey",
-            buildGeminiPayload(history),
+            buildGeminiPayload(history, enableTools),
             mapOf("Content-Type" to "application/json")
         ) { data ->
             val json = JSONObject(data)
@@ -209,42 +308,76 @@ class LocalAiClient {
                 val part = parts.optJSONObject(i) ?: continue
                 val text = part.optString("text")
                 if (text.isNotEmpty()) {
-                    if (part.optBoolean("thought", false)) {
-                        onChunk("", text)
-                    } else {
-                        onChunk(text, "")
+                    if (part.optBoolean("thought", false)) onChunk("", text) else onChunk(text, "")
+                }
+                val fc = part.optJSONObject("functionCall")
+                if (fc != null) {
+                    val name = fc.optString("name")
+                    val args = fc.optJSONObject("args")?.toString() ?: "{}"
+                    if (name.isNotEmpty()) {
+                        calls.add(ToolCallRequest("gem_${calls.size}", name, args))
                     }
                 }
             }
         }
+        return calls
     }
 
-    private fun buildAnthropicPayload(modelId: String, history: List<ChatMessage>, stream: Boolean): String {
+    private fun buildAnthropicPayload(
+        modelId: String,
+        history: List<ApiMessage>,
+        stream: Boolean,
+        enableTools: Boolean = false
+    ): String {
         val messagesArray = JSONArray().apply {
             history.filter { it.role != "system" }.forEach { msg ->
                 put(JSONObject().apply {
-                    put("role", msg.role)
-                    if (msg.imagesBase64.isEmpty()) {
-                        put("content", msg.content)
+                    if (msg.role == "tool") {
+                        put("role", "user")
+                        put("content", JSONArray().put(JSONObject().apply {
+                            put("type", "tool_result")
+                            put("tool_use_id", msg.toolCallId ?: "")
+                            put("content", msg.content)
+                        }))
+                    } else if (msg.toolCalls.isNotEmpty()) {
+                        put("role", "assistant")
+                        put("content", JSONArray().apply {
+                            if (msg.content.isNotBlank()) {
+                                put(JSONObject().put("type", "text").put("text", msg.content))
+                            }
+                            msg.toolCalls.forEach { tc ->
+                                put(JSONObject().apply {
+                                    put("type", "tool_use")
+                                    put("id", tc.callId)
+                                    put("name", tc.name)
+                                    put("input", runCatching { JSONObject(tc.argumentsJson) }.getOrElse { JSONObject() })
+                                })
+                            }
+                        })
                     } else {
-                        val parts = JSONArray()
-                        msg.imagesBase64.forEach { b64 ->
-                            parts.put(
-                                JSONObject()
-                                    .put("type", "image")
-                                    .put(
-                                        "source",
-                                        JSONObject()
-                                            .put("type", "base64")
-                                            .put("media_type", "image/jpeg")
-                                            .put("data", b64)
-                                    )
-                            )
+                        put("role", msg.role)
+                        if (msg.imagesBase64.isEmpty()) {
+                            put("content", msg.content)
+                        } else {
+                            val parts = JSONArray()
+                            msg.imagesBase64.forEach { b64 ->
+                                parts.put(
+                                    JSONObject()
+                                        .put("type", "image")
+                                        .put(
+                                            "source",
+                                            JSONObject()
+                                                .put("type", "base64")
+                                                .put("media_type", "image/jpeg")
+                                                .put("data", b64)
+                                        )
+                                )
+                            }
+                            if (msg.content.isNotBlank()) {
+                                parts.put(JSONObject().put("type", "text").put("text", msg.content))
+                            }
+                            put("content", parts)
                         }
-                        if (msg.content.isNotBlank()) {
-                            parts.put(JSONObject().put("type", "text").put("text", msg.content))
-                        }
-                        put("content", parts)
                     }
                 })
             }
@@ -256,10 +389,11 @@ class LocalAiClient {
             put("messages", messagesArray)
             val sys = history.firstOrNull { it.role == "system" }
             if (sys != null) put("system", sys.content)
+            if (enableTools) put("tools", ToolExecutor.anthropicToolsArray())
         }.toString()
     }
 
-    private fun sendAnthropic(baseUrl: String, apiKey: String, modelId: String, history: List<ChatMessage>): String {
+    private fun sendAnthropic(baseUrl: String, apiKey: String, modelId: String, history: List<ApiMessage>): String {
         val headers = mapOf(
             "Content-Type" to "application/json",
             "x-api-key" to apiKey,
@@ -273,33 +407,61 @@ class LocalAiClient {
         baseUrl: String,
         apiKey: String,
         modelId: String,
-        history: List<ChatMessage>,
+        history: List<ApiMessage>,
+        enableTools: Boolean,
         onChunk: suspend (String, String) -> Unit
-    ) {
+    ): List<ToolCallRequest> {
         val headers = mapOf(
             "Content-Type" to "application/json",
             "x-api-key" to apiKey,
             "anthropic-version" to "2023-06-01"
         )
-        httpStreamSse("$baseUrl/messages", buildAnthropicPayload(modelId, history, true), headers) { data ->
+        val toolIds = mutableMapOf<Int, String>()
+        val toolNames = mutableMapOf<Int, String>()
+        val toolJson = mutableMapOf<Int, StringBuilder>()
+
+        httpStreamSse("$baseUrl/messages", buildAnthropicPayload(modelId, history, true, enableTools), headers) { data ->
             val json = JSONObject(data)
-            if (json.optString("type") == "content_block_delta") {
-                val delta = json.optJSONObject("delta") ?: return@httpStreamSse
-                when (delta.optString("type")) {
-                    "thinking_delta" -> {
-                        val t = delta.optString("thinking")
-                        if (t.isNotEmpty()) onChunk("", t)
+            when (json.optString("type")) {
+                "content_block_start" -> {
+                    val idx = json.optInt("index", 0)
+                    val block = json.optJSONObject("content_block")
+                    if (block?.optString("type") == "tool_use") {
+                        toolIds[idx] = block.optString("id")
+                        toolNames[idx] = block.optString("name")
+                        toolJson[idx] = StringBuilder()
                     }
-                    else -> {
-                        val t = delta.optString("text")
-                        if (t.isNotEmpty()) onChunk(t, "")
+                }
+                "content_block_delta" -> {
+                    val idx = json.optInt("index", 0)
+                    val delta = json.optJSONObject("delta") ?: return@httpStreamSse
+                    when (delta.optString("type")) {
+                        "thinking_delta" -> {
+                            val t = delta.optString("thinking")
+                            if (t.isNotEmpty()) onChunk("", t)
+                        }
+                        "input_json_delta" -> {
+                            val p = delta.optString("partial_json")
+                            if (p.isNotEmpty()) toolJson[idx]?.append(p)
+                        }
+                        else -> {
+                            val t = delta.optString("text")
+                            if (t.isNotEmpty()) onChunk(t, "")
+                        }
                     }
                 }
             }
         }
+        return toolNames.keys.sorted().map { idx ->
+            ToolCallRequest(
+                callId = toolIds[idx] ?: "tool_$idx",
+                name = toolNames[idx].orEmpty(),
+                argumentsJson = toolJson[idx]?.toString().orEmpty().ifBlank { "{}" }
+            )
+        }
     }
 
-    private fun buildCoherePayload(modelId: String, history: List<ChatMessage>, stream: Boolean): String {
+    private fun buildCoherePayload(modelId: String, history: List<ApiMessage>, stream: Boolean): String {
         val messagesArray = JSONArray().apply {
             history.forEach { msg ->
                 put(JSONObject().apply {
@@ -315,7 +477,7 @@ class LocalAiClient {
         }.toString()
     }
 
-    private fun sendCohere(baseUrl: String, apiKey: String, modelId: String, history: List<ChatMessage>): String {
+    private fun sendCohere(baseUrl: String, apiKey: String, modelId: String, history: List<ApiMessage>): String {
         val headers = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer $apiKey")
         val resp = httpPost("$baseUrl/chat", buildCoherePayload(modelId, history, false), headers)
         return JSONObject(resp).getJSONObject("message").getJSONArray("content").getJSONObject(0).getString("text")
@@ -325,7 +487,7 @@ class LocalAiClient {
         baseUrl: String,
         apiKey: String,
         modelId: String,
-        history: List<ChatMessage>,
+        history: List<ApiMessage>,
         onChunk: suspend (String, String) -> Unit
     ) {
         val headers = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer $apiKey")

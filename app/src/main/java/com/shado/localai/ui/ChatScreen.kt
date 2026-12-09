@@ -117,6 +117,7 @@ import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.SquarePen
+import com.composables.icons.lucide.Terminal
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
 import kotlinx.coroutines.Dispatchers
@@ -558,8 +559,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     }
                                 }
 
-                                HorizontalDivider(color = Color(0xFF2C2E33))
-
                                 if (providerModels.isEmpty()) {
                                     Text(
                                         text = "No models saved",
@@ -610,8 +609,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
                                 val reasoningLevels = viewModel.activeReasoningLevels()
                                 if (reasoningLevels.isNotEmpty()) {
-                                    HorizontalDivider(color = Color(0xFF2C2E33))
-
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -645,6 +642,33 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 }
                                             }
                                         }
+                                    }
+                                }
+
+                                if (viewModel.activeModel?.supportsTools == true) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.enableTools = !viewModel.enableTools }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Tools",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFFE3E3E3)
+                                        )
+                                        Switch(
+                                            checked = viewModel.enableTools,
+                                            onCheckedChange = { viewModel.enableTools = it },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = Color(0xFFA8C7FA),
+                                                checkedTrackColor = Color(0xFF1B3A6B),
+                                                uncheckedThumbColor = Color(0xFF8E918F),
+                                                uncheckedTrackColor = Color(0xFF232426)
+                                            )
+                                        )
                                     }
                                 }
                             }
@@ -1091,6 +1115,12 @@ private fun MessageBubble(
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             )
         } else if (isStreaming && message.content.isEmpty()) {
+            if (message.toolLogs.isNotEmpty()) {
+                ToolLogsBlock(
+                    logs = message.toolLogs,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+            }
             if (enableReasoning) {
                 ThinkingIndicator(
                     thinking = message.thinking,
@@ -1106,6 +1136,12 @@ private fun MessageBubble(
                 )
             }
         } else {
+            if (message.toolLogs.isNotEmpty()) {
+                ToolLogsBlock(
+                    logs = message.toolLogs,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+            }
             if (enableReasoning && message.thinking.isNotBlank()) {
                 var showThought by remember(message.id) { mutableStateOf(false) }
                 Column(
@@ -1172,6 +1208,38 @@ private fun MessageBubble(
                         modifier = Modifier.size(16.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolLogsBlock(
+    logs: List<String>,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        logs.forEach { entry ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    Lucide.Terminal,
+                    contentDescription = null,
+                    tint = Color(0xFFA8C7FA),
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = entry,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF8E918F),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

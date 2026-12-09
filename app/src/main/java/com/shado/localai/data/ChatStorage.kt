@@ -58,7 +58,8 @@ data class ChatMessage(
     val content: String,
     val isError: Boolean = false,
     val imagesBase64: List<String> = emptyList(),
-    val thinking: String = ""
+    val thinking: String = "",
+    val toolLogs: List<String> = emptyList()
 )
 
 data class StoredConversation(

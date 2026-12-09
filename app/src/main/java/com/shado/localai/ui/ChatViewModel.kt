@@ -8,10 +8,13 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shado.localai.data.ApiConfig
+import com.shado.localai.data.ApiMessage
 import com.shado.localai.data.ChatMessage
 import com.shado.localai.data.ChatStorage
 import com.shado.localai.data.LocalAiClient
 import com.shado.localai.data.ModelConfig
+import com.shado.localai.tools.ToolDaemon
+import com.shado.localai.tools.ToolExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +31,7 @@ data class Conversation(
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = ChatStorage(application)
     private val client = LocalAiClient()
+    private val toolExecutor = ToolExecutor(application)
 
     val apis = mutableStateListOf<ApiConfig>()
     val models = mutableStateListOf<ModelConfig>()
@@ -56,6 +60,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var enableReasoning by mutableStateOf(true)
     var reasoningEffort by mutableStateOf("medium")
+    var enableTools by mutableStateOf(true)
 
     fun activeReasoningLevels(): List<String> {
         val model = activeModel ?: return emptyList()
@@ -312,58 +317,136 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         model: ModelConfig,
         history: List<ChatMessage>
     ) {
-        val rawContentSb = StringBuilder()
-        val explicitThinkSb = StringBuilder()
-        var lastFlush = 0L
-
-        fun splitThinkTags(): Pair<String, String> {
-            val raw = rawContentSb.toString()
-            val explicit = explicitThinkSb.toString()
-            if (explicit.isNotEmpty() || !raw.startsWith("<think>")) {
-                return raw to explicit
-            }
-            val endIdx = raw.indexOf("</think>")
-            return if (endIdx < 0) {
-                "" to raw.removePrefix("<think>")
-            } else {
-                val thinkPart = raw.substring(7, endIdx).trim()
-                val ansPart = raw.substring(endIdx + 8).trimStart()
-                ansPart to thinkPart
-            }
-        }
-
         val effort = if (model.reasoningControl && reasoningEffort.isNotBlank() && !reasoningEffort.equals("off", ignoreCase = true)) {
             reasoningEffort
         } else {
             null
         }
-        client.streamMessage(
-            api = api,
-            modelId = model.modelId,
-            history = history,
-            reasoningEffort = effort
-        ) { textChunk, thinkChunk ->
-            if (textChunk.isNotEmpty()) rawContentSb.append(textChunk)
-            if (thinkChunk.isNotEmpty()) explicitThinkSb.append(thinkChunk)
-            val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastFlush >= 80L) {
-                lastFlush = now
-                val (cSnap, tSnap) = splitThinkTags()
-                withContext(Dispatchers.Main) {
-                    val idx = conv.messages.indexOfFirst { it.id == assistantId }
-                    if (idx >= 0) {
-                        conv.messages[idx] = conv.messages[idx].copy(content = cSnap, thinking = tSnap)
+        val useTools = model.supportsTools && enableTools
+        val apiHistory = history.filter { !it.isError }
+            .map { ApiMessage(it.role, it.content, it.imagesBase64) }
+            .toMutableList()
+
+        if (useTools) {
+            val sysIdx = apiHistory.indexOfFirst { it.role == "system" }
+            val toolNote = "You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. " +
+                "Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message."
+            if (sysIdx >= 0) {
+                apiHistory[sysIdx] = apiHistory[sysIdx].copy(content = "${apiHistory[sysIdx].content}\n$toolNote")
+            } else {
+                apiHistory.add(0, ApiMessage(role = "system", content = toolNote))
+            }
+            val pendingNotes = ToolDaemon.pollNotifications()
+            if (pendingNotes != "[]" && pendingNotes.isNotBlank()) {
+                apiHistory.add(ApiMessage(role = "user", content = "[Task Notifications]\n$pendingNotes"))
+            }
+        }
+
+        val logs = mutableListOf<String>()
+
+        for (round in 0 until 12) {
+            val rawContentSb = StringBuilder()
+            val explicitThinkSb = StringBuilder()
+            var lastFlush = 0L
+
+            fun splitThinkTags(): Pair<String, String> {
+                val raw = rawContentSb.toString()
+                val explicit = explicitThinkSb.toString()
+                if (explicit.isNotEmpty() || !raw.startsWith("<think>")) {
+                    return raw to explicit
+                }
+                val endIdx = raw.indexOf("</think>")
+                return if (endIdx < 0) {
+                    "" to raw.removePrefix("<think>")
+                } else {
+                    val thinkPart = raw.substring(7, endIdx).trim()
+                    val ansPart = raw.substring(endIdx + 8).trimStart()
+                    ansPart to thinkPart
+                }
+            }
+
+            val toolCalls = client.streamWithTools(
+                api = api,
+                modelId = model.modelId,
+                history = apiHistory,
+                reasoningEffort = effort,
+                enableTools = useTools
+            ) { textChunk, thinkChunk ->
+                if (textChunk.isNotEmpty()) rawContentSb.append(textChunk)
+                if (thinkChunk.isNotEmpty()) explicitThinkSb.append(thinkChunk)
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastFlush >= 80L) {
+                    lastFlush = now
+                    val (cSnap, tSnap) = splitThinkTags()
+                    withContext(Dispatchers.Main) {
+                        val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                        if (idx >= 0) {
+                            conv.messages[idx] = conv.messages[idx].copy(content = cSnap, thinking = tSnap)
+                        }
                     }
                 }
             }
-        }
-        val (finalContent, finalThinking) = splitThinkTags()
-        val idx = conv.messages.indexOfFirst { it.id == assistantId }
-        if (idx >= 0) {
-            conv.messages[idx] = conv.messages[idx].copy(
-                content = finalContent.trim(),
-                thinking = finalThinking.trim()
+
+            val (roundContent, roundThinking) = splitThinkTags()
+            if (toolCalls.isEmpty()) {
+                val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                if (idx >= 0) {
+                    conv.messages[idx] = conv.messages[idx].copy(
+                        content = roundContent.trim(),
+                        thinking = roundThinking.trim(),
+                        toolLogs = logs.toList()
+                    )
+                }
+                break
+            }
+
+            apiHistory.add(
+                ApiMessage(
+                    role = "assistant",
+                    content = roundContent,
+                    toolCalls = toolCalls
+                )
             )
+
+            var finishedByFinal = false
+            for (call in toolCalls) {
+                val res = withContext(Dispatchers.IO) { toolExecutor.execute(call) }
+                logs.add(res.uiLabel)
+                val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                if (idx >= 0) {
+                    conv.messages[idx] = conv.messages[idx].copy(
+                        content = if (res.isFinalMessage) (res.finalText ?: roundContent).trim() else "",
+                        thinking = roundThinking.trim(),
+                        toolLogs = logs.toList()
+                    )
+                }
+                apiHistory.add(
+                    ApiMessage(
+                        role = "tool",
+                        content = res.outputText,
+                        toolCallId = call.callId,
+                        toolName = call.name
+                    )
+                )
+                if (res.imageBase64 != null && model.isMultimodal) {
+                    apiHistory.add(
+                        ApiMessage(
+                            role = "user",
+                            content = "Attached image from read_file:",
+                            imagesBase64 = listOf(res.imageBase64)
+                        )
+                    )
+                }
+                if (res.isFinalMessage) {
+                    finishedByFinal = true
+                }
+            }
+            if (finishedByFinal) break
+
+            val midNotes = ToolDaemon.pollNotifications()
+            if (midNotes != "[]" && midNotes.isNotBlank()) {
+                apiHistory.add(ApiMessage(role = "user", content = "[Task Notifications]\n$midNotes"))
+            }
         }
     }
 
