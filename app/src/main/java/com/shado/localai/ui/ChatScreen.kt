@@ -7,9 +7,16 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -66,6 +73,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -812,9 +820,15 @@ private fun MessageBubble(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             )
+        } else if (isStreaming && message.content.isEmpty()) {
+            ThreeDotsCrossingLoader(
+                modifier = Modifier
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+                    .size(36.dp)
+            )
         } else {
             MarkdownLatexText(
-                markdown = message.content.ifEmpty { "…" },
+                markdown = message.content,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -852,6 +866,85 @@ private fun MessageBubble(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ThreeDotsCrossingLoader(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "dotsLoader")
+    val u by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "u"
+    )
+
+    fun easeInOut(t: Float): Float =
+        if (t < 0.5f) 2f * t * t else 1f - (-2f * t + 2f) * (-2f * t + 2f) / 2f
+
+    fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    Canvas(modifier = modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val r = size.minDimension * 0.27f
+        val baseDotR = size.minDimension * 0.085f
+
+        val vx = floatArrayOf(0f, r * 0.866f, -r * 0.866f)
+        val vy = floatArrayOf(-r, r * 0.5f, r * 0.5f)
+        val lx = floatArrayOf(-r, 0f, r)
+
+        for (i in 0 until 3) {
+            var x: Float
+            var y: Float
+            var scale = 1f
+            var alpha = 1f
+
+            if (u < 0.34f) {
+                val p = (u / 0.34f) * 3f
+                val step = p.toInt().coerceAtMost(2)
+                val f = easeInOut(p - step)
+                val fromIdx = (i + step) % 3
+                val toIdx = (i + step + 1) % 3
+                x = lerp(vx[fromIdx], vx[toIdx], f)
+                y = lerp(vy[fromIdx], vy[toIdx], f)
+                val s = kotlin.math.sin(Math.PI * f).toFloat()
+                scale = 1f - 0.14f * s
+                alpha = 0.78f + 0.22f * (1f - s)
+            } else if (u < 0.64f) {
+                val q = (u - 0.34f) / 0.30f
+                val k = kotlin.math.cos(2.0 * Math.PI * q).toFloat()
+                x = vx[i] * k
+                y = vy[i] * k
+                val dist = kotlin.math.abs(k)
+                scale = 0.68f + 0.32f * dist
+                alpha = 0.6f + 0.4f * dist
+            } else {
+                val w = (u - 0.64f) / 0.36f
+                val blend = when {
+                    w < 0.2f -> easeInOut(w / 0.2f)
+                    w > 0.8f -> easeInOut((1f - w) / 0.2f)
+                    else -> 1f
+                }
+                val baseX = lerp(vx[i], lx[i], blend)
+                val baseY = lerp(vy[i], 0f, blend)
+                val amp = r * 0.54f * blend
+                val wave = kotlin.math.sin(w * Math.PI * 4.0 - i * 0.9).toFloat()
+                x = baseX
+                y = baseY + wave * amp
+                scale = 0.9f + 0.12f * kotlin.math.abs(wave)
+                alpha = 0.8f + 0.2f * (1f - kotlin.math.abs(wave) * 0.5f)
+            }
+
+            drawCircle(
+                color = Color.White.copy(alpha = alpha.coerceIn(0f, 1f)),
+                radius = baseDotR * scale,
+                center = Offset(cx + x, cy + y)
+            )
         }
     }
 }
