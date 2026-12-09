@@ -362,7 +362,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         var thoughtStartMs = 0L
         var totalThoughtMs = 0L
 
-        for (round in 0 until 12) {
+        for (round in 0 until 50) {
             val prefixContent = accumulatedContentSb.toString()
             val prefixThink = accumulatedThinkSb.toString()
             val rawContentSb = StringBuilder()
@@ -390,7 +390,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 modelId = model.modelId,
                 history = apiHistory,
                 reasoningEffort = effort,
-                enableTools = useTools
+                enableTools = useTools && round < 49
             ) { textChunk, thinkChunk ->
                 if (thinkChunk.isNotEmpty() && thoughtStartMs == 0L) {
                     thoughtStartMs = android.os.SystemClock.uptimeMillis()
