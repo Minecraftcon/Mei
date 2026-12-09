@@ -135,6 +135,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.shado.localai.data.ChatMessage
+import com.shado.localai.data.ToolLogEntry
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -1219,31 +1220,85 @@ private fun MessageBubble(
 
 @Composable
 private fun ToolLogsBlock(
-    logs: List<String>,
+    logs: List<ToolLogEntry>,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         logs.forEach { entry ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    Lucide.Terminal,
-                    contentDescription = null,
-                    tint = Color(0xFFA8C7FA),
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = entry,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF8E918F),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            var expanded by remember(entry) { mutableStateOf(false) }
+            val hasBody = entry.detail.isNotBlank() || entry.output.isNotBlank()
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clickable(
+                            enabled = hasBody,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { expanded = !expanded }
+                        .padding(vertical = 2.dp)
+                ) {
+                    Icon(
+                        Lucide.Terminal,
+                        contentDescription = null,
+                        tint = Color(0xFFA8C7FA),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = entry.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF8E918F),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (hasBody) {
+                        Icon(
+                            Lucide.ChevronDown,
+                            contentDescription = if (expanded) "Collapse" else "Expand",
+                            tint = Color(0xFF6E7175),
+                            modifier = Modifier
+                                .size(12.dp)
+                                .graphicsLayer { rotationZ = if (expanded) 180f else 0f }
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = expanded && hasBody) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 6.dp)
+                            .drawBehind {
+                                drawLine(
+                                    color = Color(0xFF3A4254),
+                                    start = Offset(4.dp.toPx(), 2.dp.toPx()),
+                                    end = Offset(4.dp.toPx(), size.height - 2.dp.toPx()),
+                                    strokeWidth = 2.dp.toPx()
+                                )
+                            }
+                            .padding(start = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (entry.detail.isNotBlank()) {
+                            Text(
+                                text = entry.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFE3E3E3)
+                            )
+                        }
+                        if (entry.output.isNotBlank()) {
+                            Text(
+                                text = entry.output,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF8E918F)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

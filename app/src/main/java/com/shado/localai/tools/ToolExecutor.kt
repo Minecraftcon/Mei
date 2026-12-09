@@ -19,6 +19,8 @@ data class ToolCallRequest(
 data class ToolExecutionResult(
     val outputText: String,
     val uiLabel: String,
+    val uiDetail: String = "",
+    val uiOutput: String = "",
     val imageBase64: String? = null,
     val isFinalMessage: Boolean = false,
     val finalText: String? = null
@@ -115,7 +117,9 @@ class ToolExecutor(context: Context) {
 
         return ToolExecutionResult(
             outputText = resultJson,
-            uiLabel = "Read ${file.name}"
+            uiLabel = "Read ${file.name}",
+            uiDetail = file.absolutePath,
+            uiOutput = slice.take(2000)
         )
     }
 
@@ -136,7 +140,9 @@ class ToolExecutor(context: Context) {
                     put("path", file.absolutePath)
                     put("bytes", content.toByteArray().size)
                 }.toString(),
-                uiLabel = "Wrote ${file.name}"
+                uiLabel = "Wrote ${file.name}",
+                uiDetail = file.absolutePath,
+                uiOutput = content.take(2000)
             )
         }.getOrElse {
             ToolExecutionResult("{\"error\":\"${it.message}\"}", "Write failed: ${file.name}")
@@ -152,7 +158,9 @@ class ToolExecutor(context: Context) {
         val id = args.optString("id").ifBlank { "task_${taskCounter.getAndIncrement()}" }
         val timeoutSec = args.optInt("timeout_seconds", 0).coerceAtLeast(0)
         val jsonStr = ToolDaemon.runCommand(id = id, command = cmd, path = path, waitMs = 5000, timeoutSec = timeoutSec)
-        val status = runCatching { JSONObject(jsonStr).optString("status", "running") }.getOrDefault("running")
+        val parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
+        val status = parsed?.optString("status", "running") ?: "running"
+        val outText = parsed?.optString("output", "").orEmpty()
         val shortCmd = cmd.trim().replace("\n", " ").take(36)
         val label = when (status) {
             "ended" -> "Executed $shortCmd"
@@ -160,7 +168,12 @@ class ToolExecutor(context: Context) {
             "timed_out" -> "Timed out: $shortCmd"
             else -> "Executing $shortCmd"
         }
-        return ToolExecutionResult(outputText = jsonStr, uiLabel = label)
+        return ToolExecutionResult(
+            outputText = jsonStr,
+            uiLabel = label,
+            uiDetail = cmd.trim(),
+            uiOutput = outText.take(4000)
+        )
     }
 
     private fun execManage(args: JSONObject): ToolExecutionResult {
@@ -172,17 +185,20 @@ class ToolExecutor(context: Context) {
         return when (action) {
             "inspect" -> {
                 val jsonStr = ToolDaemon.inspect(id)
-                val status = runCatching { JSONObject(jsonStr).optString("status", "unknown") }.getOrDefault("unknown")
-                ToolExecutionResult(jsonStr, "Inspect $id: $status")
+                val parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
+                val status = parsed?.optString("status", "unknown") ?: "unknown"
+                val outText = parsed?.optString("output", "").orEmpty()
+                ToolExecutionResult(jsonStr, "Inspect $id: $status", "inspect $id", outText.take(4000))
             }
             "send_input" -> {
                 val input = args.optString("input")
                 val jsonStr = ToolDaemon.sendInput(id, input)
-                ToolExecutionResult(jsonStr, "Sent input to $id")
+                val outText = runCatching { JSONObject(jsonStr).optString("output", "") }.getOrDefault("")
+                ToolExecutionResult(jsonStr, "Sent input to $id", "send_input $id: $input", outText.take(4000))
             }
             "kill" -> {
                 val jsonStr = ToolDaemon.kill(id)
-                ToolExecutionResult(jsonStr, "Killed $id")
+                ToolExecutionResult(jsonStr, "Killed $id", "kill $id", "terminated")
             }
             else -> ToolExecutionResult("{\"error\":\"Unknown action: $action\"}", "Manage failed")
         }

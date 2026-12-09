@@ -52,6 +52,12 @@ data class ModelConfig(
     val customReasoningLevels: String = ""
 )
 
+data class ToolLogEntry(
+    val label: String,
+    val detail: String = "",
+    val output: String = ""
+)
+
 data class ChatMessage(
     val id: Long = System.nanoTime(),
     val role: String, // "user", "assistant", or "system"
@@ -60,7 +66,7 @@ data class ChatMessage(
     val imagesBase64: List<String> = emptyList(),
     val thinking: String = "",
     val thoughtSeconds: Int = 0,
-    val toolLogs: List<String> = emptyList()
+    val toolLogs: List<ToolLogEntry> = emptyList()
 )
 
 data class StoredConversation(

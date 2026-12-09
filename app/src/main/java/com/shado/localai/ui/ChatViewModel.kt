@@ -13,6 +13,7 @@ import com.shado.localai.data.ChatMessage
 import com.shado.localai.data.ChatStorage
 import com.shado.localai.data.LocalAiClient
 import com.shado.localai.data.ModelConfig
+import com.shado.localai.data.ToolLogEntry
 import com.shado.localai.tools.ToolDaemon
 import com.shado.localai.tools.ToolExecutor
 import kotlinx.coroutines.CancellationException
@@ -342,7 +343,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val logs = mutableListOf<String>()
+        val logs = mutableListOf<ToolLogEntry>()
         var thoughtStartMs = 0L
         var totalThoughtMs = 0L
 
@@ -427,7 +428,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             var finishedByFinal = false
             for (call in toolCalls) {
                 val res = withContext(Dispatchers.IO) { toolExecutor.execute(call) }
-                logs.add(res.uiLabel)
+                logs.add(ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput))
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
                 if (idx >= 0) {
                     conv.messages[idx] = conv.messages[idx].copy(
