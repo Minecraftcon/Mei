@@ -338,7 +338,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             appendLine("- Downloads: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath}")
             appendLine("- Pictures: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}")
             if (useTools) {
-                append("You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message.")
+                append("You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message. IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
             }
         }.trim()
 
@@ -456,7 +456,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             var finishedByFinal = false
             for (call in toolCalls) {
                 val res = withContext(Dispatchers.IO) { toolExecutor.execute(call) }
-                logs.add(ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput))
+                logs.add(ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput, thinkOffset = accumulatedThinkSb.length))
                 if (res.isFinalMessage && !res.finalText.isNullOrBlank()) {
                     if (accumulatedContentSb.isNotEmpty()) accumulatedContentSb.append("\n\n")
                     accumulatedContentSb.append(res.finalText.trim())

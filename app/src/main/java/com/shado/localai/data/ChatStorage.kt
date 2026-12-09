@@ -55,7 +55,8 @@ data class ModelConfig(
 data class ToolLogEntry(
     val label: String,
     val detail: String = "",
-    val output: String = ""
+    val output: String = "",
+    val thinkOffset: Int = -1
 )
 
 data class ChatMessage(
@@ -303,7 +304,8 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                         ToolLogEntry(
                             label = o.optString("label"),
                             detail = o.optString("detail"),
-                            output = o.optString("output")
+                            output = o.optString("output"),
+                            thinkOffset = o.optInt("thinkOffset", -1)
                         )
                     }
                 }.getOrElse { emptyList() }
@@ -336,6 +338,7 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                             put("label", entry.label)
                             put("detail", entry.detail)
                             put("output", entry.output)
+                            put("thinkOffset", entry.thinkOffset)
                         })
                     }
                 }

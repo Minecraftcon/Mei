@@ -44,9 +44,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -1116,15 +1118,10 @@ private fun MessageBubble(
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             )
         } else if (isStreaming && message.content.isEmpty()) {
-            if (message.toolLogs.isNotEmpty()) {
-                ToolLogsBlock(
-                    logs = message.toolLogs,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                )
-            }
             if (enableReasoning) {
                 ThinkingIndicator(
                     thinking = message.thinking,
+                    toolLogs = message.toolLogs,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -1135,15 +1132,21 @@ private fun MessageBubble(
                         .padding(horizontal = 6.dp, vertical = 6.dp)
                         .size(28.dp)
                 )
+                if (message.toolLogs.isNotEmpty()) {
+                    ReasoningBuffer(
+                        thinking = "",
+                        toolLogs = message.toolLogs,
+                        autoScroll = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
+                }
             }
         } else {
-            if (message.toolLogs.isNotEmpty()) {
-                ToolLogsBlock(
-                    logs = message.toolLogs,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                )
-            }
-            if (enableReasoning && message.thinking.isNotBlank()) {
+            val hasThinking = enableReasoning && message.thinking.isNotBlank()
+            val hasTools = message.toolLogs.isNotEmpty()
+            if (hasThinking || hasTools) {
                 var showThought by remember(message.id) { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
@@ -1151,8 +1154,17 @@ private fun MessageBubble(
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     val thoughtLabel = buildString {
-                        append(if (showThought) "Hide thought" else "Thought")
-                        if (message.thoughtSeconds > 0) append(" • ${message.thoughtSeconds}s")
+                        if (hasThinking) {
+                            append(if (showThought) "Hide thought" else "Thought")
+                            if (message.thoughtSeconds > 0) append(" • ${message.thoughtSeconds}s")
+                            if (hasTools) {
+                                val n = message.toolLogs.size
+                                append(" • $n ${if (n == 1) "tool" else "tools"}")
+                            }
+                        } else {
+                            val n = message.toolLogs.size
+                            append(if (showThought) "Hide tools" else "$n ${if (n == 1) "tool" else "tools"}")
+                        }
                     }
                     Text(
                         text = thoughtLabel,
@@ -1167,7 +1179,8 @@ private fun MessageBubble(
                     )
                     AnimatedVisibility(visible = showThought) {
                         ReasoningBuffer(
-                            thinking = message.thinking,
+                            thinking = if (hasThinking) message.thinking else "",
+                            toolLogs = message.toolLogs,
                             autoScroll = false,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
@@ -1219,94 +1232,9 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun ToolLogsBlock(
-    logs: List<ToolLogEntry>,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        logs.forEach { entry ->
-            var expanded by remember(entry) { mutableStateOf(false) }
-            val hasBody = entry.detail.isNotBlank() || entry.output.isNotBlank()
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clickable(
-                            enabled = hasBody,
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { expanded = !expanded }
-                        .padding(vertical = 2.dp)
-                ) {
-                    Icon(
-                        Lucide.Terminal,
-                        contentDescription = null,
-                        tint = Color(0xFFA8C7FA),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = entry.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF8E918F),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (hasBody) {
-                        Icon(
-                            Lucide.ChevronDown,
-                            contentDescription = if (expanded) "Collapse" else "Expand",
-                            tint = Color(0xFF6E7175),
-                            modifier = Modifier
-                                .size(12.dp)
-                                .graphicsLayer { rotationZ = if (expanded) 180f else 0f }
-                        )
-                    }
-                }
-                AnimatedVisibility(visible = expanded && hasBody) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp, bottom = 6.dp)
-                            .drawBehind {
-                                drawLine(
-                                    color = Color(0xFF3A4254),
-                                    start = Offset(4.dp.toPx(), 2.dp.toPx()),
-                                    end = Offset(4.dp.toPx(), size.height - 2.dp.toPx()),
-                                    strokeWidth = 2.dp.toPx()
-                                )
-                            }
-                            .padding(start = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (entry.detail.isNotBlank()) {
-                            Text(
-                                text = entry.detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFE3E3E3)
-                            )
-                        }
-                        if (entry.output.isNotBlank()) {
-                            Text(
-                                text = entry.output,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF8E918F)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ThinkingIndicator(
     thinking: String,
+    toolLogs: List<ToolLogEntry>,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1320,8 +1248,8 @@ private fun ThinkingIndicator(
             ThreeDotsCrossingLoader(modifier = Modifier.size(28.dp))
             ShimmerThinkingText()
         }
-        if (thinking.isNotBlank()) {
-            ReasoningBuffer(thinking = thinking, autoScroll = true)
+        if (thinking.isNotBlank() || toolLogs.isNotEmpty()) {
+            ReasoningBuffer(thinking = thinking, toolLogs = toolLogs, autoScroll = true)
         }
     }
 }
@@ -1364,19 +1292,48 @@ private fun ShimmerThinkingText() {
     )
 }
 
+private sealed interface ReasoningTimelineItem {
+    data class TextPart(val text: String) : ReasoningTimelineItem
+    data class ToolPart(val entry: ToolLogEntry) : ReasoningTimelineItem
+}
+
 @Composable
 private fun ReasoningBuffer(
     thinking: String,
+    toolLogs: List<ToolLogEntry>,
     autoScroll: Boolean,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
-    val displayText = remember(thinking, autoScroll) {
-        if (autoScroll && thinking.length > 4000) {
+    val items = remember(thinking, toolLogs, autoScroll) {
+        val trimStart = if (autoScroll && thinking.length > 4000) {
             val cut = thinking.indexOf('\n', thinking.length - 4000)
-            if (cut > 0) thinking.substring(cut + 1) else thinking.takeLast(4000)
+            if (cut > 0) cut + 1 else (thinking.length - 4000)
         } else {
-            thinking
+            0
+        }
+        val visibleText = if (trimStart > 0) thinking.substring(trimStart) else thinking
+
+        if (toolLogs.isEmpty()) {
+            if (visibleText.isNotBlank()) listOf(ReasoningTimelineItem.TextPart(visibleText)) else emptyList()
+        } else {
+            val out = mutableListOf<ReasoningTimelineItem>()
+            var cursor = 0
+            for (entry in toolLogs) {
+                if (entry.thinkOffset >= 0 && entry.thinkOffset < trimStart) continue
+                val relOffset = if (entry.thinkOffset < 0) 0 else (entry.thinkOffset - trimStart).coerceIn(cursor, visibleText.length)
+                if (relOffset > cursor) {
+                    val slice = visibleText.substring(cursor, relOffset).trim()
+                    if (slice.isNotEmpty()) out.add(ReasoningTimelineItem.TextPart(slice))
+                }
+                out.add(ReasoningTimelineItem.ToolPart(entry))
+                cursor = relOffset
+            }
+            if (cursor < visibleText.length) {
+                val tail = visibleText.substring(cursor).trim()
+                if (tail.isNotEmpty()) out.add(ReasoningTimelineItem.TextPart(tail))
+            }
+            out
         }
     }
 
@@ -1396,24 +1353,106 @@ private fun ReasoningBuffer(
             .drawBehind {
                 drawLine(
                     color = Color(0xFF3A4254),
-                    start = Offset(4.dp.toPx(), 2.dp.toPx()),
-                    end = Offset(4.dp.toPx(), size.height - 2.dp.toPx()),
+                    start = Offset(7.dp.toPx(), 2.dp.toPx()),
+                    end = Offset(7.dp.toPx(), size.height - 2.dp.toPx()),
                     strokeWidth = 2.dp.toPx()
                 )
             }
-            .padding(start = 14.dp)
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(scrollState, enabled = !autoScroll)
-                .padding(vertical = 22.dp)
+                .padding(vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = displayText,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF8E918F)
-            )
+            items.forEach { item ->
+                when (item) {
+                    is ReasoningTimelineItem.TextPart -> {
+                        Text(
+                            text = item.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF8E918F),
+                            modifier = Modifier.padding(start = 20.dp)
+                        )
+                    }
+                    is ReasoningTimelineItem.ToolPart -> {
+                        val entry = item.entry
+                        var expanded by remember(entry) { mutableStateOf(false) }
+                        val hasBody = !autoScroll && (entry.detail.isNotBlank() || entry.output.isNotBlank())
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clickable(
+                                        enabled = hasBody,
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { expanded = !expanded }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier.width(20.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Icon(
+                                        Lucide.Terminal,
+                                        contentDescription = null,
+                                        tint = Color(0xFFA8C7FA),
+                                        modifier = Modifier
+                                            .offset(x = 0.5.dp)
+                                            .background(Color.Black)
+                                            .padding(vertical = 1.dp)
+                                            .size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = entry.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFC4C7C5),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (hasBody) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        Lucide.ChevronDown,
+                                        contentDescription = if (expanded) "Collapse" else "Expand",
+                                        tint = Color(0xFF6E7175),
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .graphicsLayer { rotationZ = if (expanded) 180f else 0f }
+                                    )
+                                }
+                            }
+                            AnimatedVisibility(visible = expanded && hasBody) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 20.dp, top = 2.dp, bottom = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (entry.detail.isNotBlank()) {
+                                        Text(
+                                            text = entry.detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFFE3E3E3)
+                                        )
+                                    }
+                                    if (entry.output.isNotBlank()) {
+                                        Text(
+                                            text = entry.output,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF8E918F)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         Box(
             modifier = Modifier
