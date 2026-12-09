@@ -93,6 +93,7 @@ private object MarkwonCache {
                 }
             )
         }
+        val density = appCtx.resources.displayMetrics.density
         return builder
             .usePlugin(object : AbstractMarkwonPlugin() {
                 override fun configureTheme(b: MarkwonTheme.Builder) {
@@ -102,6 +103,10 @@ private object MarkwonCache {
                         .codeTypeface(Typeface.MONOSPACE)
                         .blockQuoteColor(Color.parseColor("#3A4254"))
                         .linkColor(Color.parseColor("#A8C7FA"))
+                        .bulletWidth((4 * density).toInt())
+                        .bulletListItemStrokeWidth((1.2f * density).toInt())
+                        .listItemColor(Color.parseColor("#8E918F"))
+                        .blockMargin((20 * density).toInt())
                 }
             })
             .build()
