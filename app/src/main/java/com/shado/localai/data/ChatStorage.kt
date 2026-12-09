@@ -1,0 +1,279 @@
+package com.shado.localai.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+enum class ApiProtocol {
+    OPENAI_COMPATIBLE,
+    GEMINI,
+    ANTHROPIC,
+    COHERE
+}
+
+enum class BuiltInProvider(
+    val displayName: String,
+    val defaultBaseUrl: String,
+    val protocol: ApiProtocol,
+    val isCustom: Boolean = false
+) {
+    NVIDIA_NIM("Nvidia NIM", "https://integrate.api.nvidia.com/v1", ApiProtocol.OPENAI_COMPATIBLE),
+    GOOGLE_GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta", ApiProtocol.GEMINI),
+    GROQ("Groq", "https://api.groq.com/openai/v1", ApiProtocol.OPENAI_COMPATIBLE),
+    HMS("HMS", "https://api.deepseek.com/v1", ApiProtocol.OPENAI_COMPATIBLE),
+    OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", ApiProtocol.OPENAI_COMPATIBLE),
+    OPENAI("OpenAI", "https://api.openai.com/v1", ApiProtocol.OPENAI_COMPATIBLE),
+    ANTHROPIC("Anthropic", "https://api.anthropic.com/v1", ApiProtocol.ANTHROPIC),
+    DEEPSEEK("DeepSeek", "https://api.deepseek.com/v1", ApiProtocol.OPENAI_COMPATIBLE),
+    COHERE("Cohere", "https://api.cohere.com/v2", ApiProtocol.COHERE),
+    XAI("xAI", "https://api.x.ai/v1", ApiProtocol.OPENAI_COMPATIBLE),
+    CUSTOM_OPENAI("Custom (OpenAI Compatible)", "http://10.0.2.2:11434/v1", ApiProtocol.OPENAI_COMPATIBLE, isCustom = true),
+    CUSTOM_ANTHROPIC("Custom (Anthropic)", "https://api.anthropic.com/v1", ApiProtocol.ANTHROPIC, isCustom = true)
+}
+
+data class ApiConfig(
+    val id: Long = System.nanoTime(),
+    val name: String,
+    val provider: BuiltInProvider,
+    val baseUrl: String,
+    val apiKey: String
+)
+
+data class ModelConfig(
+    val id: Long = System.nanoTime(),
+    val apiId: Long,
+    val modelId: String,
+    val displayName: String,
+    val contextLimit: Int = 64000,
+    val isMultimodal: Boolean = false,
+    val supportsTools: Boolean = false
+)
+
+data class ChatMessage(
+    val id: Long = System.nanoTime(),
+    val role: String, // "user", "assistant", or "system"
+    val content: String,
+    val isError: Boolean = false,
+    val imagesBase64: List<String> = emptyList()
+)
+
+data class StoredConversation(
+    val id: Long,
+    val title: String,
+    val updatedAt: Long
+)
+
+class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 2) {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE conversations (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY,
+                conversation_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                is_error INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE apis (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                base_url TEXT NOT NULL,
+                api_key TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE models (
+                id INTEGER PRIMARY KEY,
+                api_id INTEGER NOT NULL,
+                model_id TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                context_limit INTEGER NOT NULL DEFAULT 64000,
+                is_multimodal INTEGER NOT NULL DEFAULT 0,
+                supports_tools INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE prefs (
+                k TEXT PRIMARY KEY,
+                v TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE models ADD COLUMN is_multimodal INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE models ADD COLUMN supports_tools INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    fun getActiveModelId(): Long? {
+        val c = readableDatabase.rawQuery("SELECT v FROM prefs WHERE k = 'active_model_id'", null)
+        return c.use { if (it.moveToFirst()) it.getString(0).toLongOrNull() else null }
+    }
+
+    fun setActiveModelId(modelId: Long) {
+        val cv = ContentValues().apply {
+            put("k", "active_model_id")
+            put("v", modelId.toString())
+        }
+        writableDatabase.insertWithOnConflict("prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun loadApis(): List<ApiConfig> {
+        val list = mutableListOf<ApiConfig>()
+        val c = readableDatabase.rawQuery("SELECT id, name, provider, base_url, api_key FROM apis ORDER BY id ASC", null)
+        c.use {
+            while (it.moveToNext()) {
+                val prov = runCatching { BuiltInProvider.valueOf(it.getString(2)) }
+                    .getOrDefault(BuiltInProvider.CUSTOM_OPENAI)
+                list.add(
+                    ApiConfig(
+                        id = it.getLong(0),
+                        name = it.getString(1),
+                        provider = prov,
+                        baseUrl = it.getString(3),
+                        apiKey = it.getString(4)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun saveApi(api: ApiConfig) {
+        val cv = ContentValues().apply {
+            put("id", api.id)
+            put("name", api.name)
+            put("provider", api.provider.name)
+            put("base_url", api.baseUrl)
+            put("api_key", api.apiKey)
+        }
+        writableDatabase.insertWithOnConflict("apis", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteApi(apiId: Long) {
+        writableDatabase.delete("apis", "id = ?", arrayOf(apiId.toString()))
+        writableDatabase.delete("models", "api_id = ?", arrayOf(apiId.toString()))
+    }
+
+    fun loadModels(): List<ModelConfig> {
+        val list = mutableListOf<ModelConfig>()
+        val c = readableDatabase.rawQuery(
+            "SELECT id, api_id, model_id, display_name, context_limit, is_multimodal, supports_tools FROM models ORDER BY id ASC",
+            null
+        )
+        c.use {
+            while (it.moveToNext()) {
+                list.add(
+                    ModelConfig(
+                        id = it.getLong(0),
+                        apiId = it.getLong(1),
+                        modelId = it.getString(2),
+                        displayName = it.getString(3),
+                        contextLimit = it.getInt(4),
+                        isMultimodal = it.getInt(5) == 1,
+                        supportsTools = it.getInt(6) == 1
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun saveModel(model: ModelConfig) {
+        val cv = ContentValues().apply {
+            put("id", model.id)
+            put("api_id", model.apiId)
+            put("model_id", model.modelId)
+            put("display_name", model.displayName)
+            put("context_limit", model.contextLimit)
+            put("is_multimodal", if (model.isMultimodal) 1 else 0)
+            put("supports_tools", if (model.supportsTools) 1 else 0)
+        }
+        writableDatabase.insertWithOnConflict("models", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteModel(modelId: Long) {
+        writableDatabase.delete("models", "id = ?", arrayOf(modelId.toString()))
+    }
+
+    fun loadConversations(): List<StoredConversation> {
+        val list = mutableListOf<StoredConversation>()
+        val c = readableDatabase.rawQuery("SELECT id, title, updated_at FROM conversations ORDER BY updated_at DESC", null)
+        c.use {
+            while (it.moveToNext()) {
+                list.add(StoredConversation(it.getLong(0), it.getString(1), it.getLong(2)))
+            }
+        }
+        return list
+    }
+
+    fun upsertConversation(id: Long, title: String, updatedAt: Long = System.currentTimeMillis()) {
+        val cv = ContentValues().apply {
+            put("id", id)
+            put("title", title)
+            put("updated_at", updatedAt)
+        }
+        writableDatabase.insertWithOnConflict("conversations", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun loadMessages(conversationId: Long): List<ChatMessage> {
+        val list = mutableListOf<ChatMessage>()
+        val c = readableDatabase.rawQuery(
+            "SELECT id, role, content, is_error FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
+            arrayOf(conversationId.toString())
+        )
+        c.use {
+            while (it.moveToNext()) {
+                list.add(ChatMessage(it.getLong(0), it.getString(1), it.getString(2), it.getInt(3) == 1))
+            }
+        }
+        return list
+    }
+
+    fun replaceMessages(conversationId: Long, messages: List<ChatMessage>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("messages", "conversation_id = ?", arrayOf(conversationId.toString()))
+            val now = System.currentTimeMillis()
+            messages.forEachIndexed { idx, msg ->
+                val cv = ContentValues().apply {
+                    put("id", msg.id)
+                    put("conversation_id", conversationId)
+                    put("role", msg.role)
+                    put("content", msg.content)
+                    put("is_error", if (msg.isError) 1 else 0)
+                    put("created_at", now + idx)
+                }
+                db.insert("messages", null, cv)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+}

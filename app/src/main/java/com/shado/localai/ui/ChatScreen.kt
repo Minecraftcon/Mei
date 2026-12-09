@@ -1,0 +1,690 @@
+package com.shado.localai.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.Copy
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Menu
+import com.composables.icons.lucide.MessageSquare
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.RotateCcw
+import com.composables.icons.lucide.Settings
+import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.SquarePen
+import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.X
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.shado.localai.data.ChatMessage
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(viewModel: ChatViewModel) {
+    var inputText by remember { mutableStateOf("") }
+    var showSettings by remember { mutableStateOf(false) }
+    var expandedMessageId by remember { mutableStateOf<Long?>(null) }
+    var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    val attachedImages = remember { mutableStateListOf<Pair<String, ImageBitmap>>() }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val listState = rememberLazyListState()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri -> encodeImageUri(context, uri) }
+                }
+                attachedImages.addAll(loaded)
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel.messages.size) {
+        if (viewModel.messages.isNotEmpty()) {
+            listState.animateScrollToItem(viewModel.messages.size - 1)
+        }
+    }
+
+    if (showSettings) {
+        SettingsScreen(
+            viewModel = viewModel,
+            onBack = { showSettings = false }
+        )
+        return
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = true,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier.fillMaxWidth(0.84f),
+                drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                drawerContainerColor = Color(0xFF121316),
+                drawerContentColor = Color(0xFFE3E3E3)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    TextButton(
+                        onClick = {
+                            viewModel.newChat()
+                            scope.launch { drawerState.close() }
+                        }
+                    ) {
+                        Icon(
+                            Lucide.SquarePen,
+                            contentDescription = "New chat",
+                            tint = Color(0xFFE3E3E3),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.size(10.dp))
+                        Text(
+                            text = "New chat",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFFE3E3E3)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(viewModel.conversations.filter { it.messages.isNotEmpty() }, key = { it.id }) { conv ->
+                            val selected = conv.id == viewModel.activeConversationId
+                            Surface(
+                                onClick = {
+                                    viewModel.selectConversation(conv.id)
+                                    scope.launch { drawerState.close() }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) Color(0xFF24262B) else Color(0xFF1A1B1F),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        Lucide.MessageSquare,
+                                        contentDescription = null,
+                                        tint = if (selected) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = conv.title,
+                                        maxLines = 1,
+                                        color = if (selected) Color(0xFFE3E3E3) else Color(0xFFBDC1C6),
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    TextButton(
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            showSettings = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Lucide.Settings,
+                                contentDescription = "Settings",
+                                tint = Color(0xFFE3E3E3),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.size(10.dp))
+                            Text(
+                                text = "Settings",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFFE3E3E3)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+    Scaffold(
+        containerColor = Color(0xFF000000),
+        topBar = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF000000),
+                                Color(0xF2000000),
+                                Color(0x99000000),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .padding(bottom = 12.dp)
+            ) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        titleContentColor = Color(0xFFE3E3E3)
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Lucide.Menu, contentDescription = "Menu", tint = Color(0xFFE3E3E3))
+                        }
+                    },
+                    title = {
+                        val shortModel = (viewModel.activeModel?.displayName ?: "No model")
+                            .substringAfterLast('/')
+                        Text(
+                            text = shortModel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF8E918F),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 180.dp)
+                        )
+                    }
+                )
+            }
+        },
+        bottomBar = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color(0x66000000),
+                                Color(0xD9000000),
+                                Color(0xFF000000)
+                            )
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = if (attachedImages.isEmpty()) CircleShape else RoundedCornerShape(28.dp),
+                    color = Color(0xFF1E1F20),
+                    tonalElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth(0.94f)
+                        .heightIn(min = 64.dp, max = 260.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                    ) {
+                        if (attachedImages.isNotEmpty()) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(attachedImages) { index, (_, thumb) ->
+                                    Box(modifier = Modifier.size(58.dp)) {
+                                        Image(
+                                            bitmap = thumb,
+                                            contentDescription = "Attached image",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(12.dp))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(2.dp)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xCC000000))
+                                                .clickable { attachedImages.removeAt(index) },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Lucide.X,
+                                                contentDescription = "Remove image",
+                                                tint = Color(0xFFE3E3E3),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (viewModel.activeModel?.isMultimodal == true) {
+                                IconButton(
+                                    onClick = { imagePicker.launch("image/*") },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        Lucide.Plus,
+                                        contentDescription = "Attach image",
+                                        tint = Color(0xFFE3E3E3),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            TextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                placeholder = {
+                                    Text(
+                                        "Ask LocalAI...",
+                                        color = Color(0xFF8E918F)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp, max = 164.dp),
+                                singleLine = false,
+                                maxLines = 6,
+                                colors = TextFieldDefaults.colors(
+                                    focusedTextColor = Color(0xFFE3E3E3),
+                                    unfocusedTextColor = Color(0xFFE3E3E3),
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    disabledContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    disabledIndicatorColor = Color.Transparent
+                                )
+                            )
+                            FilledIconButton(
+                                onClick = {
+                                    if (viewModel.isGenerating) {
+                                        viewModel.stopGeneration()
+                                    } else {
+                                        val imgs = attachedImages.map { it.first }
+                                        viewModel.sendPrompt(inputText, imgs)
+                                        inputText = ""
+                                        attachedImages.clear()
+                                    }
+                                },
+                                enabled = viewModel.isGenerating || inputText.isNotBlank() || attachedImages.isNotEmpty(),
+                                colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = Color(0xFF1B3A6B),
+                                    contentColor = Color(0xFFA8C7FA),
+                                    disabledContainerColor = Color(0xFF2B2D30),
+                                    disabledContentColor = Color(0xFF6E7175)
+                                ),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                if (viewModel.isGenerating) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(Color(0xFFA8C7FA))
+                                    )
+                                } else {
+                                    Icon(
+                                        Lucide.ArrowUp,
+                                        contentDescription = "Send",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (viewModel.messages.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Lucide.Sparkles,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "LocalAI Ready",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = viewModel.activeApi?.let { "Using ${it.name}" } ?: "Open drawer → Settings to add an API",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = innerPadding.calculateTopPadding() + 8.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 8.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(viewModel.messages, key = { it.id }) { message ->
+                        MessageBubble(
+                            message = message,
+                            isStreaming = message.id == viewModel.streamingMessageId,
+                            isExpanded = expandedMessageId == message.id,
+                            onToggle = {
+                                expandedMessageId = if (expandedMessageId == message.id) null else message.id
+                            },
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(message.content))
+                                expandedMessageId = null
+                            },
+                            onEdit = {
+                                editingMessage = message
+                                expandedMessageId = null
+                            },
+                            onRegen = {
+                                viewModel.regenerateFromMessage(message.id)
+                                expandedMessageId = null
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    editingMessage?.let { msg ->
+        var draft by remember(msg.id) { mutableStateOf(msg.content) }
+        androidx.compose.material3.AlertDialog(
+            containerColor = Color(0xFF121316),
+            onDismissRequest = { editingMessage = null },
+            title = { Text("Edit Message", color = Color(0xFFE3E3E3)) },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 10,
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color(0xFFE3E3E3),
+                        unfocusedTextColor = Color(0xFFE3E3E3),
+                        focusedBorderColor = Color(0xFF3A4254),
+                        unfocusedBorderColor = Color(0xFF232426)
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.editMessage(msg.id, draft)
+                        editingMessage = null
+                    }
+                ) {
+                    Text("Save", color = Color(0xFFA8C7FA))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMessage = null }) {
+                    Text("Cancel", color = Color(0xFF8E918F))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MessageBubble(
+    message: ChatMessage,
+    isStreaming: Boolean,
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+    onCopy: () -> Unit,
+    onEdit: () -> Unit,
+    onRegen: () -> Unit
+) {
+    val isUser = message.role == "user"
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onToggle
+            ),
+        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+    ) {
+        if (isUser) {
+            if (message.imagesBase64.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(message.imagesBase64) { b64 ->
+                        val bmp = remember(b64) {
+                            runCatching {
+                                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            }.getOrNull()
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = "Sent image",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(88.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                            )
+                        }
+                    }
+                }
+            }
+            if (message.content.isNotBlank()) {
+                Surface(
+                    color = Color(0xFF1E1F20),
+                    contentColor = Color(0xFFE3E3E3),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.widthIn(max = 310.dp)
+                ) {
+                    Text(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+            }
+        } else if (message.isError) {
+            Text(
+                text = message.content,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+            )
+        } else {
+            MarkdownLatexText(
+                markdown = message.content.ifEmpty { "…" },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+            )
+        }
+
+        AnimatedVisibility(visible = isExpanded) {
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Lucide.Copy,
+                        contentDescription = "Copy",
+                        tint = Color(0xFF8E918F),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Lucide.Pencil,
+                        contentDescription = "Edit",
+                        tint = Color(0xFF8E918F),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(onClick = onRegen, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Lucide.RotateCcw,
+                        contentDescription = "Regenerate",
+                        tint = Color(0xFF8E918F),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun encodeImageUri(context: android.content.Context, uri: Uri): Pair<String, ImageBitmap>? {
+    return runCatching {
+        val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            ?: return null
+        val maxDim = 1024
+        val scale = minOf(maxDim.toFloat() / raw.width, maxDim.toFloat() / raw.height, 1f)
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt(), (raw.height * scale).toInt(), true)
+        } else {
+            raw
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        b64 to scaled.asImageBitmap()
+    }.getOrNull()
+}
+
+

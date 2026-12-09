@@ -1,0 +1,384 @@
+package com.shado.localai.ui
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.shado.localai.data.ApiConfig
+import com.shado.localai.data.ChatMessage
+import com.shado.localai.data.ChatStorage
+import com.shado.localai.data.LocalAiClient
+import com.shado.localai.data.ModelConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class Conversation(
+    val id: Long = System.nanoTime(),
+    val title: String = "New chat",
+    val messages: MutableList<ChatMessage> = mutableStateListOf()
+)
+
+class ChatViewModel(application: Application) : AndroidViewModel(application) {
+    private val storage = ChatStorage(application)
+    private val client = LocalAiClient()
+
+    val apis = mutableStateListOf<ApiConfig>()
+    val models = mutableStateListOf<ModelConfig>()
+    var activeModelId by mutableStateOf<Long?>(null)
+        private set
+
+    val conversations = mutableStateListOf<Conversation>()
+    var activeConversationId by mutableStateOf(0L)
+        private set
+
+    val activeConversation: Conversation
+        get() = conversations.firstOrNull { it.id == activeConversationId } ?: conversations.first()
+
+    val messages: List<ChatMessage>
+        get() = activeConversation.messages
+
+    val activeModel: ModelConfig?
+        get() = models.firstOrNull { it.id == activeModelId } ?: models.firstOrNull()
+
+    val activeApi: ApiConfig?
+        get() = activeModel?.let { m -> apis.firstOrNull { it.id == m.apiId } }
+
+    var isGenerating by mutableStateOf(false)
+        private set
+    var streamingMessageId by mutableStateOf<Long?>(null)
+        private set
+
+    private var generationJob: Job? = null
+
+    fun stopGeneration() {
+        generationJob?.cancel()
+        generationJob = null
+        streamingMessageId = null
+        isGenerating = false
+        val conv = activeConversation
+        storage.upsertConversation(conv.id, conv.title)
+        storage.replaceMessages(conv.id, conv.messages)
+    }
+
+    var fetchedModels by mutableStateOf<List<String>>(emptyList())
+        private set
+    var isFetchingModels by mutableStateOf(false)
+        private set
+    var fetchError by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        apis.addAll(storage.loadApis())
+        models.addAll(storage.loadModels())
+        activeModelId = storage.getActiveModelId() ?: models.firstOrNull()?.id
+
+        val storedConvs = storage.loadConversations()
+        if (storedConvs.isEmpty()) {
+            val fresh = Conversation()
+            conversations.add(fresh)
+            activeConversationId = fresh.id
+        } else {
+            storedConvs.forEach { sc ->
+                val msgs = mutableStateListOf<ChatMessage>().apply {
+                    addAll(storage.loadMessages(sc.id))
+                }
+                conversations.add(Conversation(sc.id, sc.title, msgs))
+            }
+            val fresh = Conversation()
+            conversations.add(0, fresh)
+            activeConversationId = fresh.id
+        }
+    }
+
+    fun newChat() {
+        if (isGenerating) return
+        if (activeConversation.messages.isEmpty()) return
+        val conv = Conversation()
+        conversations.add(0, conv)
+        activeConversationId = conv.id
+    }
+
+    fun selectConversation(id: Long) {
+        if (!isGenerating && conversations.any { it.id == id }) {
+            activeConversationId = id
+        }
+    }
+
+    fun saveApi(api: ApiConfig) {
+        storage.saveApi(api)
+        val idx = apis.indexOfFirst { it.id == api.id }
+        if (idx >= 0) apis[idx] = api else apis.add(api)
+    }
+
+    fun deleteApi(apiId: Long) {
+        storage.deleteApi(apiId)
+        apis.removeAll { it.id == apiId }
+        models.removeAll { it.apiId == apiId }
+        if (activeModelId != null && models.none { it.id == activeModelId }) {
+            activeModelId = models.firstOrNull()?.id
+            activeModelId?.let { storage.setActiveModelId(it) }
+        }
+    }
+
+    fun saveModel(model: ModelConfig) {
+        storage.saveModel(model)
+        val idx = models.indexOfFirst { it.id == model.id }
+        if (idx >= 0) models[idx] = model else models.add(model)
+        if (activeModelId == null) {
+            selectModel(model.id)
+        }
+    }
+
+    fun deleteModel(modelId: Long) {
+        storage.deleteModel(modelId)
+        models.removeAll { it.id == modelId }
+        if (activeModelId == modelId) {
+            activeModelId = models.firstOrNull()?.id
+            activeModelId?.let { storage.setActiveModelId(it) }
+        }
+    }
+
+    fun selectModel(modelId: Long) {
+        activeModelId = modelId
+        storage.setActiveModelId(modelId)
+    }
+
+    fun fetchModelsForApi(api: ApiConfig) {
+        isFetchingModels = true
+        fetchError = null
+        fetchedModels = emptyList()
+        viewModelScope.launch {
+            try {
+                fetchedModels = client.fetchModels(api)
+            } catch (e: Exception) {
+                fetchError = e.message ?: "Failed to fetch models"
+            } finally {
+                isFetchingModels = false
+            }
+        }
+    }
+
+    fun sendPrompt(prompt: String, imagesBase64: List<String> = emptyList()) {
+        val trimmed = prompt.trim()
+        if ((trimmed.isEmpty() && imagesBase64.isEmpty()) || isGenerating) return
+
+        val model = activeModel
+        val api = activeApi
+        val conv = activeConversation
+
+        val isFirstTurn = conv.messages.isEmpty()
+        if (isFirstTurn) {
+            val idx = conversations.indexOfFirst { it.id == conv.id }
+            val shortTitle = (trimmed.ifEmpty { "Image prompt" }).replace("\n", " ").take(36)
+            if (idx >= 0) {
+                conversations[idx] = conv.copy(title = shortTitle)
+            }
+            storage.upsertConversation(conv.id, shortTitle)
+        }
+
+        conv.messages.add(ChatMessage(role = "user", content = trimmed, imagesBase64 = imagesBase64))
+        storage.replaceMessages(conv.id, conv.messages)
+
+        if (api == null || model == null) {
+            conv.messages.add(
+                ChatMessage(
+                    role = "assistant",
+                    content = "No API or model configured. Open the drawer → Settings to add an API and select a model.",
+                    isError = true
+                )
+            )
+            storage.replaceMessages(conv.id, conv.messages)
+            return
+        }
+
+        isGenerating = true
+        generationJob = viewModelScope.launch {
+            val assistantId = System.nanoTime()
+            try {
+                compactIfNeeded(conv, api, model)
+                val historyToSend = conv.messages.toList()
+                conv.messages.add(ChatMessage(id = assistantId, role = "assistant", content = ""))
+                streamingMessageId = assistantId
+
+                streamIntoMessage(conv, assistantId, api, model, historyToSend)
+
+                if (isFirstTurn) {
+                    val replyText = conv.messages.firstOrNull { it.id == assistantId }?.content.orEmpty()
+                    if (replyText.isNotBlank()) {
+                        launch { generateChatTitle(conv.id, trimmed, replyText, api, model) }
+                    }
+                }
+            } catch (_: CancellationException) {
+                // Stopped by user; keep partial response
+            } catch (e: Exception) {
+                val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                val errMsg = ChatMessage(
+                    id = assistantId,
+                    role = "assistant",
+                    content = "Error: ${e.message ?: "Request failed"}",
+                    isError = true
+                )
+                if (idx >= 0) conv.messages[idx] = errMsg else conv.messages.add(errMsg)
+            } finally {
+                streamingMessageId = null
+                val currentTitle = conversations.firstOrNull { it.id == conv.id }?.title ?: conv.title
+                storage.upsertConversation(conv.id, currentTitle)
+                storage.replaceMessages(conv.id, conv.messages)
+                isGenerating = false
+            }
+        }
+    }
+
+    private suspend fun streamIntoMessage(
+        conv: Conversation,
+        assistantId: Long,
+        api: ApiConfig,
+        model: ModelConfig,
+        history: List<ChatMessage>
+    ) {
+        val sb = StringBuilder()
+        var lastFlush = 0L
+        client.streamMessage(api = api, modelId = model.modelId, history = history) { chunk ->
+            sb.append(chunk)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastFlush >= 120L) {
+                lastFlush = now
+                val snapshot = sb.toString()
+                withContext(Dispatchers.Main) {
+                    val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                    if (idx >= 0) {
+                        conv.messages[idx] = conv.messages[idx].copy(content = snapshot)
+                    }
+                }
+            }
+        }
+        val finalText = sb.toString().trim()
+        val idx = conv.messages.indexOfFirst { it.id == assistantId }
+        if (idx >= 0) {
+            conv.messages[idx] = conv.messages[idx].copy(content = finalText)
+        }
+    }
+
+    private suspend fun generateChatTitle(
+        convId: Long,
+        userPrompt: String,
+        reply: String,
+        api: ApiConfig,
+        model: ModelConfig
+    ) {
+        val titlePrompt = "Reply with ONLY a 2-5 word title for this chat, no quotes or punctuation:\nUser: ${userPrompt.take(200)}\nAssistant: ${reply.take(200)}"
+        val title = runCatching {
+            client.sendMessage(
+                api = api,
+                modelId = model.modelId,
+                history = listOf(ChatMessage(role = "user", content = titlePrompt))
+            ).trim().replace("\"", "").take(40)
+        }.getOrNull()
+        if (!title.isNullOrBlank()) {
+            val idx = conversations.indexOfFirst { it.id == convId }
+            if (idx >= 0) {
+                conversations[idx] = conversations[idx].copy(title = title)
+            }
+            storage.upsertConversation(convId, title)
+        }
+    }
+
+    fun clearChat() {
+        if (!isGenerating) {
+            activeConversation.messages.clear()
+            storage.replaceMessages(activeConversation.id, emptyList())
+        }
+    }
+
+    fun editMessage(messageId: Long, newContent: String) {
+        val trimmed = newContent.trim()
+        if (trimmed.isEmpty() || isGenerating) return
+        val conv = activeConversation
+        val idx = conv.messages.indexOfFirst { it.id == messageId }
+        if (idx >= 0) {
+            conv.messages[idx] = conv.messages[idx].copy(content = trimmed, isError = false)
+            storage.replaceMessages(conv.id, conv.messages)
+        }
+    }
+
+    fun regenerateFromMessage(messageId: Long) {
+        if (isGenerating) return
+        val model = activeModel ?: return
+        val api = activeApi ?: return
+        val conv = activeConversation
+        val idx = conv.messages.indexOfFirst { it.id == messageId }
+        if (idx < 0) return
+
+        val target = conv.messages[idx]
+        val cutIndex = if (target.role == "user") idx + 1 else idx
+        if (cutIndex <= 0) return
+
+        while (conv.messages.size > cutIndex) {
+            conv.messages.removeAt(conv.messages.lastIndex)
+        }
+        storage.replaceMessages(conv.id, conv.messages)
+
+        isGenerating = true
+        generationJob = viewModelScope.launch {
+            val assistantId = System.nanoTime()
+            try {
+                compactIfNeeded(conv, api, model)
+                val historyToSend = conv.messages.toList()
+                conv.messages.add(ChatMessage(id = assistantId, role = "assistant", content = ""))
+                streamingMessageId = assistantId
+                streamIntoMessage(conv, assistantId, api, model, historyToSend)
+            } catch (_: CancellationException) {
+                // Stopped by user; keep partial response
+            } catch (e: Exception) {
+                val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                val errMsg = ChatMessage(
+                    id = assistantId,
+                    role = "assistant",
+                    content = "Error: ${e.message ?: "Request failed"}",
+                    isError = true
+                )
+                if (idx >= 0) conv.messages[idx] = errMsg else conv.messages.add(errMsg)
+            } finally {
+                streamingMessageId = null
+                storage.upsertConversation(conv.id, conv.title)
+                storage.replaceMessages(conv.id, conv.messages)
+                isGenerating = false
+            }
+        }
+    }
+
+    private suspend fun compactIfNeeded(conv: Conversation, api: ApiConfig, model: ModelConfig) {
+        val valid = conv.messages.filter { !it.isError }
+        if (valid.size <= 6) return
+        val estimatedTokens = valid.sumOf { it.content.length / 4 + 4 }
+        val threshold = (model.contextLimit * 0.85).toInt()
+        if (estimatedTokens < threshold) return
+
+        val keepCount = 4
+        val toCompact = valid.dropLast(keepCount)
+        val kept = valid.takeLast(keepCount)
+        val summaryPrompt = buildString {
+            appendLine("Summarize the following conversation concisely, preserving key facts, decisions, and code/context:")
+            toCompact.forEach { appendLine("${it.role}: ${it.content}") }
+        }
+        val summary = runCatching {
+            client.sendMessage(
+                api = api,
+                modelId = model.modelId,
+                history = listOf(ChatMessage(role = "user", content = summaryPrompt))
+            )
+        }.getOrElse {
+            toCompact.joinToString("\n") { "${it.role}: ${it.content.take(200)}" }
+        }
+
+        conv.messages.clear()
+        conv.messages.add(ChatMessage(role = "system", content = "Previous conversation summary:\n$summary"))
+        conv.messages.addAll(kept)
+    }
+}

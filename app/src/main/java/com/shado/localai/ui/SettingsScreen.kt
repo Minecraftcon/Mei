@@ -1,0 +1,636 @@
+package com.shado.localai.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.Cpu
+import com.composables.icons.lucide.Key
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.Plus
+import com.composables.icons.lucide.RefreshCw
+import com.composables.icons.lucide.Trash2
+import com.shado.localai.data.ApiConfig
+import com.shado.localai.data.BuiltInProvider
+import com.shado.localai.data.ModelConfig
+
+private enum class SettingsPage {
+    MAIN,
+    API_MANAGEMENT,
+    MODELS,
+    API_EDITOR
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: ChatViewModel,
+    onBack: () -> Unit
+) {
+    var page by remember { mutableStateOf(SettingsPage.MAIN) }
+    var editingApi by remember { mutableStateOf<ApiConfig?>(null) }
+    var selectedApiForModels by remember { mutableStateOf<ApiConfig?>(null) }
+    var showAddModelForApi by remember { mutableStateOf<ApiConfig?>(null) }
+    var editingModel by remember { mutableStateOf<ModelConfig?>(null) }
+    var modelSearch by remember { mutableStateOf("") }
+
+    Scaffold(
+        containerColor = Color(0xFF000000),
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color(0xFF000000),
+                    titleContentColor = Color(0xFFE3E3E3)
+                ),
+                navigationIcon = {
+                    IconButton(onClick = {
+                        when (page) {
+                            SettingsPage.MAIN -> onBack()
+                            SettingsPage.API_MANAGEMENT -> page = SettingsPage.MAIN
+                            SettingsPage.API_EDITOR -> {
+                                editingApi = null
+                                page = SettingsPage.API_MANAGEMENT
+                            }
+                            SettingsPage.MODELS -> {
+                                if (selectedApiForModels != null) {
+                                    selectedApiForModels = null
+                                    modelSearch = ""
+                                } else {
+                                    page = SettingsPage.MAIN
+                                }
+                            }
+                        }
+                    }) {
+                        Icon(Lucide.ArrowLeft, contentDescription = "Back", tint = Color(0xFFE3E3E3))
+                    }
+                },
+                title = {
+                    Text(
+                        text = when (page) {
+                            SettingsPage.MAIN -> "Settings"
+                            SettingsPage.API_MANAGEMENT -> "API Management"
+                            SettingsPage.API_EDITOR -> if (editingApi == null) "Add API" else "Edit API"
+                            SettingsPage.MODELS -> selectedApiForModels?.name ?: "Models"
+                        },
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                },
+                actions = {
+                    if (page == SettingsPage.MODELS && selectedApiForModels != null) {
+                        IconButton(onClick = { selectedApiForModels?.let { viewModel.fetchModelsForApi(it) } }) {
+                            Icon(Lucide.RefreshCw, contentDescription = "Refresh models", tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+        ) {
+            when (page) {
+                SettingsPage.MAIN -> {
+                    val apiCount = viewModel.apis.size
+                    val activeModelName = viewModel.activeModel?.displayName ?: "None selected"
+
+                    SettingsRow(
+                        icon = Lucide.Key,
+                        title = "API Management",
+                        subtitle = if (apiCount == 0) "Manage your API keys" else "$apiCount API${if (apiCount == 1) "" else "s"} configured",
+                        onClick = { page = SettingsPage.API_MANAGEMENT }
+                    )
+                    SettingsRow(
+                        icon = Lucide.Cpu,
+                        title = "Models",
+                        subtitle = "Active: $activeModelName",
+                        onClick = { page = SettingsPage.MODELS }
+                    )
+                }
+
+                SettingsPage.API_MANAGEMENT -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                editingApi = null
+                                page = SettingsPage.API_EDITOR
+                            }
+                            .padding(vertical = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Add API",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFFA8C7FA)
+                        )
+                        Icon(Lucide.Plus, contentDescription = "Add API", tint = Color(0xFFA8C7FA), modifier = Modifier.size(20.dp))
+                    }
+
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(viewModel.apis, key = { it.id }) { api ->
+                            val maskedKey = if (api.apiKey.length > 4) "••••${api.apiKey.takeLast(4)}" else if (api.apiKey.isBlank()) "No key" else "••••"
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        editingApi = api
+                                        page = SettingsPage.API_EDITOR
+                                    }
+                                    .padding(vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = api.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = Color(0xFFE3E3E3)
+                                    )
+                                    Text(
+                                        text = "${api.provider.displayName} • $maskedKey",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF8E918F)
+                                    )
+                                }
+                                IconButton(onClick = { viewModel.deleteApi(api.id) }) {
+                                    Icon(
+                                        Lucide.Trash2,
+                                        contentDescription = "Delete API",
+                                        tint = Color(0xFF8E918F),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsPage.API_EDITOR -> {
+                    ApiEditorView(
+                        initial = editingApi,
+                        onSave = { api ->
+                            viewModel.saveApi(api)
+                            editingApi = null
+                            page = SettingsPage.API_MANAGEMENT
+                        }
+                    )
+                }
+
+                SettingsPage.MODELS -> {
+                    val currentApi = selectedApiForModels
+                    if (currentApi == null) {
+                        if (viewModel.apis.isEmpty()) {
+                            Text(
+                                text = "Add an API in API Management first.",
+                                color = Color(0xFF8E918F),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(vertical = 16.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "Select an API",
+                                color = Color(0xFF8E918F),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                items(viewModel.apis, key = { it.id }) { api ->
+                                    val count = viewModel.models.count { it.apiId == api.id }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedApiForModels = api
+                                                modelSearch = ""
+                                                viewModel.fetchModelsForApi(api)
+                                            }
+                                            .padding(vertical = 14.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(api.name, color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyLarge)
+                                            Text(
+                                                "${api.provider.displayName}${if (count > 0) " • $count saved" else ""}",
+                                                color = Color(0xFF8E918F),
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showAddModelForApi = currentApi }
+                                .padding(vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Define model", color = Color(0xFFA8C7FA), style = MaterialTheme.typography.titleMedium)
+                            Icon(Lucide.Plus, contentDescription = "Define model", tint = Color(0xFFA8C7FA), modifier = Modifier.size(20.dp))
+                        }
+
+                        val savedForApi = viewModel.models.filter { it.apiId == currentApi.id }
+                        val filteredRemote = if (modelSearch.isBlank()) {
+                            viewModel.fetchedModels
+                        } else {
+                            viewModel.fetchedModels.filter { it.contains(modelSearch, ignoreCase = true) }
+                        }
+
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            if (savedForApi.isNotEmpty()) {
+                                item {
+                                    Text("Saved", color = Color(0xFF8E918F), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 6.dp))
+                                }
+                                items(savedForApi, key = { it.id }) { m ->
+                                    val isActive = m.id == viewModel.activeModelId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.selectModel(m.id) }
+                                            .padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                m.displayName,
+                                                color = if (isActive) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                style = MaterialTheme.typography.bodyLarge
+                                            )
+                                            val flags = buildList {
+                                                add("${m.contextLimit / 1000}k ctx")
+                                                if (m.isMultimodal) add("Multimodal")
+                                                if (m.supportsTools) add("Tools")
+                                            }.joinToString(" • ")
+                                            Text("${m.modelId} • $flags", color = Color(0xFF8E918F), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        if (isActive) {
+                                            Icon(Lucide.Check, contentDescription = "Active", tint = Color(0xFFA8C7FA), modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(onClick = { editingModel = m }) {
+                                            Icon(Lucide.Pencil, contentDescription = "Edit", tint = Color(0xFF8E918F), modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(onClick = { viewModel.deleteModel(m.id) }) {
+                                            Icon(Lucide.Trash2, contentDescription = "Delete", tint = Color(0xFF8E918F), modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+
+                            item {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("Available from API", color = Color(0xFF8E918F), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 6.dp))
+                                if (viewModel.fetchedModels.isNotEmpty()) {
+                                    OutlinedTextField(
+                                        value = modelSearch,
+                                        onValueChange = { modelSearch = it },
+                                        placeholder = { Text("Filter models...", color = Color(0xFF6E7175)) },
+                                        singleLine = true,
+                                        colors = minimalFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 8.dp)
+                                    )
+                                }
+                            }
+
+                            if (viewModel.isFetchingModels) {
+                                item {
+                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(22.dp), strokeWidth = 2.dp, color = Color(0xFFA8C7FA))
+                                }
+                            } else if (viewModel.fetchError != null) {
+                                item {
+                                    Text(viewModel.fetchError ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
+                            } else {
+                                items(filteredRemote) { modelId ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val newModel = ModelConfig(
+                                                    apiId = currentApi.id,
+                                                    modelId = modelId,
+                                                    displayName = modelId,
+                                                    contextLimit = 64000
+                                                )
+                                                viewModel.saveModel(newModel)
+                                                viewModel.selectModel(newModel.id)
+                                            }
+                                            .padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(modelId, color = Color(0xFFBDC1C6), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                        Icon(Lucide.Plus, contentDescription = "Add", tint = Color(0xFF8E918F), modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    showAddModelForApi?.let { api ->
+        ModelEditorDialog(
+            apiId = api.id,
+            initial = null,
+            onDismiss = { showAddModelForApi = null },
+            onSave = { model ->
+                viewModel.saveModel(model)
+                viewModel.selectModel(model.id)
+                showAddModelForApi = null
+            }
+        )
+    }
+
+    editingModel?.let { m ->
+        ModelEditorDialog(
+            apiId = m.apiId,
+            initial = m,
+            onDismiss = { editingModel = null },
+            onSave = { updated ->
+                viewModel.saveModel(updated)
+                editingModel = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(20.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Color(0xFFE3E3E3))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+        }
+        Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun ApiEditorView(
+    initial: ApiConfig?,
+    onSave: (ApiConfig) -> Unit
+) {
+    var selectedProvider by remember { mutableStateOf(initial?.provider) }
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var baseUrl by remember { mutableStateOf(initial?.baseUrl ?: "") }
+    var apiKey by remember { mutableStateOf(initial?.apiKey ?: "") }
+
+    val provider = selectedProvider
+    if (provider == null) {
+        Text(
+            text = "Choose Provider",
+            color = Color(0xFF8E918F),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(vertical = 8.dp)
+        )
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(BuiltInProvider.entries) { p ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            selectedProvider = p
+                            name = p.displayName
+                            baseUrl = p.defaultBaseUrl
+                        }
+                        .padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = p.displayName,
+                        color = Color(0xFFE3E3E3),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Icon(
+                        Lucide.ChevronRight,
+                        contentDescription = null,
+                        tint = Color(0xFF8E918F),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = provider.displayName,
+                    color = Color(0xFFE3E3E3),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (initial == null) {
+                    TextButton(onClick = { selectedProvider = null }) {
+                        Text("Change", color = Color(0xFFA8C7FA))
+                    }
+                }
+            }
+
+            if (provider.isCustom) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    colors = minimalFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("Base URL") },
+                    singleLine = true,
+                    colors = minimalFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = { Text("API Key") },
+                singleLine = true,
+                colors = minimalFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            TextButton(
+                onClick = {
+                    val finalName = if (provider.isCustom) {
+                        name.trim().ifBlank { provider.displayName }
+                    } else {
+                        provider.displayName
+                    }
+                    onSave(
+                        ApiConfig(
+                            id = initial?.id ?: System.nanoTime(),
+                            name = finalName,
+                            provider = provider,
+                            baseUrl = baseUrl.trim().ifBlank { provider.defaultBaseUrl },
+                            apiKey = apiKey.trim()
+                        )
+                    )
+                }
+            ) {
+                Text("Save", color = Color(0xFFA8C7FA), style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelEditorDialog(
+    apiId: Long,
+    initial: ModelConfig?,
+    onDismiss: () -> Unit,
+    onSave: (ModelConfig) -> Unit
+) {
+    var modelId by remember { mutableStateOf(initial?.modelId ?: "") }
+    var displayName by remember { mutableStateOf(initial?.displayName ?: "") }
+    var contextLimit by remember { mutableStateOf((initial?.contextLimit ?: 64000).toString()) }
+    var isMultimodal by remember { mutableStateOf(initial?.isMultimodal ?: false) }
+    var supportsTools by remember { mutableStateOf(initial?.supportsTools ?: false) }
+
+    AlertDialog(
+        containerColor = Color(0xFF121316),
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Define Model" else "Edit Model", color = Color(0xFFE3E3E3)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Model ID") }, singleLine = true, colors = minimalFieldColors())
+                OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display Name (optional)") }, singleLine = true, colors = minimalFieldColors())
+                OutlinedTextField(value = contextLimit, onValueChange = { contextLimit = it.filter { c -> c.isDigit() } }, label = { Text("Context Limit (tokens)") }, singleLine = true, colors = minimalFieldColors())
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Multimodal", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = isMultimodal,
+                        onCheckedChange = { isMultimodal = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFA8C7FA), checkedTrackColor = Color(0xFF1B3A6B))
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Tools", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = supportsTools,
+                        onCheckedChange = { supportsTools = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFA8C7FA), checkedTrackColor = Color(0xFF1B3A6B))
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val idTrim = modelId.trim()
+                if (idTrim.isNotEmpty()) {
+                    onSave(
+                        ModelConfig(
+                            id = initial?.id ?: System.nanoTime(),
+                            apiId = apiId,
+                            modelId = idTrim,
+                            displayName = displayName.trim().ifEmpty { idTrim },
+                            contextLimit = contextLimit.toIntOrNull()?.coerceAtLeast(4096) ?: 64000,
+                            isMultimodal = isMultimodal,
+                            supportsTools = supportsTools
+                        )
+                    )
+                }
+            }) { Text("Save", color = Color(0xFFA8C7FA)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Color(0xFF8E918F)) } }
+    )
+}
+
+@Composable
+private fun minimalFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Color(0xFFE3E3E3),
+    unfocusedTextColor = Color(0xFFE3E3E3),
+    focusedBorderColor = Color(0xFF3A4254),
+    unfocusedBorderColor = Color(0xFF232426),
+    focusedLabelColor = Color(0xFFA8C7FA),
+    unfocusedLabelColor = Color(0xFF8E918F)
+)
