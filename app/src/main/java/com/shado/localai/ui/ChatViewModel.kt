@@ -21,7 +21,8 @@ import kotlinx.coroutines.withContext
 data class Conversation(
     val id: Long = System.nanoTime(),
     val title: String = "New chat",
-    val messages: MutableList<ChatMessage> = mutableStateListOf()
+    val messages: MutableList<ChatMessage> = mutableStateListOf(),
+    val messagesLoaded: Boolean = true
 )
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -85,10 +86,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             activeConversationId = fresh.id
         } else {
             storedConvs.forEach { sc ->
-                val msgs = mutableStateListOf<ChatMessage>().apply {
-                    addAll(storage.loadMessages(sc.id))
-                }
-                conversations.add(Conversation(sc.id, sc.title, msgs))
+                conversations.add(Conversation(sc.id, sc.title, mutableStateListOf(), messagesLoaded = false))
             }
             val fresh = Conversation()
             conversations.add(0, fresh)
@@ -105,7 +103,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectConversation(id: Long) {
-        if (!isGenerating && conversations.any { it.id == id }) {
+        if (isGenerating) return
+        val idx = conversations.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            val conv = conversations[idx]
+            if (!conv.messagesLoaded) {
+                conv.messages.addAll(storage.loadMessages(id))
+                conversations[idx] = conv.copy(messagesLoaded = true)
+            }
             activeConversationId = id
         }
     }
@@ -137,10 +142,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun forkConversation(id: Long) {
         if (isGenerating) return
         val source = conversations.firstOrNull { it.id == id } ?: return
+        val sourceMsgs = if (source.messagesLoaded) source.messages else storage.loadMessages(id)
         val newId = System.nanoTime()
         val forkedTitle = "${source.title.take(32)} (Fork)"
         val copiedMessages = mutableStateListOf<ChatMessage>().apply {
-            source.messages.forEachIndexed { idx, msg ->
+            sourceMsgs.forEachIndexed { idx, msg ->
                 add(msg.copy(id = newId + idx + 1))
             }
         }

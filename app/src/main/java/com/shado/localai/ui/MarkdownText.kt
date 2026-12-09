@@ -2,7 +2,9 @@ package com.shado.localai.ui
 
 import android.graphics.Color
 import android.graphics.Typeface
+import android.text.Spanned
 import android.text.method.LinkMovementMethod
+import android.util.LruCache
 import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.TextView
@@ -52,6 +54,8 @@ private object MarkwonCache {
     @Volatile
     private var proseInstance: Markwon? = null
 
+    private val parsedCache = LruCache<String, Spanned>(64)
+
     fun get(context: android.content.Context, textColor: Int, enableLatex: Boolean): Markwon {
         if (enableLatex) {
             return fullInstance ?: synchronized(this) {
@@ -60,6 +64,13 @@ private object MarkwonCache {
         }
         return proseInstance ?: synchronized(this) {
             proseInstance ?: build(context, textColor, false).also { proseInstance = it }
+        }
+    }
+
+    fun getOrParse(markwon: Markwon, text: String, useCache: Boolean): Spanned {
+        if (!useCache) return markwon.toMarkdown(text)
+        return parsedCache.get(text) ?: markwon.toMarkdown(text).also {
+            parsedCache.put(text, it)
         }
     }
 
@@ -134,8 +145,13 @@ fun MarkdownLatexText(
                             }
                         },
                         update = { view ->
-                            view.setTextColor(textColor)
-                            markwon.setMarkdown(view, seg.text)
+                            val tagKey = "${!isStreaming}:${seg.text}"
+                            if (view.tag != tagKey) {
+                                view.tag = tagKey
+                                view.setTextColor(textColor)
+                                val spanned = MarkwonCache.getOrParse(markwon, seg.text, useCache = !isStreaming)
+                                markwon.setParsedMarkdown(view, spanned)
+                            }
                         }
                     )
                 }

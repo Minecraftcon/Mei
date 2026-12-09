@@ -67,6 +67,11 @@ data class StoredConversation(
 
 class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 3) {
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """

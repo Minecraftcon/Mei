@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -84,6 +85,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -133,7 +137,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val drawerProgress by animateFloatAsState(
+    val drawerProgressState = animateFloatAsState(
         targetValue = if (drawerState.targetValue == DrawerValue.Open) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "drawerProgress"
@@ -203,8 +207,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                         .graphicsLayer {
-                            translationX = (1f - drawerProgress) * -36f
-                            alpha = 0.25f + 0.75f * drawerProgress
+                            val p = drawerProgressState.value
+                            translationX = (1f - p) * -36f
+                            alpha = 0.25f + 0.75f * p
                         }
                 ) {
                     Surface(
@@ -250,7 +255,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    val savedChats = viewModel.conversations.filter { it.messages.isNotEmpty() }
+                    val savedChats = viewModel.conversations.filter { !it.messagesLoaded || it.messages.isNotEmpty() }
                     if (savedChats.isNotEmpty()) {
                         Text(
                             text = "Recent",
@@ -276,15 +281,20 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 )
                             }
                         } else {
-                            itemsIndexed(savedChats, key = { _, conv -> conv.id }) { index, conv ->
+                            itemsIndexed(
+                                items = savedChats,
+                                key = { _, conv -> conv.id },
+                                contentType = { _, _ -> "chat_row" }
+                            ) { index, conv ->
                                 val selected = conv.id == viewModel.activeConversationId
-                                val itemShift = (1f - drawerProgress) * -(18f + index.coerceAtMost(6) * 8f)
+                                val shiftBase = -(18f + index.coerceAtMost(6) * 8f)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .graphicsLayer {
-                                            translationX = itemShift
-                                            alpha = drawerProgress
+                                            val p = drawerProgressState.value
+                                            translationX = (1f - p) * shiftBase
+                                            alpha = p
                                         }
                                 ) {
                                     Surface(
@@ -419,8 +429,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
     ) {
     Scaffold(
         modifier = Modifier.graphicsLayer {
-            translationX = drawerProgress * 28f
-            val s = 1f - drawerProgress * 0.025f
+            val p = drawerProgressState.value
+            translationX = p * 28f
+            val s = 1f - p * 0.025f
             scaleX = s
             scaleY = s
         },
@@ -665,7 +676,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(viewModel.messages, key = { it.id }) { message ->
+                    items(
+                        items = viewModel.messages,
+                        key = { it.id },
+                        contentType = { msg -> "${msg.role}_${msg.isError}_${msg.id == viewModel.streamingMessageId}" }
+                    ) { message ->
                         MessageBubble(
                             message = message,
                             isStreaming = message.id == viewModel.streamingMessageId,
@@ -799,13 +814,11 @@ private fun MessageBubble(
                     modifier = Modifier.padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(message.imagesBase64) { b64 ->
-                        val bmp = remember(b64) {
-                            runCatching {
-                                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                            }.getOrNull()
-                        }
+                    items(
+                        items = message.imagesBase64,
+                        contentType = { "sent_thumb" }
+                    ) { b64 ->
+                        val bmp = remember(b64) { ThumbnailCache.get(b64) }
                         if (bmp != null) {
                             Image(
                                 bitmap = bmp,
@@ -926,27 +939,6 @@ private fun ThinkingIndicator(
     thinking: String,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "thinkingShimmer")
-    val shimmerX by transition.animateFloat(
-        initialValue = -180f,
-        targetValue = 420f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shimmerX"
-    )
-
-    val shimmerBrush = Brush.linearGradient(
-        colors = listOf(
-            Color(0xFF6E7175),
-            Color(0xFFFFFFFF),
-            Color(0xFF6E7175)
-        ),
-        start = Offset(shimmerX, 0f),
-        end = Offset(shimmerX + 140f, 0f)
-    )
-
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -956,15 +948,50 @@ private fun ThinkingIndicator(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ThreeDotsCrossingLoader(modifier = Modifier.size(28.dp))
-            Text(
-                text = "Thinking",
-                style = MaterialTheme.typography.titleSmall.copy(brush = shimmerBrush)
-            )
+            ShimmerThinkingText()
         }
         if (thinking.isNotBlank()) {
             ReasoningBuffer(thinking = thinking, autoScroll = true)
         }
     }
+}
+
+@Composable
+private fun ShimmerThinkingText() {
+    val transition = rememberInfiniteTransition(label = "thinkingShimmer")
+    val shimmerXState = transition.animateFloat(
+        initialValue = -180f,
+        targetValue = 420f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerX"
+    )
+
+    Text(
+        text = "Thinking",
+        style = MaterialTheme.typography.titleSmall,
+        color = Color(0xFF6E7175),
+        modifier = Modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val x = shimmerXState.value
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFFFFFFFF),
+                            Color.Transparent
+                        ),
+                        start = Offset(x, 0f),
+                        end = Offset(x + 140f, 0f)
+                    ),
+                    blendMode = BlendMode.SrcAtop
+                )
+            }
+    )
 }
 
 @Composable
@@ -1127,6 +1154,28 @@ private fun ThreeDotsCrossingLoader(modifier: Modifier = Modifier) {
                 center = Offset(cx + x, cy + y)
             )
         }
+    }
+}
+
+private object ThumbnailCache {
+    private val cache = LruCache<String, ImageBitmap>(24)
+
+    fun get(b64: String): ImageBitmap? {
+        val key = b64.hashCode().toString() + "_" + b64.length
+        cache.get(key)?.let { return it }
+        return runCatching {
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            var sample = 1
+            while (opts.outWidth / sample > 256 || opts.outHeight / sample > 256) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()?.also {
+                cache.put(key, it)
+            }
+        }.getOrNull()
     }
 }
 
