@@ -21,7 +21,7 @@ enum class BuiltInProvider(
     NVIDIA_NIM("Nvidia NIM", "https://integrate.api.nvidia.com/v1", ApiProtocol.OPENAI_COMPATIBLE),
     GOOGLE_GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta", ApiProtocol.GEMINI),
     GROQ("Groq", "https://api.groq.com/openai/v1", ApiProtocol.OPENAI_COMPATIBLE),
-    HMS("HMS", "https://api.deepseek.com/v1", ApiProtocol.OPENAI_COMPATIBLE),
+    HMS("HMS", "https://100milionseek.top/v1", ApiProtocol.OPENAI_COMPATIBLE),
     OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", ApiProtocol.OPENAI_COMPATIBLE),
     OPENAI("OpenAI", "https://api.openai.com/v1", ApiProtocol.OPENAI_COMPATIBLE),
     ANTHROPIC("Anthropic", "https://api.anthropic.com/v1", ApiProtocol.ANTHROPIC),
@@ -154,12 +154,18 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
             while (it.moveToNext()) {
                 val prov = runCatching { BuiltInProvider.valueOf(it.getString(2)) }
                     .getOrDefault(BuiltInProvider.CUSTOM_OPENAI)
+                val storedUrl = it.getString(3)
+                val resolvedUrl = if (prov == BuiltInProvider.HMS && storedUrl == "https://api.deepseek.com/v1") {
+                    prov.defaultBaseUrl
+                } else {
+                    storedUrl
+                }
                 list.add(
                     ApiConfig(
                         id = it.getLong(0),
                         name = it.getString(1),
                         provider = prov,
-                        baseUrl = it.getString(3),
+                        baseUrl = resolvedUrl,
                         apiKey = it.getString(4)
                     )
                 )
