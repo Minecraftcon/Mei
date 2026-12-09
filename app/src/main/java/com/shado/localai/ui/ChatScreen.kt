@@ -982,7 +982,7 @@ private fun ReasoningBuffer(
         }
     }
 
-    if (autoScroll && !scrollState.isScrollInProgress) {
+    if (autoScroll) {
         LaunchedEffect(scrollState.maxValue) {
             scrollState.animateScrollTo(
                 value = scrollState.maxValue,
@@ -1008,7 +1008,7 @@ private fun ReasoningBuffer(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(scrollState)
+                .verticalScroll(scrollState, enabled = !autoScroll)
                 .padding(vertical = 22.dp)
         ) {
             Text(
