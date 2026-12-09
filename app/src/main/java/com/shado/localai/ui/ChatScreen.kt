@@ -807,6 +807,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         MessageBubble(
                             message = message,
                             isStreaming = message.id == viewModel.streamingMessageId,
+                            enableReasoning = viewModel.enableReasoning,
                             isExpanded = expandedMessageId == message.id,
                             onToggle = {
                                 expandedMessageId = if (expandedMessageId == message.id) null else message.id
@@ -912,6 +913,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
 private fun MessageBubble(
     message: ChatMessage,
     isStreaming: Boolean,
+    enableReasoning: Boolean,
     isExpanded: Boolean,
     onToggle: () -> Unit,
     onCopy: () -> Unit,
@@ -979,7 +981,7 @@ private fun MessageBubble(
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             )
         } else if (isStreaming && message.content.isEmpty()) {
-            if (viewModel.enableReasoning) {
+            if (enableReasoning) {
                 ThinkingIndicator(
                     thinking = message.thinking,
                     modifier = Modifier
@@ -994,7 +996,7 @@ private fun MessageBubble(
                 )
             }
         } else {
-            if (viewModel.enableReasoning && message.thinking.isNotBlank()) {
+            if (enableReasoning && message.thinking.isNotBlank()) {
                 var showThought by remember(message.id) { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
