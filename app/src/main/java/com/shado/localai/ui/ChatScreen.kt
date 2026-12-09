@@ -481,7 +481,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         val activeApi = viewModel.activeApi
                         val shortModel = (viewModel.activeModel?.displayName ?: "No model")
                             .substringAfterLast('/')
-                        val chevronRotation by animateFloatAsState(
+                        val chevronRotationState = animateFloatAsState(
                             targetValue = if (showModelMenu) 180f else 0f,
                             label = "chevronRot"
                         )
@@ -508,7 +508,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     tint = Color(0xFF8E918F),
                                     modifier = Modifier
                                         .size(14.dp)
-                                        .graphicsLayer { rotationZ = chevronRotation }
+                                        .graphicsLayer { rotationZ = chevronRotationState.value }
                                 )
                             }
 
@@ -1492,7 +1492,7 @@ private fun ReasoningBuffer(
 @Composable
 private fun ThreeDotsCrossingLoader(modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "dotsLoader")
-    val u by transition.animateFloat(
+    val uState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -1501,6 +1501,9 @@ private fun ThreeDotsCrossingLoader(modifier: Modifier = Modifier) {
         ),
         label = "u"
     )
+    val vx = remember { FloatArray(3) }
+    val vy = remember { FloatArray(3) }
+    val lx = remember { FloatArray(3) }
 
     fun easeInOut(t: Float): Float =
         if (t < 0.5f) 2f * t * t else 1f - (-2f * t + 2f) * (-2f * t + 2f) / 2f
@@ -1508,14 +1511,15 @@ private fun ThreeDotsCrossingLoader(modifier: Modifier = Modifier) {
     fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
     Canvas(modifier = modifier) {
+        val u = uState.value
         val cx = size.width / 2f
         val cy = size.height / 2f
         val r = size.minDimension * 0.27f
         val baseDotR = size.minDimension * 0.085f
 
-        val vx = floatArrayOf(0f, r * 0.866f, -r * 0.866f)
-        val vy = floatArrayOf(-r, r * 0.5f, r * 0.5f)
-        val lx = floatArrayOf(-r, 0f, r)
+        vx[0] = 0f; vx[1] = r * 0.866f; vx[2] = -r * 0.866f
+        vy[0] = -r; vy[1] = r * 0.5f; vy[2] = r * 0.5f
+        lx[0] = -r; lx[1] = 0f; lx[2] = r
 
         for (i in 0 until 3) {
             var x: Float
