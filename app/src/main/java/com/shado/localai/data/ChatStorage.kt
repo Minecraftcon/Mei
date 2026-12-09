@@ -75,7 +75,7 @@ data class StoredConversation(
     val updatedAt: Long
 )
 
-class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 4) {
+class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", null, 5) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -101,7 +101,9 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                 content TEXT NOT NULL,
                 is_error INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
-                thinking TEXT NOT NULL DEFAULT ''
+                thinking TEXT NOT NULL DEFAULT '',
+                thought_seconds INTEGER NOT NULL DEFAULT 0,
+                tool_logs TEXT NOT NULL DEFAULT '[]'
             )
             """.trimIndent()
         )
@@ -152,6 +154,10 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE models ADD COLUMN reasoning_control INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE models ADD COLUMN custom_reasoning_levels TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE messages ADD COLUMN thought_seconds INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE messages ADD COLUMN tool_logs TEXT NOT NULL DEFAULT '[]'")
         }
     }
 
@@ -284,18 +290,32 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
     fun loadMessages(conversationId: Long): List<ChatMessage> {
         val list = mutableListOf<ChatMessage>()
         val c = readableDatabase.rawQuery(
-            "SELECT id, role, content, is_error, thinking FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
+            "SELECT id, role, content, is_error, thinking, thought_seconds, tool_logs FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
             arrayOf(conversationId.toString())
         )
         c.use {
             while (it.moveToNext()) {
+                val logsJson = it.getString(6)
+                val parsedLogs = runCatching {
+                    val arr = org.json.JSONArray(logsJson)
+                    (0 until arr.length()).map { idx ->
+                        val o = arr.getJSONObject(idx)
+                        ToolLogEntry(
+                            label = o.optString("label"),
+                            detail = o.optString("detail"),
+                            output = o.optString("output")
+                        )
+                    }
+                }.getOrElse { emptyList() }
                 list.add(
                     ChatMessage(
                         id = it.getLong(0),
                         role = it.getString(1),
                         content = it.getString(2),
                         isError = it.getInt(3) == 1,
-                        thinking = it.getString(4)
+                        thinking = it.getString(4),
+                        thoughtSeconds = it.getInt(5),
+                        toolLogs = parsedLogs
                     )
                 )
             }
@@ -310,6 +330,15 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
             db.delete("messages", "conversation_id = ?", arrayOf(conversationId.toString()))
             val now = System.currentTimeMillis()
             messages.forEachIndexed { idx, msg ->
+                val logsArr = org.json.JSONArray().apply {
+                    msg.toolLogs.forEach { entry ->
+                        put(org.json.JSONObject().apply {
+                            put("label", entry.label)
+                            put("detail", entry.detail)
+                            put("output", entry.output)
+                        })
+                    }
+                }
                 val cv = ContentValues().apply {
                     put("id", msg.id)
                     put("conversation_id", conversationId)
@@ -318,6 +347,8 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
                     put("is_error", if (msg.isError) 1 else 0)
                     put("created_at", now + idx)
                     put("thinking", msg.thinking)
+                    put("thought_seconds", msg.thoughtSeconds)
+                    put("tool_logs", logsArr.toString())
                 }
                 db.insert("messages", null, cv)
             }

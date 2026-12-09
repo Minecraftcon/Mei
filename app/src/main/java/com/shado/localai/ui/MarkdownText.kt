@@ -13,25 +13,35 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
@@ -43,6 +53,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.X
 import com.shado.localai.tools.ToolDaemon
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
@@ -61,7 +75,7 @@ private sealed class MdSegment {
     data class Prose(val text: String) : MdSegment()
     data class Table(val rows: List<List<String>>) : MdSegment()
     data class Code(val code: String, val lang: String) : MdSegment()
-    data class Image(val alt: String, val source: String) : MdSegment()
+    data class ImageRow(val images: List<Pair<String, String>>) : MdSegment()
 }
 
 private object MarkwonCache {
@@ -204,8 +218,22 @@ fun MarkdownLatexText(
                     }
                 }
 
-                is MdSegment.Image -> {
-                    ComposeMarkdownImage(alt = seg.alt, source = seg.source)
+                is MdSegment.ImageRow -> {
+                    if (seg.images.size == 1) {
+                        val (alt, src) = seg.images[0]
+                        ComposeMarkdownImage(alt = alt, source = src, maxHeight = 360.dp)
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            seg.images.forEach { (alt, src) ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    ComposeMarkdownImage(alt = alt, source = src, maxHeight = 200.dp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -263,22 +291,65 @@ private object MarkdownImageCache {
 }
 
 @Composable
-private fun ComposeMarkdownImage(alt: String, source: String) {
+private fun ComposeMarkdownImage(
+    alt: String,
+    source: String,
+    maxHeight: Dp = 360.dp
+) {
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = source) {
         value = MarkdownImageCache.load(source)
     }
+    var showFullscreen by remember { mutableStateOf(false) }
 
     val bmp = bitmap
     if (bmp != null) {
         Image(
             bitmap = bmp,
             contentDescription = alt.ifBlank { "Image" },
-            contentScale = ContentScale.FillWidth,
+            contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp)
+                .heightIn(max = maxHeight)
                 .clip(RoundedCornerShape(14.dp))
+                .clickable { showFullscreen = true }
         )
+        if (showFullscreen) {
+            Dialog(
+                onDismissRequest = { showFullscreen = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ComposeColor(0xFF000000))
+                        .clickable { showFullscreen = false }
+                ) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = alt.ifBlank { "Fullscreen image" },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp)
+                    )
+                    IconButton(
+                        onClick = { showFullscreen = false },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(ComposeColor(0x99000000))
+                    ) {
+                        Icon(
+                            Lucide.X,
+                            contentDescription = "Close",
+                            tint = ComposeColor(0xFFE3E3E3)
+                        )
+                    }
+                }
+            }
+        }
     } else {
         Box(
             modifier = Modifier
@@ -300,10 +371,16 @@ private fun ComposeMarkdownImage(alt: String, source: String) {
 private fun ComposeMarkdownTable(rows: List<List<String>>) {
     if (rows.isEmpty()) return
     val colCount = rows.maxOf { it.size }
+    val imgRegex = remember { Regex("^!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)$") }
     val colWidths: List<Dp> = remember(rows) {
         (0 until colCount).map { col ->
-            val maxChars = rows.maxOf { row -> row.getOrElse(col) { "" }.length }
-            (maxChars * 10 + 28).coerceIn(90, 260).dp
+            val hasImage = rows.any { row -> imgRegex.matches(row.getOrElse(col) { "" }.trim()) }
+            if (hasImage) {
+                160.dp
+            } else {
+                val maxChars = rows.maxOf { row -> row.getOrElse(col) { "" }.length }
+                (maxChars * 10 + 28).coerceIn(90, 260).dp
+            }
         }
     }
 
@@ -318,18 +395,27 @@ private fun ComposeMarkdownTable(rows: List<List<String>>) {
                 Row {
                     for (col in 0 until colCount) {
                         val cell = row.getOrElse(col) { "" }
+                        val imgMatch = imgRegex.find(cell.trim())
                         Box(
                             modifier = Modifier
                                 .width(colWidths[col])
                                 .padding(end = 16.dp, top = 6.dp, bottom = 6.dp)
                         ) {
-                            Text(
-                                text = cell,
-                                color = if (isHeader) ComposeColor(0xFFE3E3E3) else ComposeColor(0xFFBDC1C6),
-                                fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace
-                            )
+                            if (imgMatch != null) {
+                                ComposeMarkdownImage(
+                                    alt = imgMatch.groupValues[1],
+                                    source = imgMatch.groupValues[2],
+                                    maxHeight = 160.dp
+                                )
+                            } else {
+                                Text(
+                                    text = cell,
+                                    color = if (isHeader) ComposeColor(0xFFE3E3E3) else ComposeColor(0xFFBDC1C6),
+                                    fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                         }
                     }
                 }
@@ -399,13 +485,23 @@ private fun splitMarkdownSegments(input: String): List<MdSegment> {
             if (matches.isEmpty()) {
                 proseBuf.appendLine(line)
             } else {
+                val lineImages = mutableListOf<Pair<String, String>>()
                 var cursor = 0
                 for (m in matches) {
                     val before = line.substring(cursor, m.range.first)
-                    if (before.isNotBlank()) proseBuf.appendLine(before)
+                    if (before.isNotBlank()) {
+                        if (lineImages.isNotEmpty()) {
+                            result.add(MdSegment.ImageRow(lineImages.toList()))
+                            lineImages.clear()
+                        }
+                        proseBuf.appendLine(before)
+                    }
                     flushProse()
-                    result.add(MdSegment.Image(m.groupValues[1], m.groupValues[2]))
+                    lineImages.add(m.groupValues[1] to m.groupValues[2])
                     cursor = m.range.last + 1
+                }
+                if (lineImages.isNotEmpty()) {
+                    result.add(MdSegment.ImageRow(lineImages.toList()))
                 }
                 val after = line.substring(cursor)
                 if (after.isNotBlank()) proseBuf.appendLine(after)

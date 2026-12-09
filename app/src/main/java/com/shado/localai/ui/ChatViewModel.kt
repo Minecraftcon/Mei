@@ -357,10 +357,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val logs = mutableListOf<ToolLogEntry>()
+        val accumulatedContentSb = StringBuilder()
+        val accumulatedThinkSb = StringBuilder()
         var thoughtStartMs = 0L
         var totalThoughtMs = 0L
 
         for (round in 0 until 12) {
+            val prefixContent = accumulatedContentSb.toString()
+            val prefixThink = accumulatedThinkSb.toString()
             val rawContentSb = StringBuilder()
             val explicitThinkSb = StringBuilder()
             var lastFlush = 0L
@@ -401,10 +405,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (now - lastFlush >= 80L) {
                     lastFlush = now
                     val (cSnap, tSnap) = splitThinkTags()
+                    val combinedC = if (prefixContent.isNotEmpty() && cSnap.isNotEmpty()) "$prefixContent\n\n$cSnap" else (prefixContent + cSnap)
+                    val combinedT = if (prefixThink.isNotEmpty() && tSnap.isNotEmpty()) "$prefixThink\n\n$tSnap" else (prefixThink + tSnap)
                     withContext(Dispatchers.Main) {
                         val idx = conv.messages.indexOfFirst { it.id == assistantId }
                         if (idx >= 0) {
-                            conv.messages[idx] = conv.messages[idx].copy(content = cSnap, thinking = tSnap)
+                            conv.messages[idx] = conv.messages[idx].copy(content = combinedC, thinking = combinedT)
                         }
                     }
                 }
@@ -417,12 +423,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val thoughtSec = if (totalThoughtMs > 0L) ((totalThoughtMs + 500L) / 1000L).toInt().coerceAtLeast(1) else 0
 
             val (roundContent, roundThinking) = splitThinkTags()
+            if (roundContent.isNotBlank()) {
+                if (accumulatedContentSb.isNotEmpty()) accumulatedContentSb.append("\n\n")
+                accumulatedContentSb.append(roundContent.trim())
+            }
+            if (roundThinking.isNotBlank()) {
+                if (accumulatedThinkSb.isNotEmpty()) accumulatedThinkSb.append("\n\n")
+                accumulatedThinkSb.append(roundThinking.trim())
+            }
+
             if (toolCalls.isEmpty()) {
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
                 if (idx >= 0) {
                     conv.messages[idx] = conv.messages[idx].copy(
-                        content = roundContent.trim(),
-                        thinking = roundThinking.trim(),
+                        content = accumulatedContentSb.toString().trim(),
+                        thinking = accumulatedThinkSb.toString().trim(),
                         thoughtSeconds = thoughtSec,
                         toolLogs = logs.toList()
                     )
@@ -442,11 +457,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             for (call in toolCalls) {
                 val res = withContext(Dispatchers.IO) { toolExecutor.execute(call) }
                 logs.add(ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput))
+                if (res.isFinalMessage && !res.finalText.isNullOrBlank()) {
+                    if (accumulatedContentSb.isNotEmpty()) accumulatedContentSb.append("\n\n")
+                    accumulatedContentSb.append(res.finalText.trim())
+                }
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
                 if (idx >= 0) {
                     conv.messages[idx] = conv.messages[idx].copy(
-                        content = if (res.isFinalMessage) (res.finalText ?: roundContent).trim() else "",
-                        thinking = roundThinking.trim(),
+                        content = accumulatedContentSb.toString().trim(),
+                        thinking = accumulatedThinkSb.toString().trim(),
                         thoughtSeconds = thoughtSec,
                         toolLogs = logs.toList()
                     )
