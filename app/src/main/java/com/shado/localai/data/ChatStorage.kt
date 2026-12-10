@@ -196,6 +196,19 @@ class ChatStorage(context: Context) : SQLiteOpenHelper(context, "localai.db", nu
         writableDatabase.insertWithOnConflict("prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun getBoolPref(key: String, default: Boolean = false): Boolean {
+        val c = readableDatabase.rawQuery("SELECT v FROM prefs WHERE k = ?", arrayOf(key))
+        return c.use { if (it.moveToFirst()) it.getString(0) == "1" else default }
+    }
+
+    fun setBoolPref(key: String, value: Boolean) {
+        val cv = ContentValues().apply {
+            put("k", key)
+            put("v", if (value) "1" else "0")
+        }
+        writableDatabase.insertWithOnConflict("prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
     fun getActiveWebSearchProvider(): WebSearchProvider? {
         val c = readableDatabase.rawQuery("SELECT v FROM prefs WHERE k = 'web_search_provider'", null)
         val raw = c.use { if (it.moveToFirst()) it.getString(0) else "" }

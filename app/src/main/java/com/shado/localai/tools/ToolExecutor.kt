@@ -32,13 +32,23 @@ data class ToolExecutionResult(
 )
 
 class ToolExecutor(context: Context) {
+    private val appContext = context.applicationContext
+
     init {
-        ToolDaemon.ensureInit(context)
+        ToolDaemon.ensureInit(appContext)
+        AlpineSandbox.ensureInit(appContext)
     }
 
     private val taskCounter = AtomicInteger(1)
 
-    fun resolvePath(rawPath: String?): File {
+    fun resolvePath(
+        rawPath: String?,
+        enableSandbox: Boolean = false,
+        mountAndroidDirs: Boolean = false
+    ): File {
+        if (enableSandbox) {
+            return AlpineSandbox.resolveSandboxPath(rawPath, mountAndroidDirs)
+        }
         val home = ToolDaemon.homeDir
         val p = rawPath?.trim().orEmpty()
         if (p.isEmpty() || p == "~") return home
@@ -50,13 +60,15 @@ class ToolExecutor(context: Context) {
     fun execute(
         call: ToolCallRequest,
         webSearchProvider: WebSearchProvider? = null,
-        webSearchApiKey: String = ""
+        webSearchApiKey: String = "",
+        enableSandbox: Boolean = false,
+        mountAndroidDirs: Boolean = false
     ): ToolExecutionResult {
         val args = runCatching { JSONObject(call.argumentsJson) }.getOrElse { JSONObject() }
         return when (call.name) {
-            "read_file" -> execReadFile(args)
-            "write_file" -> execWriteFile(args)
-            "run_command" -> execRunCommand(args)
+            "read_file" -> execReadFile(args, enableSandbox, mountAndroidDirs)
+            "write_file" -> execWriteFile(args, enableSandbox, mountAndroidDirs)
+            "run_command" -> execRunCommand(args, enableSandbox, mountAndroidDirs)
             "manage" -> execManage(args)
             "web_search" -> execWebSearch(args, webSearchProvider, webSearchApiKey)
             "final_message" -> {
@@ -75,9 +87,13 @@ class ToolExecutor(context: Context) {
         }
     }
 
-    private fun execReadFile(args: JSONObject): ToolExecutionResult {
+    private fun execReadFile(
+        args: JSONObject,
+        enableSandbox: Boolean,
+        mountAndroidDirs: Boolean
+    ): ToolExecutionResult {
         val rawPath = args.optString("path").ifBlank { args.optString("filename") }
-        val file = resolvePath(rawPath)
+        val file = resolvePath(rawPath, enableSandbox, mountAndroidDirs)
         if (!file.exists() || !file.isFile) {
             return ToolExecutionResult(
                 outputText = "{\"error\":\"File not found: ${file.absolutePath}\"}",
@@ -133,12 +149,16 @@ class ToolExecutor(context: Context) {
         )
     }
 
-    private fun execWriteFile(args: JSONObject): ToolExecutionResult {
+    private fun execWriteFile(
+        args: JSONObject,
+        enableSandbox: Boolean,
+        mountAndroidDirs: Boolean
+    ): ToolExecutionResult {
         val rawPath = args.optString("path").ifBlank { args.optString("filename") }
         if (rawPath.isBlank()) {
             return ToolExecutionResult("{\"error\":\"Missing path\"}", "Write failed")
         }
-        val file = resolvePath(rawPath)
+        val file = resolvePath(rawPath, enableSandbox, mountAndroidDirs)
         val content = args.optString("content")
         val append = args.optBoolean("append", false)
         return runCatching {
@@ -159,15 +179,44 @@ class ToolExecutor(context: Context) {
         }
     }
 
-    private fun execRunCommand(args: JSONObject): ToolExecutionResult {
+    private fun execRunCommand(
+        args: JSONObject,
+        enableSandbox: Boolean,
+        mountAndroidDirs: Boolean
+    ): ToolExecutionResult {
         val cmd = args.optString("command")
         if (cmd.isBlank()) {
             return ToolExecutionResult("{\"error\":\"Missing command\"}", "Run failed")
         }
-        val path = resolvePath(args.optString("path")).absolutePath
+        val rawPath = args.optString("path")
         val id = args.optString("id").ifBlank { "task_${taskCounter.getAndIncrement()}" }
         val timeoutSec = args.optInt("timeout_seconds", 0).coerceAtLeast(0)
-        val jsonStr = ToolDaemon.runCommand(id = id, command = cmd, path = path, waitMs = 5000, timeoutSec = timeoutSec)
+
+        val (actualCmd, hostPath) = if (enableSandbox) {
+            val installed = AlpineSandbox.ensureInstalled(appContext)
+            if (installed.isFailure) {
+                val err = installed.exceptionOrNull()?.message ?: "Alpine setup failed"
+                return ToolExecutionResult(
+                    outputText = "{\"error\":\"$err\"}",
+                    uiLabel = "Sandbox setup failed",
+                    uiDetail = cmd.trim(),
+                    uiOutput = err
+                )
+            }
+            val guestDir = rawPath.trim().let {
+                when {
+                    it.isEmpty() || it == "~" -> "/root"
+                    it.startsWith("~/") -> "/root/" + it.removePrefix("~/")
+                    it.startsWith("/") -> it
+                    else -> "/root/$it"
+                }
+            }
+            AlpineSandbox.wrapCommand(cmd, guestDir, mountAndroidDirs) to ToolDaemon.homeDir.absolutePath
+        } else {
+            cmd to resolvePath(rawPath, false, false).absolutePath
+        }
+
+        val jsonStr = ToolDaemon.runCommand(id = id, command = actualCmd, path = hostPath, waitMs = 5000, timeoutSec = timeoutSec)
         val parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
         val status = parsed?.optString("status", "running") ?: "running"
         val outText = parsed?.optString("output", "").orEmpty()

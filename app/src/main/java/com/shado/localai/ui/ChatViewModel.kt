@@ -18,6 +18,7 @@ import com.shado.localai.data.LocalAiClient
 import com.shado.localai.data.ModelConfig
 import com.shado.localai.data.ToolLogEntry
 import com.shado.localai.data.WebSearchProvider
+import com.shado.localai.tools.AlpineSandbox
 import com.shado.localai.tools.ToolDaemon
 import com.shado.localai.tools.ToolExecutor
 import kotlinx.coroutines.CancellationException
@@ -66,6 +67,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var enableReasoning by mutableStateOf(true)
     var reasoningEffort by mutableStateOf("medium")
     var enableTools by mutableStateOf(true)
+    var enableSandbox by mutableStateOf(false)
+        private set
+    var mountAndroidDirs by mutableStateOf(false)
+        private set
+
+    fun setSandboxEnabled(enabled: Boolean) {
+        enableSandbox = enabled
+        storage.setBoolPref("enable_sandbox", enabled)
+        if (enabled) {
+            viewModelScope.launch(Dispatchers.IO) {
+                AlpineSandbox.ensureInstalled(getApplication())
+            }
+        }
+    }
+
+    fun setMountAndroidDirsEnabled(enabled: Boolean) {
+        mountAndroidDirs = enabled
+        storage.setBoolPref("mount_android_dirs", enabled)
+    }
 
     var activeWebSearchProvider by mutableStateOf<WebSearchProvider?>(null)
         private set
@@ -124,6 +144,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         activeModelId = storage.getActiveModelId() ?: models.firstOrNull()?.id
         activeWebSearchProvider = storage.getActiveWebSearchProvider()
         webSearchKeys.putAll(storage.loadWebSearchKeys())
+        enableSandbox = storage.getBoolPref("enable_sandbox", false)
+        mountAndroidDirs = storage.getBoolPref("mount_android_dirs", false)
+        if (enableSandbox) {
+            viewModelScope.launch(Dispatchers.IO) {
+                AlpineSandbox.ensureInstalled(getApplication())
+            }
+        }
 
         val storedConvs = storage.loadConversations()
         if (storedConvs.isEmpty()) {
@@ -352,17 +379,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val wsProvider = activeWebSearchProvider
         val wsKey = wsProvider?.let { webSearchKeys[it].orEmpty() }.orEmpty()
         val wsReady = useTools && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
+        val sandboxOn = useTools && enableSandbox
+        val mountOn = sandboxOn && mountAndroidDirs
 
         val basePrompt = buildString {
             appendLine("Running on Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). To display web or local images inline in chat, use Markdown image syntax: ![description](url_or_path).")
-            appendLine("Storage paths:")
-            appendLine("- Home: ${ToolDaemon.homeDir.absolutePath}")
-            appendLine("- External Storage: ${Environment.getExternalStorageDirectory().absolutePath}")
-            appendLine("- Downloads: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath}")
-            appendLine("- Pictures: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}")
+            if (sandboxOn) {
+                appendLine("Sandbox mode is ON: tools run inside an unprivileged Alpine Linux 3.25 (proot, aarch64) userland with emulated root (uid=0), working directory /root (~), and networking/DNS preconfigured (apk add works).")
+                appendLine("Alpine paths:")
+                appendLine("- Alpine Home: /root (~)")
+                appendLine("- App Workspace (persistent host bind): /root/home (maps to ${ToolDaemon.homeDir.absolutePath})")
+                if (mountOn) {
+                    appendLine("- Android External Storage: /mnt/sdcard")
+                    appendLine("- Android Downloads: /mnt/downloads")
+                    appendLine("- Android Pictures: /mnt/pictures")
+                } else {
+                    appendLine("- Android storage directories are NOT mounted in /mnt (Mount Android Dirs is OFF).")
+                }
+            } else {
+                appendLine("Storage paths:")
+                appendLine("- Home: ${ToolDaemon.homeDir.absolutePath}")
+                appendLine("- External Storage: ${Environment.getExternalStorageDirectory().absolutePath}")
+                appendLine("- Downloads: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath}")
+                appendLine("- Pictures: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}")
+            }
             if (useTools) {
                 val wsNote = if (wsReady) " Also use web_search for live web lookups." else ""
-                append("You have shell/file tools in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message.$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
+                val envNote = if (sandboxOn) "inside Alpine Linux (/bin/sh, /root)" else "in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh"
+                append("You have shell/file tools $envNote. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message.$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
             }
             appendLine()
             append("At the very end of your final response, suggest up to 5 concise follow-up prompts (3-8 words each) for the user inside XML tags: <followups><followup>...</followup></followups>.")
@@ -506,7 +550,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     logs.lastIndex
                 } else -1
 
-                val res = withContext(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey) }
+                val res = withContext(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey, sandboxOn, mountOn) }
                 val finalEntry = ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput, thinkOffset = thinkPos, icon = res.uiIcon)
                 if (searchingIdx >= 0) logs[searchingIdx] = finalEntry else logs.add(finalEntry)
                 if (res.isFinalMessage && !res.finalText.isNullOrBlank()) {

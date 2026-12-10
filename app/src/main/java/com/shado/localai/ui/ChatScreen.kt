@@ -685,6 +685,74 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             )
                                         )
                                     }
+
+                                    if (viewModel.enableTools) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { viewModel.setSandboxEnabled(!viewModel.enableSandbox) }
+                                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = "Sandbox",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color(0xFFE3E3E3)
+                                                )
+                                                Text(
+                                                    text = if (viewModel.enableSandbox) "Alpine Linux (proot)" else "No Sandbox (/system/bin/sh)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF8E918F)
+                                                )
+                                            }
+                                            Switch(
+                                                checked = viewModel.enableSandbox,
+                                                onCheckedChange = { viewModel.setSandboxEnabled(it) },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = Color(0xFFA8C7FA),
+                                                    checkedTrackColor = Color(0xFF1B3A6B),
+                                                    uncheckedThumbColor = Color(0xFF8E918F),
+                                                    uncheckedTrackColor = Color(0xFF232426)
+                                                )
+                                            )
+                                        }
+
+                                        if (viewModel.enableSandbox) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { viewModel.setMountAndroidDirsEnabled(!viewModel.mountAndroidDirs) }
+                                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = "Mount Android Dirs",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color(0xFFE3E3E3)
+                                                    )
+                                                    Text(
+                                                        text = if (viewModel.mountAndroidDirs) "Storage mounted in /mnt" else "Isolated (/mnt empty)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color(0xFF8E918F)
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = viewModel.mountAndroidDirs,
+                                                    onCheckedChange = { viewModel.setMountAndroidDirsEnabled(it) },
+                                                    colors = SwitchDefaults.colors(
+                                                        checkedThumbColor = Color(0xFFA8C7FA),
+                                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                                        uncheckedThumbColor = Color(0xFF8E918F),
+                                                        uncheckedTrackColor = Color(0xFF232426)
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
