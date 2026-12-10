@@ -144,7 +144,9 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.shado.localai.data.ChatMessage
 import com.shado.localai.data.ToolLogEntry
 
@@ -1323,33 +1325,34 @@ private fun MessageBubble(
         }
 
         if (!isUser && isLastMessage && !isStreaming && !message.isError && message.followups.isNotEmpty()) {
+            val followupFont = remember {
+                androidx.compose.ui.text.font.FontFamily(
+                    androidx.compose.ui.text.font.Font(
+                        com.shado.localai.R.font.ubuntu_mono_nerd_bold,
+                        androidx.compose.ui.text.font.FontWeight.Bold
+                    )
+                )
+            }
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp, start = 4.dp, end = 4.dp),
-                maxItemsInEachRow = 2,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 message.followups.forEach { prompt ->
-                    val isSmall = prompt.length <= 24
                     Surface(
                         onClick = { onFollowupClick(prompt) },
-                        shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFF1E1F20),
-                        modifier = if (isSmall) Modifier.weight(1f) else Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF1E1F20)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = prompt,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFE3E3E3)
-                            )
-                            Canvas(modifier = Modifier.size(16.dp)) {
-                                val sw = 2.2.dp.toPx()
+                            Canvas(modifier = Modifier.size(13.dp)) {
+                                val sw = 1.8.dp.toPx()
                                 val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
                                 val p = androidx.compose.ui.graphics.Path().apply {
                                     moveTo(size.width * 0.2f, size.height * 0.16f)
@@ -1361,6 +1364,14 @@ private fun MessageBubble(
                                 }
                                 drawPath(p, color = Color(0xFF8E918F), style = stroke)
                             }
+                            Text(
+                                text = prompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = followupFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = Color(0xFFE3E3E3)
+                            )
                         }
                     }
                 }

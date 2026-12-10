@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,14 +52,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
 import com.shado.localai.tools.AlpineSandbox
@@ -70,7 +81,10 @@ import io.noties.markwon.ext.latex.JLatexMathPlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.inlineparser.MarkwonInlineParserPlugin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.LaunchedEffect
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -230,26 +244,7 @@ fun MarkdownLatexText(
                 }
 
                 is MdSegment.Code -> {
-                    Surface(
-                        color = ComposeColor(0xFF141517),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ComposeColor(0xFF232426)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(12.dp)
-                        ) {
-                            Text(
-                                text = seg.code,
-                                color = ComposeColor(0xFFE3E3E3),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
+                    CodeBlockCard(code = seg.code, lang = seg.lang)
                 }
 
                 is MdSegment.ImageRow -> {
@@ -461,8 +456,11 @@ private fun ComposeMarkdownTable(rows: List<List<String>>, conversationId: Long 
                                     conversationId = conversationId
                                 )
                             } else {
+                                val formattedCell = remember(cell, isHeader) {
+                                    parseInlineMarkdown(cell, baseBold = isHeader)
+                                }
                                 Text(
-                                    text = cell,
+                                    text = formattedCell,
                                     color = if (isHeader) ComposeColor(0xFFE3E3E3) else ComposeColor(0xFFBDC1C6),
                                     fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -474,6 +472,125 @@ private fun ComposeMarkdownTable(rows: List<List<String>>, conversationId: Long 
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CodeBlockCard(code: String, lang: String) {
+    val clipboardManager = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
+    Surface(
+        color = ComposeColor(0xFF141517),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ComposeColor(0xFF232426)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ComposeColor(0xFF1B1C1F))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = lang.ifBlank { "code" },
+                    color = ComposeColor(0xFF8E918F),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            clipboardManager.setText(AnnotatedString(code))
+                            copied = true
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (copied) Lucide.Check else Lucide.Copy,
+                        contentDescription = "Copy code",
+                        tint = if (copied) ComposeColor(0xFFA8C7FA) else ComposeColor(0xFF8E918F),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (copied) "Copied" else "Copy",
+                        color = if (copied) ComposeColor(0xFFA8C7FA) else ComposeColor(0xFF8E918F),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(12.dp)
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = code,
+                        color = ComposeColor(0xFFE3E3E3),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val INLINE_MD_REGEX = Regex(
+    "`([^`]+)`|\\[([^\\]]+)\\]\\(([^)]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*"
+)
+
+private fun parseInlineMarkdown(text: String, baseBold: Boolean): AnnotatedString = buildAnnotatedString {
+    var cursor = 0
+    for (m in INLINE_MD_REGEX.findAll(text)) {
+        if (m.range.first > cursor) {
+            append(text.substring(cursor, m.range.first))
+        }
+        val code = m.groups[1]?.value
+        val linkLabel = m.groups[2]?.value
+        val bold = m.groups[4]?.value
+        val strike = m.groups[5]?.value
+        val italic = m.groups[6]?.value
+        when {
+            code != null -> withStyle(
+                SpanStyle(
+                    color = ComposeColor(0xFFA8C7FA),
+                    background = ComposeColor(0xFF1E1F20),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = if (baseBold) FontWeight.Bold else FontWeight.Normal
+                )
+            ) { append(code) }
+            linkLabel != null -> withStyle(
+                SpanStyle(
+                    color = ComposeColor(0xFFA8C7FA),
+                    textDecoration = TextDecoration.Underline
+                )
+            ) { append(linkLabel) }
+            bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
+            strike != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(strike) }
+            italic != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(italic) }
+        }
+        cursor = m.range.last + 1
+    }
+    if (cursor < text.length) {
+        append(text.substring(cursor))
     }
 }
 
