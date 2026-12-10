@@ -68,10 +68,11 @@ class ToolExecutor(context: Context) {
     fun resolvePath(
         rawPath: String?,
         enableSandbox: Boolean = false,
-        mountAndroidDirs: Boolean = false
+        mountAndroidDirs: Boolean = false,
+        conversationId: Long = 0L
     ): File {
         if (enableSandbox) {
-            return AlpineSandbox.resolveSandboxPath(rawPath, mountAndroidDirs)
+            return AlpineSandbox.resolveSandboxPath(rawPath, mountAndroidDirs, conversationId)
         }
         val home = ToolDaemon.homeDir
         val p = rawPath?.trim().orEmpty()
@@ -88,13 +89,14 @@ class ToolExecutor(context: Context) {
         enableSandbox: Boolean = false,
         mountAndroidDirs: Boolean = false,
         enableSandboxNetworking: Boolean = true,
+        conversationId: Long = 0L,
         onProgress: ((label: String, detail: String, output: String, icon: String) -> Unit)? = null
     ): ToolExecutionResult {
         val args = runCatching { JSONObject(call.argumentsJson) }.getOrElse { JSONObject() }
         return when (call.name) {
-            "read_file" -> execReadFile(args, enableSandbox, mountAndroidDirs)
-            "write_file" -> execWriteFile(args, enableSandbox, mountAndroidDirs)
-            "run_command" -> execRunCommand(args, enableSandbox, mountAndroidDirs, enableSandboxNetworking, onProgress)
+            "read_file" -> execReadFile(args, enableSandbox, mountAndroidDirs, conversationId)
+            "write_file" -> execWriteFile(args, enableSandbox, mountAndroidDirs, conversationId)
+            "run_command" -> execRunCommand(args, enableSandbox, mountAndroidDirs, enableSandboxNetworking, conversationId, onProgress)
             "manage" -> execManage(args)
             "wait", "sleep" -> execWait(args, onProgress)
             "web_search" -> execWebSearch(args, webSearchProvider, webSearchApiKey)
@@ -117,10 +119,11 @@ class ToolExecutor(context: Context) {
     private fun execReadFile(
         args: JSONObject,
         enableSandbox: Boolean,
-        mountAndroidDirs: Boolean
+        mountAndroidDirs: Boolean,
+        conversationId: Long
     ): ToolExecutionResult {
         val rawPath = args.optString("path").ifBlank { args.optString("filename") }
-        val file = resolvePath(rawPath, enableSandbox, mountAndroidDirs)
+        val file = resolvePath(rawPath, enableSandbox, mountAndroidDirs, conversationId)
         if (!file.exists() || !file.isFile) {
             return ToolExecutionResult(
                 outputText = "{\"error\":\"File not found: ${file.absolutePath}\"}",
@@ -179,13 +182,14 @@ class ToolExecutor(context: Context) {
     private fun execWriteFile(
         args: JSONObject,
         enableSandbox: Boolean,
-        mountAndroidDirs: Boolean
+        mountAndroidDirs: Boolean,
+        conversationId: Long
     ): ToolExecutionResult {
         val rawPath = args.optString("path").ifBlank { args.optString("filename") }
         if (rawPath.isBlank()) {
             return ToolExecutionResult("{\"error\":\"Missing path\"}", "Write failed")
         }
-        val file = resolvePath(rawPath, enableSandbox, mountAndroidDirs)
+        val file = resolvePath(rawPath, enableSandbox, mountAndroidDirs, conversationId)
         val content = args.optString("content")
         val append = args.optBoolean("append", false)
         return runCatching {
@@ -211,6 +215,7 @@ class ToolExecutor(context: Context) {
         enableSandbox: Boolean,
         mountAndroidDirs: Boolean,
         enableSandboxNetworking: Boolean,
+        conversationId: Long,
         onProgress: ((String, String, String, String) -> Unit)? = null
     ): ToolExecutionResult {
         val cmd = args.optString("command")
@@ -241,7 +246,7 @@ class ToolExecutor(context: Context) {
                     else -> "/root/$it"
                 }
             }
-            AlpineSandbox.wrapCommand(cmd, guestDir, mountAndroidDirs, enableSandboxNetworking) to ToolDaemon.homeDir.absolutePath
+            AlpineSandbox.wrapCommand(cmd, guestDir, mountAndroidDirs, enableSandboxNetworking, conversationId) to ToolDaemon.homeDir.absolutePath
         } else {
             cmd to resolvePath(rawPath, false, false).absolutePath
         }

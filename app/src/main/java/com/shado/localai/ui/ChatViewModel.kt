@@ -218,6 +218,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteConversation(id: Long) {
         if (isGenerating) return
         storage.deleteConversation(id)
+        java.io.File(getApplication<Application>().filesDir, "Artifact/$id").deleteRecursively()
         conversations.removeAll { it.id == id }
         if (conversations.isEmpty()) {
             val fresh = Conversation()
@@ -408,6 +409,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val wsReady = useTools && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
         val sandboxOn = useTools && enableSandbox
         val mountOn = sandboxOn && mountAndroidDirs
+        val convArtifactDir = AlpineSandbox.artifactDir(getApplication(), conv.id)
 
         val basePrompt = buildString {
             appendLine("Running on Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). To display web or local images inline in chat, use Markdown image syntax: ![description](url_or_path).")
@@ -416,6 +418,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 appendLine("Alpine paths:")
                 appendLine("- Alpine Home: /root (~)")
                 appendLine("- App Workspace (persistent host bind): /root/home (maps to ${ToolDaemon.homeDir.absolutePath})")
+                appendLine("- Conversation Artifacts (save or copy generated images/charts/files here FIRST before referencing them in Markdown): /artifacts (host: ${convArtifactDir.absolutePath})")
                 if (mountOn) {
                     appendLine("- Android External Storage: /storage/emulated/0 (also /sdcard and /mnt/sdcard)")
                     appendLine("- Android Downloads: /mnt/downloads")
@@ -426,10 +429,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 appendLine("Storage paths:")
                 appendLine("- Home: ${ToolDaemon.homeDir.absolutePath}")
+                appendLine("- Conversation Artifacts (save or copy generated images/charts/files here FIRST before referencing them in Markdown): ${convArtifactDir.absolutePath}")
                 appendLine("- External Storage: ${Environment.getExternalStorageDirectory().absolutePath}")
                 appendLine("- Downloads: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath}")
                 appendLine("- Pictures: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}")
             }
+            val artExample = if (sandboxOn) "/artifacts/chart.png" else "${convArtifactDir.absolutePath}/chart.png"
+            appendLine("IMPORTANT: Before displaying any local image in Markdown, save or copy it into the Conversation Artifacts directory and reference that exact path (e.g. ![Chart]($artExample)) so the app can load it.")
             if (useTools) {
                 val wsNote = if (wsReady) " Also use web_search for live web lookups." else ""
                 val envNote = if (sandboxOn) "inside Alpine Linux (/bin/sh, /root)" else "in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh"
@@ -618,7 +624,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         webSearchApiKey = wsKey,
                         enableSandbox = sandboxOn,
                         mountAndroidDirs = mountOn,
-                        enableSandboxNetworking = sandboxNetworking
+                        enableSandboxNetworking = sandboxNetworking,
+                        conversationId = conv.id
                     ) { pLabel, pDetail, pOutput, pIcon ->
                         if (pendingIdx >= 0) {
                             val updated = ToolLogEntry(pLabel, pDetail, pOutput, thinkOffset = thinkPos, icon = pIcon)

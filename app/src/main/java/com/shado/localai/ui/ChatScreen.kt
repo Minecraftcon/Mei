@@ -967,6 +967,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     ) { message ->
                         MessageBubble(
                             message = message,
+                            conversationId = viewModel.activeConversationId,
                             isStreaming = message.id == viewModel.streamingMessageId,
                             isLastMessage = message.id == viewModel.messages.lastOrNull()?.id,
                             enableReasoning = viewModel.enableReasoning,
@@ -1091,6 +1092,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
+    conversationId: Long,
     isStreaming: Boolean,
     isLastMessage: Boolean,
     enableReasoning: Boolean,
@@ -1279,6 +1281,7 @@ private fun MessageBubble(
             MarkdownLatexText(
                 markdown = message.content,
                 isStreaming = isStreaming,
+                conversationId = conversationId,
                 onTap = onToggle,
                 modifier = Modifier
                     .fillMaxWidth()

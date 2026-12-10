@@ -110,11 +110,22 @@ object AlpineSandbox {
         )
     }
 
-    fun resolveSandboxPath(rawPath: String?, mountAndroidDirs: Boolean): File {
+    fun artifactDir(context: Context, conversationId: Long): File =
+        File(context.applicationContext.filesDir, "Artifact/$conversationId").apply { mkdirs() }
+
+    fun artifactDirForId(conversationId: Long): File =
+        File(alpineRootDir.parentFile ?: ToolDaemon.homeDir.parentFile!!, "Artifact/$conversationId").apply { mkdirs() }
+
+    fun resolveSandboxPath(rawPath: String?, mountAndroidDirs: Boolean, conversationId: Long = 0L): File {
         val p = rawPath?.trim().orEmpty()
         val alpineHome = File(alpineRootDir, "root").apply { mkdirs() }
         if (p.isEmpty() || p == "~") return alpineHome
         if (p.startsWith("~/")) return File(alpineHome, p.removePrefix("~/"))
+        if (conversationId > 0L && (p == "/artifacts" || p.startsWith("/artifacts/"))) {
+            val rel = p.removePrefix("/artifacts").trimStart('/')
+            val art = artifactDirForId(conversationId)
+            return if (rel.isEmpty()) art else File(art, rel)
+        }
         if (p == "/root/home" || p.startsWith("/root/home/")) {
             val rel = p.removePrefix("/root/home").trimStart('/')
             return if (rel.isEmpty()) ToolDaemon.homeDir else File(ToolDaemon.homeDir, rel)
@@ -138,7 +149,8 @@ object AlpineSandbox {
         rawCommand: String,
         guestWorkDir: String = "/root",
         mountAndroidDirs: Boolean = false,
-        enableNetworking: Boolean = true
+        enableNetworking: Boolean = true,
+        conversationId: Long = 0L
     ): String {
         ensureRuntimeFiles(enableNetworking)
         val prootBin = File(nativeLibDir, "libproot.so").absolutePath
@@ -152,6 +164,11 @@ object AlpineSandbox {
                 add("-b ${shQuote(resolvConfFile.absolutePath)}:/etc/resolv.conf")
             }
             add("-b ${shQuote(ToolDaemon.homeDir.absolutePath)}:/root/home")
+            if (conversationId > 0L) {
+                val artHost = artifactDirForId(conversationId)
+                File(alpineRootDir, "artifacts").mkdirs()
+                add("-b ${shQuote(artHost.absolutePath)}:/artifacts")
+            }
             if (mountAndroidDirs) {
                 for ((hostDir, guestPath) in androidMountPoints()) {
                     if (hostDir.exists()) {

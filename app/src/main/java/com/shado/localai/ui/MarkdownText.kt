@@ -61,6 +61,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
+import com.shado.localai.tools.AlpineSandbox
 import com.shado.localai.tools.ToolDaemon
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
@@ -155,6 +156,7 @@ fun MarkdownLatexText(
     modifier: Modifier = Modifier,
     isStreaming: Boolean = false,
     textColor: Int = Color.parseColor("#E3E3E3"),
+    conversationId: Long = 0L,
     onTap: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -224,7 +226,7 @@ fun MarkdownLatexText(
                 }
 
                 is MdSegment.Table -> {
-                    ComposeMarkdownTable(seg.rows)
+                    ComposeMarkdownTable(seg.rows, conversationId)
                 }
 
                 is MdSegment.Code -> {
@@ -253,7 +255,7 @@ fun MarkdownLatexText(
                 is MdSegment.ImageRow -> {
                     if (seg.images.size == 1) {
                         val (alt, src) = seg.images[0]
-                        ComposeMarkdownImage(alt = alt, source = src, maxHeight = 360.dp)
+                        ComposeMarkdownImage(alt = alt, source = src, maxHeight = 360.dp, conversationId = conversationId)
                     } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -261,7 +263,7 @@ fun MarkdownLatexText(
                         ) {
                             seg.images.forEach { (alt, src) ->
                                 Box(modifier = Modifier.weight(1f)) {
-                                    ComposeMarkdownImage(alt = alt, source = src, maxHeight = 200.dp)
+                                    ComposeMarkdownImage(alt = alt, source = src, maxHeight = 200.dp, conversationId = conversationId)
                                 }
                             }
                         }
@@ -275,8 +277,9 @@ fun MarkdownLatexText(
 private object MarkdownImageCache {
     private val cache = LruCache<String, ImageBitmap>(20)
 
-    suspend fun load(source: String): ImageBitmap? {
-        cache.get(source)?.let { return it }
+    suspend fun load(source: String, conversationId: Long = 0L): ImageBitmap? {
+        val cacheKey = "$conversationId|$source"
+        cache.get(cacheKey)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
                 val bytes: ByteArray? = when {
@@ -297,12 +300,28 @@ private object MarkdownImageCache {
                     }
                     else -> {
                         val cleaned = source.removePrefix("file://").trim()
-                        val file = when {
-                            cleaned.startsWith("~/") -> File(ToolDaemon.homeDir, cleaned.removePrefix("~/"))
-                            File(cleaned).isAbsolute -> File(cleaned)
-                            else -> File(ToolDaemon.homeDir, cleaned)
+                        val candidates = buildList {
+                            if (conversationId > 0L && (cleaned == "/artifacts" || cleaned.startsWith("/artifacts/"))) {
+                                val rel = cleaned.removePrefix("/artifacts").trimStart('/')
+                                add(File(AlpineSandbox.artifactDirForId(conversationId), rel))
+                            }
+                            if (cleaned.startsWith("~/")) {
+                                val rel = cleaned.removePrefix("~/")
+                                add(File(ToolDaemon.homeDir, rel))
+                                add(File(AlpineSandbox.alpineRootDir, "root/$rel"))
+                            } else if (File(cleaned).isAbsolute) {
+                                add(File(cleaned))
+                                add(File(AlpineSandbox.alpineRootDir, cleaned.removePrefix("/")))
+                            } else {
+                                if (conversationId > 0L) {
+                                    add(File(AlpineSandbox.artifactDirForId(conversationId), cleaned))
+                                }
+                                add(File(ToolDaemon.homeDir, cleaned))
+                                add(File(AlpineSandbox.alpineRootDir, "root/$cleaned"))
+                            }
                         }
-                        if (file.exists() && file.isFile) file.readBytes() else null
+                        val file = candidates.firstOrNull { it.exists() && it.isFile }
+                        file?.readBytes()
                     }
                 }
                 if (bytes == null || bytes.isEmpty()) return@runCatching null
@@ -315,7 +334,7 @@ private object MarkdownImageCache {
                 }
                 val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()?.also {
-                    cache.put(source, it)
+                    cache.put(cacheKey, it)
                 }
             }.getOrNull()
         }
@@ -326,10 +345,11 @@ private object MarkdownImageCache {
 private fun ComposeMarkdownImage(
     alt: String,
     source: String,
-    maxHeight: Dp = 360.dp
+    maxHeight: Dp = 360.dp,
+    conversationId: Long = 0L
 ) {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = source) {
-        value = MarkdownImageCache.load(source)
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = source, key2 = conversationId) {
+        value = MarkdownImageCache.load(source, conversationId)
     }
     var showFullscreen by remember { mutableStateOf(false) }
 
@@ -400,7 +420,7 @@ private fun ComposeMarkdownImage(
 }
 
 @Composable
-private fun ComposeMarkdownTable(rows: List<List<String>>) {
+private fun ComposeMarkdownTable(rows: List<List<String>>, conversationId: Long = 0L) {
     if (rows.isEmpty()) return
     val colCount = rows.maxOf { it.size }
     val imgRegex = remember { Regex("^!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)$") }
@@ -437,7 +457,8 @@ private fun ComposeMarkdownTable(rows: List<List<String>>) {
                                 ComposeMarkdownImage(
                                     alt = imgMatch.groupValues[1],
                                     source = imgMatch.groupValues[2],
-                                    maxHeight = 160.dp
+                                    maxHeight = 160.dp,
+                                    conversationId = conversationId
                                 )
                             } else {
                                 Text(
