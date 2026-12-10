@@ -431,7 +431,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (useTools) {
                 val wsNote = if (wsReady) " Also use web_search for live web lookups." else ""
                 val envNote = if (sandboxOn) "inside Alpine Linux (/bin/sh, /root)" else "in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh"
-                append("You have shell/file tools $envNote. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), and final_message.$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
+                append("You have shell/file tools $envNote. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), wait (sleep N seconds, set a timer on a task, or wait until a task finishes), and final_message.$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
             }
             appendLine()
             append("At the very end of your final response, suggest up to 5 concise follow-up prompts (3-8 words each) for the user inside XML tags: <followups><followup>...</followup></followups>.")
@@ -559,12 +559,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             var finishedByFinal = false
             for (call in toolCalls) {
                 val thinkPos = accumulatedThinkSb.length
-                val searchingIdx = if (call.name == "web_search") {
-                    val q = runCatching {
-                        val o = org.json.JSONObject(call.argumentsJson)
-                        o.optString("query").ifBlank { o.optString("q") }.trim()
-                    }.getOrDefault("")
-                    logs.add(ToolLogEntry("Searching $q", thinkOffset = thinkPos, icon = "globe"))
+                val pendingIdx = when (call.name) {
+                    "web_search" -> {
+                        val q = runCatching {
+                            val o = org.json.JSONObject(call.argumentsJson)
+                            o.optString("query").ifBlank { o.optString("q") }.trim()
+                        }.getOrDefault("")
+                        logs.add(ToolLogEntry("Searching $q", thinkOffset = thinkPos, icon = "globe"))
+                        logs.lastIndex
+                    }
+                    "wait", "sleep" -> {
+                        val (idArg, secArg) = runCatching {
+                            val o = org.json.JSONObject(call.argumentsJson)
+                            o.optString("id").trim() to o.optInt("seconds", 5)
+                        }.getOrDefault("" to 5)
+                        val lbl = if (idArg.isNotBlank()) "Waiting for $idArg..." else "Sleeping ${secArg}s..."
+                        logs.add(ToolLogEntry(lbl, thinkOffset = thinkPos, icon = "clock"))
+                        logs.lastIndex
+                    }
+                    else -> -1
+                }
+                if (pendingIdx >= 0) {
                     val idx = conv.messages.indexOfFirst { it.id == assistantId }
                     if (idx >= 0) {
                         conv.messages[idx] = conv.messages[idx].copy(
@@ -572,12 +587,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             toolLogs = logs.toList()
                         )
                     }
-                    logs.lastIndex
-                } else -1
+                }
 
                 val res = withContext(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey, sandboxOn, mountOn, sandboxNetworking) }
                 val finalEntry = ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput, thinkOffset = thinkPos, icon = res.uiIcon)
-                if (searchingIdx >= 0) logs[searchingIdx] = finalEntry else logs.add(finalEntry)
+                if (pendingIdx >= 0) logs[pendingIdx] = finalEntry else logs.add(finalEntry)
                 if (res.isFinalMessage && !res.finalText.isNullOrBlank()) {
                     if (accumulatedContentSb.isNotEmpty()) accumulatedContentSb.append("\n\n")
                     accumulatedContentSb.append(res.finalText.trim())

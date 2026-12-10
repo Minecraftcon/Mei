@@ -71,6 +71,7 @@ class ToolExecutor(context: Context) {
             "write_file" -> execWriteFile(args, enableSandbox, mountAndroidDirs)
             "run_command" -> execRunCommand(args, enableSandbox, mountAndroidDirs, enableSandboxNetworking)
             "manage" -> execManage(args)
+            "wait", "sleep" -> execWait(args)
             "web_search" -> execWebSearch(args, webSearchProvider, webSearchApiKey)
             "final_message" -> {
                 val msg = args.optString("message").ifBlank { args.optString("text") }
@@ -277,6 +278,90 @@ class ToolExecutor(context: Context) {
         }
     }
 
+    private fun execWait(args: JSONObject): ToolExecutionResult {
+        val taskId = args.optString("id").trim()
+        val waitForFinish = args.optBoolean("wait_for_finish", taskId.isNotBlank())
+        val defaultSec = if (taskId.isBlank()) 5 else 30
+        val seconds = args.optInt("seconds", defaultSec).coerceIn(1, 300)
+        val deadlineMs = android.os.SystemClock.uptimeMillis() + seconds * 1000L
+        val startMs = android.os.SystemClock.uptimeMillis()
+
+        if (taskId.isBlank()) {
+            while (android.os.SystemClock.uptimeMillis() < deadlineMs) {
+                try {
+                    Thread.sleep(250L.coerceAtMost((deadlineMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1L)))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+            val elapsed = ((android.os.SystemClock.uptimeMillis() - startMs + 500L) / 1000L).toInt().coerceAtLeast(1)
+            return ToolExecutionResult(
+                outputText = JSONObject().apply {
+                    put("status", "done")
+                    put("slept_seconds", elapsed)
+                }.toString(),
+                uiLabel = "Slept ${elapsed}s",
+                uiDetail = "sleep ${seconds}s",
+                uiIcon = "clock"
+            )
+        }
+
+        var lastJson = ToolDaemon.inspect(taskId)
+        var parsed = runCatching { JSONObject(lastJson) }.getOrNull()
+        var rawStatus = parsed?.optString("status", "unknown") ?: "unknown"
+        val terminalStates = setOf("ended", "timed_out", "not_found", "error")
+
+        if (waitForFinish) {
+            while (rawStatus !in terminalStates && android.os.SystemClock.uptimeMillis() < deadlineMs) {
+                try {
+                    Thread.sleep(250L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+                lastJson = ToolDaemon.inspect(taskId)
+                parsed = runCatching { JSONObject(lastJson) }.getOrNull()
+                rawStatus = parsed?.optString("status", "unknown") ?: "unknown"
+            }
+        } else {
+            while (android.os.SystemClock.uptimeMillis() < deadlineMs) {
+                try {
+                    Thread.sleep(250L.coerceAtMost((deadlineMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1L)))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+            lastJson = ToolDaemon.inspect(taskId)
+            parsed = runCatching { JSONObject(lastJson) }.getOrNull()
+            rawStatus = parsed?.optString("status", "unknown") ?: "unknown"
+        }
+
+        val elapsed = ((android.os.SystemClock.uptimeMillis() - startMs + 500L) / 1000L).toInt().coerceAtLeast(0)
+        val status = if (rawStatus == "waiting_for_input") "running_in_background" else rawStatus
+        val finished = rawStatus in terminalStates
+        val outText = parsed?.optString("output", "").orEmpty()
+        val resultJson = (parsed ?: JSONObject()).apply {
+            put("id", taskId)
+            put("status", status)
+            put("elapsed_seconds", elapsed)
+            put("reason", if (finished) "task_finished" else "timer_expired")
+        }.toString()
+
+        val label = when {
+            finished -> "$taskId finished (${elapsed}s)"
+            else -> "Waited ${elapsed}s for $taskId ($status)"
+        }
+        return ToolExecutionResult(
+            outputText = resultJson,
+            uiLabel = label,
+            uiDetail = "wait id=$taskId seconds=$seconds wait_for_finish=$waitForFinish",
+            uiOutput = outText.take(4000),
+            uiIcon = "clock"
+        )
+    }
+
     private fun execWebSearch(
         args: JSONObject,
         provider: WebSearchProvider?,
@@ -421,6 +506,12 @@ class ToolExecutor(context: Context) {
                 "id" to prop("string", "Task id"),
                 "input" to prop("string", "Input text or control key for send_input")
             ), listOf("action", "id")))
+
+            put(tool("wait", "Sleep for N seconds, set a timer on a background task, or wait until a background task finishes.", obj(
+                "seconds" to prop("integer", "Seconds to sleep or max timer duration (1-300; default 5 for sleep, 30 for task wait)"),
+                "id" to prop("string", "Optional background task id to wait on or inspect after timer"),
+                "wait_for_finish" to prop("boolean", "When id is set: true to return as soon as task ends (default true), false to wait full timer before inspecting")
+            ), emptyList()))
 
             if (includeWebSearch) {
                 put(tool("web_search", "Search the web for up-to-date information.", obj(
