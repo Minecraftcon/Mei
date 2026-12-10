@@ -40,6 +40,30 @@ class ToolExecutor(context: Context) {
     }
 
     private val taskCounter = AtomicInteger(1)
+    private val activeTaskIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    fun killActiveTasks() {
+        val ids = synchronized(activeTaskIds) { activeTaskIds.toList() }
+        ids.forEach { id ->
+            runCatching { ToolDaemon.kill(id) }
+            activeTaskIds.remove(id)
+        }
+    }
+
+    private fun formatTtyOutput(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val noAnsi = raw
+            .replace(ANSI_OSC_REGEX, "")
+            .replace(ANSI_CSI_REGEX, "")
+            .replace("\r\n", "\n")
+        val sb = StringBuilder()
+        noAnsi.split('\n').forEachIndexed { idx, line ->
+            if (idx > 0) sb.append('\n')
+            val crIdx = line.lastIndexOf('\r')
+            sb.append(if (crIdx >= 0) line.substring(crIdx + 1) else line)
+        }
+        return sb.toString().trimEnd()
+    }
 
     fun resolvePath(
         rawPath: String?,
@@ -63,15 +87,16 @@ class ToolExecutor(context: Context) {
         webSearchApiKey: String = "",
         enableSandbox: Boolean = false,
         mountAndroidDirs: Boolean = false,
-        enableSandboxNetworking: Boolean = true
+        enableSandboxNetworking: Boolean = true,
+        onProgress: ((label: String, detail: String, output: String, icon: String) -> Unit)? = null
     ): ToolExecutionResult {
         val args = runCatching { JSONObject(call.argumentsJson) }.getOrElse { JSONObject() }
         return when (call.name) {
             "read_file" -> execReadFile(args, enableSandbox, mountAndroidDirs)
             "write_file" -> execWriteFile(args, enableSandbox, mountAndroidDirs)
-            "run_command" -> execRunCommand(args, enableSandbox, mountAndroidDirs, enableSandboxNetworking)
+            "run_command" -> execRunCommand(args, enableSandbox, mountAndroidDirs, enableSandboxNetworking, onProgress)
             "manage" -> execManage(args)
-            "wait", "sleep" -> execWait(args)
+            "wait", "sleep" -> execWait(args, onProgress)
             "web_search" -> execWebSearch(args, webSearchProvider, webSearchApiKey)
             "final_message" -> {
                 val msg = args.optString("message").ifBlank { args.optString("text") }
@@ -185,7 +210,8 @@ class ToolExecutor(context: Context) {
         args: JSONObject,
         enableSandbox: Boolean,
         mountAndroidDirs: Boolean,
-        enableSandboxNetworking: Boolean
+        enableSandboxNetworking: Boolean,
+        onProgress: ((String, String, String, String) -> Unit)? = null
     ): ToolExecutionResult {
         val cmd = args.optString("command")
         if (cmd.isBlank()) {
@@ -194,6 +220,7 @@ class ToolExecutor(context: Context) {
         val rawPath = args.optString("path")
         val id = args.optString("id").ifBlank { "task_${taskCounter.getAndIncrement()}" }
         val timeoutSec = args.optInt("timeout_seconds", 0).coerceAtLeast(0)
+        val shortCmd = cmd.trim().replace("\n", " ").take(36)
 
         val (actualCmd, hostPath) = if (enableSandbox) {
             val installed = AlpineSandbox.ensureInstalled(appContext, enableSandboxNetworking)
@@ -219,22 +246,40 @@ class ToolExecutor(context: Context) {
             cmd to resolvePath(rawPath, false, false).absolutePath
         }
 
-        val jsonStr = ToolDaemon.runCommand(id = id, command = actualCmd, path = hostPath, waitMs = 5000, timeoutSec = timeoutSec)
-        val parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
-        val rawStatus = parsed?.optString("status", "running") ?: "running"
+        activeTaskIds.add(id)
+        onProgress?.invoke("Running $shortCmd", cmd.trim(), "", "terminal")
+        var jsonStr = ToolDaemon.runCommand(id = id, command = actualCmd, path = hostPath, waitMs = 1000, timeoutSec = timeoutSec)
+        var parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
+        var rawStatus = parsed?.optString("status", "running") ?: "running"
+        val terminalStates = setOf("ended", "timed_out", "not_found", "error")
+        val pollDeadline = android.os.SystemClock.uptimeMillis() + 4000L
+        while (rawStatus !in terminalStates && android.os.SystemClock.uptimeMillis() < pollDeadline) {
+            val liveOut = formatTtyOutput(parsed?.optString("output", "").orEmpty()).takeLast(1200)
+            onProgress?.invoke("Running $shortCmd", cmd.trim(), liveOut, "terminal")
+            try {
+                Thread.sleep(450L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
+            jsonStr = ToolDaemon.inspect(id)
+            parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
+            rawStatus = parsed?.optString("status", "running") ?: "running"
+        }
+
+        if (rawStatus in terminalStates) activeTaskIds.remove(id)
         val status = if (rawStatus == "waiting_for_input") {
             parsed?.put("status", "running_in_background")
             "running_in_background"
         } else {
             rawStatus
         }
-        val outText = parsed?.optString("output", "").orEmpty()
-        val shortCmd = cmd.trim().replace("\n", " ").take(36)
+        val outText = formatTtyOutput(parsed?.optString("output", "").orEmpty())
         val label = when (status) {
-            "ended" -> "Executed $shortCmd"
-            "running_in_background", "running" -> "Running in background: $shortCmd"
+            "ended" -> "$shortCmd (finished)"
+            "running_in_background", "running" -> "Running $shortCmd"
             "timed_out" -> "Timed out: $shortCmd"
-            else -> "Executing $shortCmd"
+            else -> "Running $shortCmd"
         }
         return ToolExecutionResult(
             outputText = parsed?.toString() ?: jsonStr,
@@ -278,7 +323,10 @@ class ToolExecutor(context: Context) {
         }
     }
 
-    private fun execWait(args: JSONObject): ToolExecutionResult {
+    private fun execWait(
+        args: JSONObject,
+        onProgress: ((String, String, String, String) -> Unit)? = null
+    ): ToolExecutionResult {
         val taskId = args.optString("id").trim()
         val waitForFinish = args.optBoolean("wait_for_finish", taskId.isNotBlank())
         val defaultSec = if (taskId.isBlank()) 5 else 15
@@ -288,8 +336,10 @@ class ToolExecutor(context: Context) {
 
         if (taskId.isBlank()) {
             while (android.os.SystemClock.uptimeMillis() < deadlineMs) {
+                val elapsedNow = ((android.os.SystemClock.uptimeMillis() - startMs) / 1000L).toInt()
+                onProgress?.invoke("Sleeping ${elapsedNow}s / ${seconds}s...", "sleep ${seconds}s", "", "clock")
                 try {
-                    Thread.sleep(250L.coerceAtMost((deadlineMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1L)))
+                    Thread.sleep(450L.coerceAtMost((deadlineMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1L)))
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     break
@@ -314,8 +364,11 @@ class ToolExecutor(context: Context) {
 
         if (waitForFinish) {
             while (rawStatus !in terminalStates && android.os.SystemClock.uptimeMillis() < deadlineMs) {
+                val elapsedNow = ((android.os.SystemClock.uptimeMillis() - startMs) / 1000L).toInt()
+                val liveOut = formatTtyOutput(parsed?.optString("output", "").orEmpty()).takeLast(1200)
+                onProgress?.invoke("Running $taskId (${elapsedNow}s)...", "wait id=$taskId", liveOut, "clock")
                 try {
-                    Thread.sleep(250L)
+                    Thread.sleep(450L)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     break
@@ -326,8 +379,10 @@ class ToolExecutor(context: Context) {
             }
         } else {
             while (android.os.SystemClock.uptimeMillis() < deadlineMs) {
+                val elapsedNow = ((android.os.SystemClock.uptimeMillis() - startMs) / 1000L).toInt()
+                onProgress?.invoke("Timer $taskId (${elapsedNow}s / ${seconds}s)...", "wait id=$taskId", "", "clock")
                 try {
-                    Thread.sleep(250L.coerceAtMost((deadlineMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1L)))
+                    Thread.sleep(450L.coerceAtMost((deadlineMs - android.os.SystemClock.uptimeMillis()).coerceAtLeast(1L)))
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     break
@@ -338,10 +393,11 @@ class ToolExecutor(context: Context) {
             rawStatus = parsed?.optString("status", "unknown") ?: "unknown"
         }
 
+        if (rawStatus in terminalStates) activeTaskIds.remove(taskId)
         val elapsed = ((android.os.SystemClock.uptimeMillis() - startMs + 500L) / 1000L).toInt().coerceAtLeast(0)
         val status = if (rawStatus == "waiting_for_input") "running_in_background" else rawStatus
         val finished = rawStatus in terminalStates
-        val outText = parsed?.optString("output", "").orEmpty()
+        val outText = formatTtyOutput(parsed?.optString("output", "").orEmpty())
         val resultJson = (parsed ?: JSONObject()).apply {
             put("id", taskId)
             put("status", status)
@@ -350,8 +406,8 @@ class ToolExecutor(context: Context) {
         }.toString()
 
         val label = when {
-            finished -> "$taskId finished (${elapsed}s)"
-            else -> "Waited ${elapsed}s for $taskId ($status)"
+            finished -> "$taskId (finished, ${elapsed}s)"
+            else -> "Running $taskId (${elapsed}s, $status)"
         }
         return ToolExecutionResult(
             outputText = resultJson,
@@ -481,6 +537,9 @@ class ToolExecutor(context: Context) {
     }.getOrNull()
 
     companion object {
+        private val ANSI_CSI_REGEX = Regex("\\u001B\\[[0-9;?]*[ -/]*[@-~]")
+        private val ANSI_OSC_REGEX = Regex("\\u001B\\][^\\u0007\\u001B]*(?:\\u0007|\\u001B\\\\)")
+
         fun openAiToolsArray(includeWebSearch: Boolean = false): JSONArray = JSONArray().apply {
             put(tool("read_file", "Read a text file (with optional 1-based start_line/end_line) or an image file inside the workspace.", obj(
                 "path" to prop("string", "File path relative to home or absolute"),

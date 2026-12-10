@@ -1565,6 +1565,20 @@ private fun ReasoningBuffer(
                                     )
                                 }
                             }
+                            val isLiveRunning = autoScroll && entry.label.startsWith("Running ") && entry.output.isNotBlank()
+                            if (isLiveRunning) {
+                                val tailLines = remember(entry.output) {
+                                    entry.output.lines().takeLast(5).joinToString("\n")
+                                }
+                                Text(
+                                    text = tailLines,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF8E918F),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 20.dp, top = 2.dp, bottom = 4.dp)
+                                )
+                            }
                             AnimatedVisibility(visible = expanded && hasBody) {
                                 Column(
                                     modifier = Modifier

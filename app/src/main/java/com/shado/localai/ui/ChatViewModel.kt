@@ -150,6 +150,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         generationJob = null
         streamingMessageId = null
         isGenerating = false
+        viewModelScope.launch(Dispatchers.IO) { toolExecutor.killActiveTasks() }
         val conv = activeConversation
         storage.upsertConversation(conv.id, conv.title)
         storage.replaceMessages(conv.id, conv.messages)
@@ -432,7 +433,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (useTools) {
                 val wsNote = if (wsReady) " Also use web_search for live web lookups." else ""
                 val envNote = if (sandboxOn) "inside Alpine Linux (/bin/sh, /root)" else "in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh"
-                append("You have shell/file tools $envNote. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), wait (sleep N seconds, set a timer on a task, or wait until a task finishes), and final_message.$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
+                val apkNote = if (sandboxOn) " Prefer Alpine apk add (e.g. apk add py3-matplotlib py3-pillow) over pip3 install when installing Python/CLI packages." else ""
+                append("You have shell/file tools $envNote. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), wait (sleep N seconds, set a timer on a task, or wait until a task finishes), and final_message.$apkNote$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
             }
             appendLine()
             append("At the very end of your final response, suggest up to 5 concise follow-up prompts (3-8 words each) for the user inside XML tags: <followups><followup>...</followup></followups>.")
@@ -572,7 +574,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             var finishedByFinal = false
             for (call in toolCalls) {
                 val thinkPos = accumulatedThinkSb.length
-                val pendingIdx = when (call.name) {
+                var pendingIdx = when (call.name) {
                     "web_search" -> {
                         val q = runCatching {
                             val o = org.json.JSONObject(call.argumentsJson)
@@ -586,8 +588,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             val o = org.json.JSONObject(call.argumentsJson)
                             o.optString("id").trim() to o.optInt("seconds", 5)
                         }.getOrDefault("" to 5)
-                        val lbl = if (idArg.isNotBlank()) "Waiting for $idArg..." else "Sleeping ${secArg}s..."
+                        val lbl = if (idArg.isNotBlank()) "Running $idArg..." else "Sleeping ${secArg}s..."
                         logs.add(ToolLogEntry(lbl, thinkOffset = thinkPos, icon = "clock"))
+                        logs.lastIndex
+                    }
+                    "run_command" -> {
+                        val cmdArg = runCatching {
+                            org.json.JSONObject(call.argumentsJson).optString("command").trim().replace("\n", " ").take(36)
+                        }.getOrDefault("command")
+                        logs.add(ToolLogEntry("Running $cmdArg", thinkOffset = thinkPos, icon = "terminal"))
                         logs.lastIndex
                     }
                     else -> -1
@@ -602,7 +611,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val res = runInterruptible(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey, sandboxOn, mountOn, sandboxNetworking) }
+                val res = runInterruptible(Dispatchers.IO) {
+                    toolExecutor.execute(
+                        call = call,
+                        webSearchProvider = wsProvider,
+                        webSearchApiKey = wsKey,
+                        enableSandbox = sandboxOn,
+                        mountAndroidDirs = mountOn,
+                        enableSandboxNetworking = sandboxNetworking
+                    ) { pLabel, pDetail, pOutput, pIcon ->
+                        if (pendingIdx >= 0) {
+                            val updated = ToolLogEntry(pLabel, pDetail, pOutput, thinkOffset = thinkPos, icon = pIcon)
+                            viewModelScope.launch(Dispatchers.Main) {
+                                logs[pendingIdx] = updated
+                                val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                                if (idx >= 0) {
+                                    conv.messages[idx] = conv.messages[idx].copy(
+                                        thinking = accumulatedThinkSb.toString().trim(),
+                                        toolLogs = logs.toList()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 val finalEntry = ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput, thinkOffset = thinkPos, icon = res.uiIcon)
                 if (pendingIdx >= 0) logs[pendingIdx] = finalEntry else logs.add(finalEntry)
                 if (res.isFinalMessage && !res.finalText.isNullOrBlank()) {
