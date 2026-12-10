@@ -62,13 +62,14 @@ class ToolExecutor(context: Context) {
         webSearchProvider: WebSearchProvider? = null,
         webSearchApiKey: String = "",
         enableSandbox: Boolean = false,
-        mountAndroidDirs: Boolean = false
+        mountAndroidDirs: Boolean = false,
+        enableSandboxNetworking: Boolean = true
     ): ToolExecutionResult {
         val args = runCatching { JSONObject(call.argumentsJson) }.getOrElse { JSONObject() }
         return when (call.name) {
             "read_file" -> execReadFile(args, enableSandbox, mountAndroidDirs)
             "write_file" -> execWriteFile(args, enableSandbox, mountAndroidDirs)
-            "run_command" -> execRunCommand(args, enableSandbox, mountAndroidDirs)
+            "run_command" -> execRunCommand(args, enableSandbox, mountAndroidDirs, enableSandboxNetworking)
             "manage" -> execManage(args)
             "web_search" -> execWebSearch(args, webSearchProvider, webSearchApiKey)
             "final_message" -> {
@@ -182,7 +183,8 @@ class ToolExecutor(context: Context) {
     private fun execRunCommand(
         args: JSONObject,
         enableSandbox: Boolean,
-        mountAndroidDirs: Boolean
+        mountAndroidDirs: Boolean,
+        enableSandboxNetworking: Boolean
     ): ToolExecutionResult {
         val cmd = args.optString("command")
         if (cmd.isBlank()) {
@@ -193,7 +195,7 @@ class ToolExecutor(context: Context) {
         val timeoutSec = args.optInt("timeout_seconds", 0).coerceAtLeast(0)
 
         val (actualCmd, hostPath) = if (enableSandbox) {
-            val installed = AlpineSandbox.ensureInstalled(appContext)
+            val installed = AlpineSandbox.ensureInstalled(appContext, enableSandboxNetworking)
             if (installed.isFailure) {
                 val err = installed.exceptionOrNull()?.message ?: "Alpine setup failed"
                 return ToolExecutionResult(
@@ -211,24 +213,30 @@ class ToolExecutor(context: Context) {
                     else -> "/root/$it"
                 }
             }
-            AlpineSandbox.wrapCommand(cmd, guestDir, mountAndroidDirs) to ToolDaemon.homeDir.absolutePath
+            AlpineSandbox.wrapCommand(cmd, guestDir, mountAndroidDirs, enableSandboxNetworking) to ToolDaemon.homeDir.absolutePath
         } else {
             cmd to resolvePath(rawPath, false, false).absolutePath
         }
 
         val jsonStr = ToolDaemon.runCommand(id = id, command = actualCmd, path = hostPath, waitMs = 5000, timeoutSec = timeoutSec)
         val parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
-        val status = parsed?.optString("status", "running") ?: "running"
+        val rawStatus = parsed?.optString("status", "running") ?: "running"
+        val status = if (rawStatus == "waiting_for_input") {
+            parsed?.put("status", "running_in_background")
+            "running_in_background"
+        } else {
+            rawStatus
+        }
         val outText = parsed?.optString("output", "").orEmpty()
         val shortCmd = cmd.trim().replace("\n", " ").take(36)
         val label = when (status) {
             "ended" -> "Executed $shortCmd"
-            "waiting_for_input" -> "Waiting for input: $shortCmd"
+            "running_in_background", "running" -> "Running in background: $shortCmd"
             "timed_out" -> "Timed out: $shortCmd"
             else -> "Executing $shortCmd"
         }
         return ToolExecutionResult(
-            outputText = jsonStr,
+            outputText = parsed?.toString() ?: jsonStr,
             uiLabel = label,
             uiDetail = cmd.trim(),
             uiOutput = outText.take(4000)
@@ -245,9 +253,15 @@ class ToolExecutor(context: Context) {
             "inspect" -> {
                 val jsonStr = ToolDaemon.inspect(id)
                 val parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
-                val status = parsed?.optString("status", "unknown") ?: "unknown"
+                val rawStatus = parsed?.optString("status", "unknown") ?: "unknown"
+                val status = if (rawStatus == "waiting_for_input") {
+                    parsed?.put("status", "running_in_background")
+                    "running_in_background"
+                } else {
+                    rawStatus
+                }
                 val outText = parsed?.optString("output", "").orEmpty()
-                ToolExecutionResult(jsonStr, "Inspect $id: $status", "inspect $id", outText.take(4000))
+                ToolExecutionResult(parsed?.toString() ?: jsonStr, "Inspect $id: $status", "inspect $id", outText.take(4000))
             }
             "send_input" -> {
                 val input = args.optString("input")

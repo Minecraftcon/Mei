@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.shado.localai"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.shado.localai"
@@ -42,6 +42,10 @@ android {
         compose = true
     }
 
+    androidResources {
+        noCompress += listOf("tgz", "gz")
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -66,7 +70,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3:1.4.0")
     implementation("com.composables:icons-lucide:1.0.0")
 
     val markwonVersion = "4.6.2"

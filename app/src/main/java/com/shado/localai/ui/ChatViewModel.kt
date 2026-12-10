@@ -71,13 +71,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var mountAndroidDirs by mutableStateOf(false)
         private set
+    var sandboxNetworking by mutableStateOf(true)
+        private set
+    var showSandboxSetup by mutableStateOf(false)
+        private set
 
     fun setSandboxEnabled(enabled: Boolean) {
         enableSandbox = enabled
         storage.setBoolPref("enable_sandbox", enabled)
         if (enabled) {
             viewModelScope.launch(Dispatchers.IO) {
-                AlpineSandbox.ensureInstalled(getApplication())
+                AlpineSandbox.ensureInstalled(getApplication(), sandboxNetworking)
             }
         }
     }
@@ -85,6 +89,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun setMountAndroidDirsEnabled(enabled: Boolean) {
         mountAndroidDirs = enabled
         storage.setBoolPref("mount_android_dirs", enabled)
+    }
+
+    fun setSandboxNetworkingEnabled(enabled: Boolean) {
+        sandboxNetworking = enabled
+        storage.setBoolPref("sandbox_networking", enabled)
+    }
+
+    fun skipSandboxSetup() {
+        storage.setBoolPref("sandbox_setup_shown", true)
+        setSandboxEnabled(false)
+        showSandboxSetup = false
+    }
+
+    fun completeSandboxSetup(networking: Boolean, storageAccess: Boolean, success: Boolean) {
+        storage.setBoolPref("sandbox_setup_shown", true)
+        setSandboxNetworkingEnabled(networking)
+        setMountAndroidDirsEnabled(storageAccess)
+        setSandboxEnabled(success)
+        showSandboxSetup = false
     }
 
     var activeWebSearchProvider by mutableStateOf<WebSearchProvider?>(null)
@@ -146,9 +169,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         webSearchKeys.putAll(storage.loadWebSearchKeys())
         enableSandbox = storage.getBoolPref("enable_sandbox", false)
         mountAndroidDirs = storage.getBoolPref("mount_android_dirs", false)
+        sandboxNetworking = storage.getBoolPref("sandbox_networking", true)
+        showSandboxSetup = !storage.getBoolPref("sandbox_setup_shown", false)
         if (enableSandbox) {
             viewModelScope.launch(Dispatchers.IO) {
-                AlpineSandbox.ensureInstalled(getApplication())
+                AlpineSandbox.ensureInstalled(getApplication(), sandboxNetworking)
             }
         }
 
@@ -390,7 +415,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 appendLine("- Alpine Home: /root (~)")
                 appendLine("- App Workspace (persistent host bind): /root/home (maps to ${ToolDaemon.homeDir.absolutePath})")
                 if (mountOn) {
-                    appendLine("- Android External Storage: /mnt/sdcard")
+                    appendLine("- Android External Storage: /storage/emulated/0 (also /sdcard and /mnt/sdcard)")
                     appendLine("- Android Downloads: /mnt/downloads")
                     appendLine("- Android Pictures: /mnt/pictures")
                 } else {
@@ -550,7 +575,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     logs.lastIndex
                 } else -1
 
-                val res = withContext(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey, sandboxOn, mountOn) }
+                val res = withContext(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey, sandboxOn, mountOn, sandboxNetworking) }
                 val finalEntry = ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput, thinkOffset = thinkPos, icon = res.uiIcon)
                 if (searchingIdx >= 0) logs[searchingIdx] = finalEntry else logs.add(finalEntry)
                 if (res.isFinalMessage && !res.finalText.isNullOrBlank()) {

@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shado.localai.ui.ChatScreen
 import com.shado.localai.ui.ChatViewModel
+import com.shado.localai.ui.SandboxSetupScreen
 import com.shado.localai.ui.theme.LocalAITheme
 
 class MainActivity : ComponentActivity() {
@@ -30,7 +31,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             LocalAITheme {
                 val vm: ChatViewModel = viewModel()
-                ChatScreen(viewModel = vm)
+                if (vm.showSandboxSetup) {
+                    SandboxSetupScreen(
+                        initialNetworking = vm.sandboxNetworking,
+                        initialStorage = vm.mountAndroidDirs,
+                        onSkip = { vm.skipSandboxSetup() },
+                        onComplete = { networking, storageAccess, success ->
+                            vm.completeSandboxSetup(networking, storageAccess, success)
+                        }
+                    )
+                } else {
+                    ChatScreen(viewModel = vm)
+                }
             }
         }
     }
