@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 data class Conversation(
@@ -456,6 +457,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val accumulatedThinkSb = StringBuilder()
         var thoughtStartMs = 0L
         var totalThoughtMs = 0L
+        var emptyNudges = 0
 
         for (round in 0 until 50) {
             val prefixContent = accumulatedContentSb.toString()
@@ -534,7 +536,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (toolCalls.isEmpty()) {
-                val (cleanC, parsedFollowups) = parseFollowups(accumulatedContentSb.toString().trim())
+                val finalContent = accumulatedContentSb.toString().trim()
+                if (finalContent.isBlank() && emptyNudges < 2 && round < 48) {
+                    emptyNudges++
+                    apiHistory.add(
+                        ApiMessage(
+                            role = "user",
+                            content = "Continue: call the next tool (use wait or manage if a background task is running) or provide your final response now."
+                        )
+                    )
+                    continue
+                }
+                val (cleanC, parsedFollowups) = parseFollowups(finalContent)
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
                 if (idx >= 0) {
                     conv.messages[idx] = conv.messages[idx].copy(
@@ -589,7 +602,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val res = withContext(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey, sandboxOn, mountOn, sandboxNetworking) }
+                val res = runInterruptible(Dispatchers.IO) { toolExecutor.execute(call, wsProvider, wsKey, sandboxOn, mountOn, sandboxNetworking) }
                 val finalEntry = ToolLogEntry(res.uiLabel, res.uiDetail, res.uiOutput, thinkOffset = thinkPos, icon = res.uiIcon)
                 if (pendingIdx >= 0) logs[pendingIdx] = finalEntry else logs.add(finalEntry)
                 if (res.isFinalMessage && !res.finalText.isNullOrBlank()) {
