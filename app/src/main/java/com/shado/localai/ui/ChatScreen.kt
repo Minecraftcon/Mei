@@ -115,6 +115,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.composables.icons.lucide.ArrowDown
 import com.composables.icons.lucide.ArrowUp
@@ -190,6 +191,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
         label = "drawerProgress"
     )
     val scope = rememberCoroutineScope()
+
+    // In landscape the drawer is a fixed-width left panel (not most of the
+    // screen), and Settings opens in that same left panel space.
+    val configuration = LocalConfiguration.current
+    val isLandscapePanel =
+        configuration.screenWidthDp >= 600 && configuration.screenWidthDp > configuration.screenHeightDp
+    val panelWidthDp = 360.dp
 
     fun finishTutorial() {
         showSettings = false
@@ -326,7 +334,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
         scrimColor = Color(0xBF000000),
         drawerContent = {
             ModalDrawerSheet(
-                modifier = Modifier.fillMaxWidth(0.84f),
+                modifier = if (isLandscapePanel) {
+                    Modifier.width(panelWidthDp)
+                } else {
+                    Modifier.fillMaxWidth(0.84f)
+                },
                 drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
                 drawerContainerColor = Color(0xFF0A0B0E),
                 drawerContentColor = Color(0xFFE3E3E3)
@@ -1532,15 +1544,49 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     AnimatedVisibility(
         visible = showSettings,
-        enter = slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220)),
-        exit = slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180))
+        enter = if (isLandscapePanel) {
+            slideInHorizontally(tween(240)) { -it / 3 } + fadeIn(tween(220))
+        } else {
+            slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220))
+        },
+        exit = if (isLandscapePanel) {
+            slideOutHorizontally(tween(220)) { -it / 3 } + fadeOut(tween(180))
+        } else {
+            slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180))
+        }
     ) {
-        SettingsScreen(
-            viewModel = viewModel,
-            onBack = { showSettings = false },
-            requestedPage = settingsRequestedPage,
-            tutorialAnchors = tutorialAnchors
-        )
+        if (isLandscapePanel) {
+            // Settings lives in the same left panel as the drawer; the chat
+            // stays visible (dimmed) on the right, tap it to close Settings.
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x99000000))
+                        .clickable { showSettings = false }
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxHeight()
+                        .width(panelWidthDp)
+                ) {
+                    SettingsScreen(
+                        viewModel = viewModel,
+                        onBack = { showSettings = false },
+                        requestedPage = settingsRequestedPage,
+                        tutorialAnchors = tutorialAnchors
+                    )
+                }
+            }
+        } else {
+            SettingsScreen(
+                viewModel = viewModel,
+                onBack = { showSettings = false },
+                requestedPage = settingsRequestedPage,
+                tutorialAnchors = tutorialAnchors
+            )
+        }
     }
 
     if (viewModel.showTutorial) {
