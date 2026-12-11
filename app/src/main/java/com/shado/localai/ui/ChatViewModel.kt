@@ -42,6 +42,13 @@ data class Conversation(
     val messagesLoaded: Boolean = true
 )
 
+/** A background command that finished after its tool call returned; its
+ *  output is surfaced in the UI until the user views/dismisses it. */
+data class FinishedTaskOutput(
+    val id: String,
+    val output: String
+)
+
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = ChatStorage(application)
     private val typingHaptics = TypingHaptics(application)
@@ -143,6 +150,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var pendingSharedUris by mutableStateOf<List<android.net.Uri>>(emptyList())
     /** Shared plain text (e.g. a link shared to us), prefilled into the input. */
     var pendingSharedText by mutableStateOf<String?>(null)
+
+    /** Background tasks still running in the daemon (for the status line). */
+    var runningTaskIds by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** Background tasks that finished but whose output the user has not
+     *  viewed yet. Independent of the daemon notification queue that feeds
+     *  the model — this is purely for UI surfacing. */
+    var finishedTaskOutputs by mutableStateOf<List<FinishedTaskOutput>>(emptyList())
+        private set
+
+    fun clearFinishedTaskOutputs() {
+        finishedTaskOutputs = emptyList()
+    }
 
     fun setSandboxEnabled(enabled: Boolean) {
         enableSandbox = enabled
@@ -263,6 +284,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AlpineSandbox.ensureInstalled(getApplication(), sandboxNetworking)
             }
         }
+        startBackgroundTaskWatcher()
 
         val storedConvs = storage.loadConversations()
         if (storedConvs.isEmpty()) {
@@ -276,6 +298,38 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val fresh = Conversation()
             conversations.add(0, fresh)
             activeConversationId = fresh.id
+        }
+    }
+
+    /**
+     * Watches daemon background tasks so completions are surfaced in the UI
+     * even when they happen after the response finished (or while the user
+     * is idle/offline-ish). Polls inspect() — which does not consume the
+     * daemon notification queue that feeds the model on the next prompt.
+     */
+    private fun startBackgroundTaskWatcher() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val terminalStates = setOf("ended", "timed_out", "error")
+            while (true) {
+                runCatching {
+                    val ids = toolExecutor.activeTaskIdsSnapshot()
+                    runningTaskIds = ids
+                    for (id in ids) {
+                        val jsonStr = ToolDaemon.inspect(id)
+                        val parsed = org.json.JSONObject(jsonStr)
+                        val status = parsed.optString("status", "unknown")
+                        if (status in terminalStates) {
+                            toolExecutor.removeActiveTask(id)
+                            val out = toolExecutor.formatTtyOutput(parsed.optString("output", "").orEmpty())
+                            val entry = FinishedTaskOutput(id = id, output = out.take(6000))
+                            finishedTaskOutputs = (listOf(entry) + finishedTaskOutputs.filter { it.id != id })
+                                .take(10)
+                            runningTaskIds = toolExecutor.activeTaskIdsSnapshot()
+                        }
+                    }
+                }
+                kotlinx.coroutines.delay(2500L)
+            }
         }
     }
 

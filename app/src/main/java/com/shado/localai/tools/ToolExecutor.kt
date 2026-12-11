@@ -51,7 +51,13 @@ class ToolExecutor(context: Context) {
         }
     }
 
-    private fun formatTtyOutput(raw: String): String {
+    fun activeTaskIdsSnapshot(): List<String> = synchronized(activeTaskIds) { activeTaskIds.toList() }
+
+    fun removeActiveTask(id: String) {
+        activeTaskIds.remove(id)
+    }
+
+    internal fun formatTtyOutput(raw: String): String {
         if (raw.isEmpty()) return ""
         val noAnsi = raw
             .replace(ANSI_OSC_REGEX, "")
@@ -326,6 +332,7 @@ class ToolExecutor(context: Context) {
             }
             "kill" -> {
                 val jsonStr = ToolDaemon.kill(id)
+                activeTaskIds.remove(id)
                 ToolExecutionResult(jsonStr, "Killed $id", "kill $id", "terminated")
             }
             else -> ToolExecutionResult("{\"error\":\"Unknown action: $action\"}", "Manage failed")
