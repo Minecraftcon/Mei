@@ -1,10 +1,17 @@
 package com.shado.localai.ui
 
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Spannable
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ClickableSpan
+import android.text.style.ReplacementSpan
+import android.text.style.URLSpan
 import android.util.LruCache
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -73,12 +80,14 @@ import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
 import com.shado.localai.tools.AlpineSandbox
+import com.shado.localai.tools.ArtifactFileUtils
 import com.shado.localai.tools.ToolDaemon
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
 import io.noties.markwon.core.MarkwonTheme
 import io.noties.markwon.ext.latex.JLatexMathPlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
+import io.noties.markwon.html.HtmlPlugin
 import io.noties.markwon.inlineparser.MarkwonInlineParserPlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -99,33 +108,258 @@ private sealed class MdSegment {
     data class ImageRow(val images: List<Pair<String, String>>) : MdSegment()
 }
 
+private class RoundedCodePillSpan(
+    private val bgColor: Int,
+    private val fgColor: Int,
+    private val density: Float
+) : ReplacementSpan() {
+    private val padH = 6f * density
+    private val radius = 6f * density
+
+    override fun getSize(
+        paint: Paint,
+        text: CharSequence,
+        start: Int,
+        end: Int,
+        fm: Paint.FontMetricsInt?
+    ): Int {
+        val prevTypeface = paint.typeface
+        val prevSize = paint.textSize
+        paint.typeface = Typeface.MONOSPACE
+        paint.textSize = prevSize * 0.92f
+        val width = (paint.measureText(text, start, end) + padH * 2f).toInt()
+        paint.typeface = prevTypeface
+        paint.textSize = prevSize
+        return width
+    }
+
+    override fun draw(
+        canvas: Canvas,
+        text: CharSequence,
+        start: Int,
+        end: Int,
+        x: Float,
+        top: Int,
+        y: Int,
+        bottom: Int,
+        paint: Paint
+    ) {
+        val prevTypeface = paint.typeface
+        val prevSize = paint.textSize
+        val prevColor = paint.color
+
+        paint.typeface = Typeface.MONOSPACE
+        paint.textSize = prevSize * 0.92f
+        val textW = paint.measureText(text, start, end)
+        val fm = paint.fontMetrics
+        val rectTop = (y + fm.ascent - 2f * density)
+        val rectBottom = (y + fm.descent + 2f * density)
+
+        paint.color = bgColor
+        canvas.drawRoundRect(RectF(x, rectTop, x + textW + padH * 2f, rectBottom), radius, radius, paint)
+
+        paint.color = fgColor
+        canvas.drawText(text, start, end, x + padH, y.toFloat(), paint)
+
+        paint.typeface = prevTypeface
+        paint.textSize = prevSize
+        paint.color = prevColor
+    }
+}
+
+private class InlineArtifactPillSpan(
+    private val displayName: String,
+    private val density: Float,
+    private val bgColor: Int = Color.parseColor("#1D222B"),
+    private val iconColor: Int = Color.parseColor("#A8C7FA"),
+    private val textColor: Int = Color.parseColor("#E3E3E3")
+) : ReplacementSpan() {
+    private val padH = 7f * density
+    private val iconSize = 13.5f * density
+    private val iconGap = 5f * density
+    private val radius = 7f * density
+
+    override fun getSize(
+        paint: Paint,
+        text: CharSequence,
+        start: Int,
+        end: Int,
+        fm: Paint.FontMetricsInt?
+    ): Int {
+        val prevSize = paint.textSize
+        paint.textSize = prevSize * 0.92f
+        val textW = paint.measureText(displayName)
+        paint.textSize = prevSize
+        return (padH + iconSize + iconGap + textW + padH).toInt()
+    }
+
+    override fun draw(
+        canvas: Canvas,
+        text: CharSequence,
+        start: Int,
+        end: Int,
+        x: Float,
+        top: Int,
+        y: Int,
+        bottom: Int,
+        paint: Paint
+    ) {
+        val prevSize = paint.textSize
+        val prevColor = paint.color
+        val prevStyle = paint.style
+        val prevStroke = paint.strokeWidth
+        val prevCap = paint.strokeCap
+        val prevJoin = paint.strokeJoin
+
+        paint.textSize = prevSize * 0.92f
+        val textW = paint.measureText(displayName)
+        val fm = paint.fontMetrics
+        val rectTop = y + fm.ascent - 2.5f * density
+        val rectBottom = y + fm.descent + 2.5f * density
+        val totalW = padH + iconSize + iconGap + textW + padH
+
+        paint.style = Paint.Style.FILL
+        paint.color = bgColor
+        canvas.drawRoundRect(RectF(x, rectTop, x + totalW, rectBottom), radius, radius, paint)
+
+        // Draw standard Lucide FileText icon (24x24 viewport)
+        val iconLeft = x + padH
+        val iconTop = (rectTop + rectBottom - iconSize) / 2f
+        val s = iconSize / 24f
+        paint.style = Paint.Style.STROKE
+        paint.color = iconColor
+        paint.strokeWidth = 1.9f * s
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+
+        val docPath = android.graphics.Path().apply {
+            moveTo(iconLeft + 15f * s, iconTop + 2f * s)
+            lineTo(iconLeft + 6f * s, iconTop + 2f * s)
+            lineTo(iconLeft + 4f * s, iconTop + 4f * s)
+            lineTo(iconLeft + 4f * s, iconTop + 20f * s)
+            lineTo(iconLeft + 6f * s, iconTop + 22f * s)
+            lineTo(iconLeft + 18f * s, iconTop + 22f * s)
+            lineTo(iconLeft + 20f * s, iconTop + 20f * s)
+            lineTo(iconLeft + 20f * s, iconTop + 7f * s)
+            close()
+        }
+        canvas.drawPath(docPath, paint)
+        // Folded corner
+        canvas.drawLine(iconLeft + 14f * s, iconTop + 2f * s, iconLeft + 14f * s, iconTop + 8f * s, paint)
+        canvas.drawLine(iconLeft + 14f * s, iconTop + 8f * s, iconLeft + 20f * s, iconTop + 8f * s, paint)
+        // Text lines inside icon
+        canvas.drawLine(iconLeft + 8f * s, iconTop + 13f * s, iconLeft + 16f * s, iconTop + 13f * s, paint)
+        canvas.drawLine(iconLeft + 8f * s, iconTop + 17f * s, iconLeft + 16f * s, iconTop + 17f * s, paint)
+
+        paint.style = Paint.Style.FILL
+        paint.color = textColor
+        canvas.drawText(displayName, iconLeft + iconSize + iconGap, y.toFloat(), paint)
+
+        paint.textSize = prevSize
+        paint.color = prevColor
+        paint.style = prevStyle
+        paint.strokeWidth = prevStroke
+        paint.strokeCap = prevCap
+        paint.strokeJoin = prevJoin
+    }
+}
+
+private fun stylizeInlineArtifactLinks(
+    spanned: Spanned,
+    conversationId: Long,
+    density: Float,
+    onOpenArtifact: (File, String) -> Unit
+): Spanned {
+    val urls = spanned.getSpans(0, spanned.length, URLSpan::class.java)
+    if (urls.isEmpty()) return spanned
+    val ssb = SpannableStringBuilder(spanned)
+    var changed = false
+    for (span in urls) {
+        val rawUrl = span.url.orEmpty()
+        val source = rawUrl.removePrefix("artifact:")
+        if (ArtifactFileUtils.isImageSource(source)) continue
+        val resolved = ArtifactFileUtils.resolveLocalArtifactFile(source, conversationId) ?: continue
+        val start = ssb.getSpanStart(span)
+        val end = ssb.getSpanEnd(span)
+        if (start < 0 || end <= start) continue
+        ssb.removeSpan(span)
+        val fileName = resolved.name
+        ssb.setSpan(
+            InlineArtifactPillSpan(displayName = fileName, density = density),
+            start,
+            end,
+            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        ssb.setSpan(
+            object : ClickableSpan() {
+                override fun onClick(widget: android.view.View) {
+                    onOpenArtifact(resolved, source)
+                }
+            },
+            start,
+            end,
+            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        changed = true
+    }
+    return if (changed) ssb else spanned
+}
+
 private object MarkwonCache {
     @Volatile
-    private var fullInstance: Markwon? = null
+    private var fullClassic: Markwon? = null
     @Volatile
-    private var proseInstance: Markwon? = null
+    private var proseClassic: Markwon? = null
+    @Volatile
+    private var fullGemini: Markwon? = null
+    @Volatile
+    private var proseGemini: Markwon? = null
 
     private val parsedCache = LruCache<String, Spanned>(64)
 
-    fun get(context: android.content.Context, textColor: Int, enableLatex: Boolean): Markwon {
-        if (enableLatex) {
-            return fullInstance ?: synchronized(this) {
-                fullInstance ?: build(context, textColor, true).also { fullInstance = it }
+    fun get(
+        context: android.content.Context,
+        textColor: Int,
+        enableLatex: Boolean,
+        useGeminiStyle: Boolean = false
+    ): Markwon {
+        return when {
+            useGeminiStyle && enableLatex -> fullGemini ?: synchronized(this) {
+                fullGemini ?: build(context, textColor, true, true).also { fullGemini = it }
+            }
+            useGeminiStyle -> proseGemini ?: synchronized(this) {
+                proseGemini ?: build(context, textColor, false, true).also { proseGemini = it }
+            }
+            enableLatex -> fullClassic ?: synchronized(this) {
+                fullClassic ?: build(context, textColor, true, false).also { fullClassic = it }
+            }
+            else -> proseClassic ?: synchronized(this) {
+                proseClassic ?: build(context, textColor, false, false).also { proseClassic = it }
             }
         }
-        return proseInstance ?: synchronized(this) {
-            proseInstance ?: build(context, textColor, false).also { proseInstance = it }
+    }
+
+    fun getOrParse(markwon: Markwon, text: String, useCache: Boolean, cachePrefix: String = ""): Spanned {
+        val cleaned = stripUnsupportedHtmlBlocks(text)
+        if (!useCache) return markwon.toMarkdown(cleaned)
+        val key = "$cachePrefix|$cleaned"
+        return parsedCache.get(key) ?: markwon.toMarkdown(cleaned).also {
+            parsedCache.put(key, it)
         }
     }
 
-    fun getOrParse(markwon: Markwon, text: String, useCache: Boolean): Spanned {
-        if (!useCache) return markwon.toMarkdown(text)
-        return parsedCache.get(text) ?: markwon.toMarkdown(text).also {
-            parsedCache.put(text, it)
-        }
-    }
+    private val STYLE_SCRIPT_REGEX = Regex("(?is)<(style|script)\\b[^>]*>[\\s\\S]*?</\\1>")
+    private val OTHER_HTML_TAG_REGEX = Regex("(?is)<(?!/?(?:u|sup|sub|br)\\b)[^>]+>")
 
-    private fun build(context: android.content.Context, textColor: Int, enableLatex: Boolean): Markwon {
+    private fun stripUnsupportedHtmlBlocks(text: String): String =
+        OTHER_HTML_TAG_REGEX.replace(STYLE_SCRIPT_REGEX.replace(text, ""), "").trim()
+
+    private fun build(
+        context: android.content.Context,
+        textColor: Int,
+        enableLatex: Boolean,
+        useGeminiStyle: Boolean
+    ): Markwon {
         val appCtx = context.applicationContext
         val textSizePx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
@@ -135,6 +369,7 @@ private object MarkwonCache {
         val builder = Markwon.builder(appCtx)
             .usePlugin(MarkwonInlineParserPlugin.create())
             .usePlugin(StrikethroughPlugin.create())
+            .usePlugin(HtmlPlugin.create())
         if (enableLatex) {
             builder.usePlugin(
                 JLatexMathPlugin.create(textSizePx) { b ->
@@ -147,6 +382,16 @@ private object MarkwonCache {
         val density = appCtx.resources.displayMetrics.density
         return builder
             .usePlugin(object : AbstractMarkwonPlugin() {
+                override fun configureSpansFactory(builder: io.noties.markwon.MarkwonSpansFactory.Builder) {
+                    if (useGeminiStyle) {
+                        val pillBg = Color.parseColor("#222428")
+                        val pillFg = Color.parseColor("#E3E3E3")
+                        builder.setFactory(org.commonmark.node.Code::class.java) { _, _ ->
+                            RoundedCodePillSpan(pillBg, pillFg, density)
+                        }
+                    }
+                }
+
                 override fun configureTheme(b: MarkwonTheme.Builder) {
                     b
                         .codeTextColor(Color.parseColor("#A8C7FA"))
@@ -157,6 +402,9 @@ private object MarkwonCache {
                         .bulletWidth((4 * density).toInt())
                         .bulletListItemStrokeWidth((1.2f * density).toInt())
                         .listItemColor(Color.parseColor("#8E918F"))
+                        .headingBreakHeight(0)
+                        .thematicBreakHeight((1 * density).toInt())
+                        .thematicBreakColor(Color.parseColor("#26282D"))
                         .blockMargin((20 * density).toInt())
                 }
             })
@@ -169,14 +417,18 @@ fun MarkdownLatexText(
     markdown: String,
     modifier: Modifier = Modifier,
     isStreaming: Boolean = false,
+    useGeminiStyle: Boolean = false,
     textColor: Int = Color.parseColor("#E3E3E3"),
     conversationId: Long = 0L,
+    onOpenArtifact: ((File, String) -> Unit)? = null,
     onTap: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val currentOnTap = rememberUpdatedState(onTap)
-    val markwon = remember(context, isStreaming) {
-        MarkwonCache.get(context, textColor, enableLatex = !isStreaming)
+    val currentOnOpenArtifact = rememberUpdatedState(onOpenArtifact)
+    val density = context.resources.displayMetrics.density
+    val markwon = remember(context, isStreaming, useGeminiStyle) {
+        MarkwonCache.get(context, textColor, enableLatex = !isStreaming, useGeminiStyle = useGeminiStyle)
     }
 
     val segments = remember(markdown) {
@@ -198,7 +450,7 @@ fun MarkdownLatexText(
                                 )
                                 setTextColor(textColor)
                                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                                typeface = Typeface.MONOSPACE
+                                typeface = if (useGeminiStyle) Typeface.SANS_SERIF else Typeface.MONOSPACE
                                 setLineSpacing(0f, 1.25f)
                                 val tv = this
                                 val detector = GestureDetector(
@@ -228,19 +480,33 @@ fun MarkdownLatexText(
                             }
                         },
                         update = { view ->
-                            val tagKey = "${!isStreaming}:${seg.text}"
+                            val tagKey = "${!isStreaming}:$useGeminiStyle:$conversationId:${seg.text}"
                             if (view.tag != tagKey) {
                                 view.tag = tagKey
                                 view.setTextColor(textColor)
-                                val spanned = MarkwonCache.getOrParse(markwon, seg.text, useCache = !isStreaming)
-                                markwon.setParsedMarkdown(view, spanned)
+                                view.typeface = if (useGeminiStyle) Typeface.SANS_SERIF else Typeface.MONOSPACE
+                                val spanned = MarkwonCache.getOrParse(
+                                    markwon,
+                                    seg.text,
+                                    useCache = !isStreaming,
+                                    cachePrefix = if (useGeminiStyle) "g" else "c"
+                                )
+                                val finalSpanned = stylizeInlineArtifactLinks(
+                                    spanned = spanned,
+                                    conversationId = conversationId,
+                                    density = density,
+                                    onOpenArtifact = { file, src ->
+                                        currentOnOpenArtifact.value?.invoke(file, src)
+                                    }
+                                )
+                                markwon.setParsedMarkdown(view, finalSpanned)
                             }
                         }
                     )
                 }
 
                 is MdSegment.Table -> {
-                    ComposeMarkdownTable(seg.rows, conversationId)
+                    ComposeMarkdownTable(seg.rows, conversationId, useGeminiStyle)
                 }
 
                 is MdSegment.Code -> {
@@ -415,7 +681,7 @@ private fun ComposeMarkdownImage(
 }
 
 @Composable
-private fun ComposeMarkdownTable(rows: List<List<String>>, conversationId: Long = 0L) {
+private fun ComposeMarkdownTable(rows: List<List<String>>, conversationId: Long = 0L, useGeminiStyle: Boolean = false) {
     if (rows.isEmpty()) return
     val colCount = rows.maxOf { it.size }
     val imgRegex = remember { Regex("^!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)$") }
@@ -464,7 +730,7 @@ private fun ComposeMarkdownTable(rows: List<List<String>>, conversationId: Long 
                                     color = if (isHeader) ComposeColor(0xFFE3E3E3) else ComposeColor(0xFFBDC1C6),
                                     fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = if (useGeminiStyle) FontFamily.SansSerif else FontFamily.Monospace
                                 )
                             }
                         }
@@ -554,7 +820,7 @@ private fun CodeBlockCard(code: String, lang: String) {
 }
 
 private val INLINE_MD_REGEX = Regex(
-    "`([^`]+)`|\\[([^\\]]+)\\]\\(([^)]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*"
+    "`([^`]+)`|\\[([^\\]]+)\\]\\(([^)]+)\\)|\\*\\*([^*]+)\\*\\*|~~([^~]+)~~|\\*([^*]+)\\*|<u>([\\s\\S]*?)</u>|<sup>([\\s\\S]*?)</sup>|<sub>([\\s\\S]*?)</sub>|<br\\s*/?>"
 )
 
 private fun parseInlineMarkdown(text: String, baseBold: Boolean): AnnotatedString = buildAnnotatedString {
@@ -568,7 +834,12 @@ private fun parseInlineMarkdown(text: String, baseBold: Boolean): AnnotatedStrin
         val bold = m.groups[4]?.value
         val strike = m.groups[5]?.value
         val italic = m.groups[6]?.value
+        val underline = m.groups[7]?.value
+        val sup = m.groups[8]?.value
+        val sub = m.groups[9]?.value
+        val isBr = m.value.startsWith("<br", ignoreCase = true)
         when {
+            isBr -> append("\n")
             code != null -> withStyle(
                 SpanStyle(
                     color = ComposeColor(0xFFA8C7FA),
@@ -585,6 +856,9 @@ private fun parseInlineMarkdown(text: String, baseBold: Boolean): AnnotatedStrin
             ) { append(linkLabel) }
             bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
             strike != null -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(strike) }
+            underline != null -> withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(underline) }
+            sup != null -> withStyle(SpanStyle(baselineShift = androidx.compose.ui.text.style.BaselineShift.Superscript, fontSize = 11.sp)) { append(sup) }
+            sub != null -> withStyle(SpanStyle(baselineShift = androidx.compose.ui.text.style.BaselineShift.Subscript, fontSize = 11.sp)) { append(sub) }
             italic != null -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(italic) }
         }
         cursor = m.range.last + 1
@@ -651,9 +925,17 @@ private fun splitMarkdownSegments(input: String): List<MdSegment> {
         } else {
             flushTable()
             val imgRegex = Regex("!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)")
-            val matches = imgRegex.findAll(line).toList()
+            val matches = imgRegex.findAll(line)
+                .filter { ArtifactFileUtils.isImageSource(it.groupValues[2]) }
+                .toList()
+            val normalizedLine = imgRegex.replace(line) { m ->
+                val lbl = m.groupValues[1]
+                val src = m.groupValues[2]
+                if (ArtifactFileUtils.isImageSource(src)) m.value
+                else "[$lbl](artifact:$src)"
+            }
             if (matches.isEmpty()) {
-                proseBuf.appendLine(line)
+                proseBuf.appendLine(normalizedLine)
             } else {
                 val lineImages = mutableListOf<Pair<String, String>>()
                 var cursor = 0
@@ -664,7 +946,11 @@ private fun splitMarkdownSegments(input: String): List<MdSegment> {
                             result.add(MdSegment.ImageRow(lineImages.toList()))
                             lineImages.clear()
                         }
-                        proseBuf.appendLine(before)
+                        val normBefore = imgRegex.replace(before) { bm ->
+                            if (ArtifactFileUtils.isImageSource(bm.groupValues[2])) bm.value
+                            else "[${bm.groupValues[1]}](artifact:${bm.groupValues[2]})"
+                        }
+                        proseBuf.appendLine(normBefore)
                     }
                     flushProse()
                     lineImages.add(m.groupValues[1] to m.groupValues[2])
@@ -674,7 +960,13 @@ private fun splitMarkdownSegments(input: String): List<MdSegment> {
                     result.add(MdSegment.ImageRow(lineImages.toList()))
                 }
                 val after = line.substring(cursor)
-                if (after.isNotBlank()) proseBuf.appendLine(after)
+                if (after.isNotBlank()) {
+                    val normAfter = imgRegex.replace(after) { am ->
+                        if (ArtifactFileUtils.isImageSource(am.groupValues[2])) am.value
+                        else "[${am.groupValues[1]}](artifact:${am.groupValues[2]})"
+                    }
+                    proseBuf.appendLine(normAfter)
+                }
             }
         }
     }

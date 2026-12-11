@@ -42,10 +42,6 @@ android {
         compose = true
     }
 
-    androidResources {
-        noCompress += listOf("tgz", "gz")
-    }
-
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -70,7 +66,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.compose.material3:material3:1.4.0-alpha15")
     implementation("com.composables:icons-lucide:1.0.0")
 
     val markwonVersion = "4.6.2"
@@ -79,8 +75,17 @@ dependencies {
     implementation("io.noties.markwon:ext-tables:$markwonVersion")
     implementation("io.noties.markwon:ext-latex:$markwonVersion")
     implementation("io.noties.markwon:inline-parser:$markwonVersion")
+    implementation("io.noties.markwon:html:$markwonVersion")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    val cameraxVersion = "1.4.1"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
+
+    implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

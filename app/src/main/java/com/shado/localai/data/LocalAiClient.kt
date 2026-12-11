@@ -55,7 +55,7 @@ class LocalAiClient {
             ApiProtocol.OPENAI_COMPATIBLE ->
                 streamOpenAiCompatible(cleanBase, api.apiKey, modelId, history, reasoningEffort, enableTools, includeWebSearch, onChunk)
             ApiProtocol.GEMINI ->
-                streamGemini(cleanBase, api.apiKey, modelId, history, enableTools, includeWebSearch, onChunk)
+                streamGemini(cleanBase, api.apiKey, modelId, history, reasoningEffort, enableTools, includeWebSearch, onChunk)
             ApiProtocol.ANTHROPIC ->
                 streamAnthropic(cleanBase, api.apiKey, modelId, history, enableTools, includeWebSearch, onChunk)
             ApiProtocol.COHERE -> {
@@ -225,7 +225,12 @@ class LocalAiClient {
         }
     }
 
-    private fun buildGeminiPayload(history: List<ApiMessage>, enableTools: Boolean = false, includeWebSearch: Boolean = false): String {
+    private fun buildGeminiPayload(
+        history: List<ApiMessage>,
+        reasoningEffort: String? = null,
+        enableTools: Boolean = false,
+        includeWebSearch: Boolean = false
+    ): String {
         val contents = JSONArray().apply {
             history.filter { it.role != "system" }.forEach { msg ->
                 val parts = JSONArray()
@@ -242,13 +247,18 @@ class LocalAiClient {
                 } else if (msg.toolCalls.isNotEmpty()) {
                     msg.toolCalls.forEach { tc ->
                         parts.put(
-                            JSONObject().put(
-                                "functionCall",
-                                JSONObject().apply {
-                                    put("name", tc.name)
-                                    put("args", runCatching { JSONObject(tc.argumentsJson) }.getOrElse { JSONObject() })
+                            JSONObject().apply {
+                                put(
+                                    "functionCall",
+                                    JSONObject().apply {
+                                        put("name", tc.name)
+                                        put("args", runCatching { JSONObject(tc.argumentsJson) }.getOrElse { JSONObject() })
+                                    }
+                                )
+                                if (!tc.thoughtSignature.isNullOrBlank()) {
+                                    put("thoughtSignature", tc.thoughtSignature)
                                 }
-                            )
+                            }
                         )
                     }
                 } else {
@@ -277,6 +287,18 @@ class LocalAiClient {
             if (enableTools) {
                 put("tools", ToolExecutor.geminiToolsArray(includeWebSearch))
             }
+            if (reasoningEffort != null) {
+                val tc = JSONObject().apply {
+                    put("includeThoughts", true)
+                    when (reasoningEffort.lowercase()) {
+                        "low" -> put("thinkingBudget", 1024)
+                        "medium" -> put("thinkingBudget", 4096)
+                        "high" -> put("thinkingBudget", 8192)
+                        else -> put("thinkingBudget", 4096)
+                    }
+                }
+                put("generationConfig", JSONObject().put("thinkingConfig", tc))
+            }
         }.toString()
     }
 
@@ -295,34 +317,46 @@ class LocalAiClient {
         apiKey: String,
         modelId: String,
         history: List<ApiMessage>,
+        reasoningEffort: String?,
         enableTools: Boolean,
         includeWebSearch: Boolean,
         onChunk: suspend (String, String) -> Unit
     ): List<ToolCallRequest> {
         val calls = mutableListOf<ToolCallRequest>()
+        var receivedAnyText = false
+        var lastFinishReason: String? = null
         httpStreamSse(
             "$baseUrl/models/$modelId:streamGenerateContent?alt=sse&key=$apiKey",
-            buildGeminiPayload(history, enableTools, includeWebSearch),
+            buildGeminiPayload(history, reasoningEffort, enableTools, includeWebSearch),
             mapOf("Content-Type" to "application/json")
         ) { data ->
             val json = JSONObject(data)
-            val parts = json.optJSONArray("candidates")?.optJSONObject(0)
-                ?.optJSONObject("content")?.optJSONArray("parts") ?: return@httpStreamSse
+            val cand = json.optJSONArray("candidates")?.optJSONObject(0) ?: return@httpStreamSse
+            val fr = cand.optString("finishReason")
+            if (fr.isNotEmpty() && fr != "null") lastFinishReason = fr
+            val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: return@httpStreamSse
             for (i in 0 until parts.length()) {
                 val part = parts.optJSONObject(i) ?: continue
-                val text = part.optString("text")
+                val text = if (part.isNull("text")) "" else part.optString("text")
                 if (text.isNotEmpty()) {
+                    receivedAnyText = true
                     if (part.optBoolean("thought", false)) onChunk("", text) else onChunk(text, "")
                 }
                 val fc = part.optJSONObject("functionCall")
                 if (fc != null) {
                     val name = fc.optString("name")
                     val args = fc.optJSONObject("args")?.toString() ?: "{}"
+                    val sig = part.optString("thoughtSignature")
+                        .ifBlank { part.optString("thought_signature") }
+                        .ifBlank { null }
                     if (name.isNotEmpty()) {
-                        calls.add(ToolCallRequest("gem_${calls.size}", name, args))
+                        calls.add(ToolCallRequest("gem_${calls.size}", name, args, sig))
                     }
                 }
             }
+        }
+        if (!receivedAnyText && calls.isEmpty() && lastFinishReason != null && lastFinishReason != "STOP") {
+            throw IllegalStateException("Gemini stopped with reason: $lastFinishReason")
         }
         return calls
     }

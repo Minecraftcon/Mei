@@ -1,20 +1,26 @@
 package com.shado.localai.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,18 +28,25 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,13 +54,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shado.localai.tools.AlpineSandbox
@@ -62,11 +72,9 @@ import com.shado.localai.ui.theme.SlateSurfaceVariant
 import com.shado.localai.ui.theme.TextPrimary
 import com.shado.localai.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 private enum class SandboxSetupPhase {
     PROMPT,
@@ -74,6 +82,7 @@ private enum class SandboxSetupPhase {
     RESULT
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SandboxSetupScreen(
     initialNetworking: Boolean,
@@ -87,22 +96,69 @@ fun SandboxSetupScreen(
     var phase by remember { mutableStateOf(SandboxSetupPhase.PROMPT) }
     var networkingEnabled by remember { mutableStateOf(initialNetworking) }
     var storageEnabled by remember { mutableStateOf(initialStorage) }
-    var statusText by remember { mutableStateOf("extracting ...") }
+    var installUtilities by remember { mutableStateOf(true) }
+    var installPython by remember { mutableStateOf(false) }
+
+    var stageText by remember { mutableStateOf("Fetching") }
+    var archiveName by remember { mutableStateOf("alpine-minirootfs-aarch64.tar.gz") }
+    var downloadSizeLabel by remember { mutableStateOf("") }
+    var downloadProgress by remember { mutableStateOf<Float?>(null) }
+    val updatingLines = remember { mutableStateListOf<String>() }
+    val utilityLines = remember { mutableStateListOf<String>() }
+    val pythonLines = remember { mutableStateListOf<String>() }
+    var dotCount by remember { mutableIntStateOf(0) }
     var testResult by remember { mutableStateOf<AlpineSandbox.SandboxTestResult?>(null) }
+
+    LaunchedEffect(phase) {
+        if (phase == SandboxSetupPhase.RUNNING) {
+            while (true) {
+                delay(380)
+                dotCount = (dotCount + 1) % 4
+            }
+        }
+    }
 
     fun startSetup() {
         phase = SandboxSetupPhase.RUNNING
-        statusText = "extracting ..."
+        stageText = "Fetching"
+        archiveName = "alpine-minirootfs-aarch64.tar.gz"
+        downloadSizeLabel = ""
+        downloadProgress = null
+        updatingLines.clear()
+        utilityLines.clear()
+        pythonLines.clear()
         testResult = null
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 AlpineSandbox.runSelfTest(
                     context = context,
                     enableNetworking = networkingEnabled,
-                    mountAndroidDirs = storageEnabled
-                ) { step ->
-                    statusText = step
-                }
+                    mountAndroidDirs = storageEnabled,
+                    installUtilities = installUtilities,
+                    installPython = installPython,
+                    onArchiveName = { name -> archiveName = name },
+                    onStage = { stage -> stageText = stage },
+                    onProgress = { prog -> downloadProgress = prog },
+                    onStepLine = { key, line ->
+                        scope.launch(Dispatchers.Main) {
+                            when (key) {
+                                "download_size" -> downloadSizeLabel = line
+                                "updating" -> {
+                                    updatingLines.add(line)
+                                    while (updatingLines.size > 6) updatingLines.removeAt(0)
+                                }
+                                "utilities" -> {
+                                    utilityLines.add(line)
+                                    while (utilityLines.size > 6) utilityLines.removeAt(0)
+                                }
+                                "python" -> {
+                                    pythonLines.add(line)
+                                    while (pythonLines.size > 6) pythonLines.removeAt(0)
+                                }
+                            }
+                        }
+                    }
+                )
             }
             testResult = res
             phase = SandboxSetupPhase.RESULT
@@ -124,7 +180,10 @@ fun SandboxSetupScreen(
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
@@ -139,7 +198,7 @@ fun SandboxSetupScreen(
                             color = TextSecondary
                         )
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         SandboxToggleRow(
                             title = "Sandbox Networking",
@@ -154,12 +213,26 @@ fun SandboxSetupScreen(
                             checked = storageEnabled,
                             onCheckedChange = { storageEnabled = it }
                         )
+
+                        SandboxToggleRow(
+                            title = "Install Basic Utilities",
+                            subtitle = "bash, curl, wget, git, jq, coreutils, unzip",
+                            checked = installUtilities,
+                            onCheckedChange = { installUtilities = it }
+                        )
+
+                        SandboxToggleRow(
+                            title = "Install Python",
+                            subtitle = "python3, pip, numpy, pillow, matplotlib",
+                            checked = installPython,
+                            onCheckedChange = { installPython = it }
+                        )
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp),
+                            .padding(top = 12.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         OutlinedButton(
@@ -192,33 +265,133 @@ fun SandboxSetupScreen(
 
             SandboxSetupPhase.RUNNING -> {
                 Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    SquigglyLoadingWheel(
-                        modifier = Modifier.size(64.dp),
-                        color = AccentPrimary,
-                        trackColor = SlateSurfaceVariant
-                    )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                WavyLinearProgress(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .padding(bottom = 4.dp),
-                    color = AccentPrimary,
-                    trackColor = SlateSurfaceVariant
-                )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        LoadingIndicator(
+                            modifier = Modifier.size(64.dp),
+                            color = AccentPrimary
+                        )
+                        Text(
+                            text = "$stageText ${".".repeat(dotCount)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    AnimatedContent(
+                        targetState = stageText,
+                        transitionSpec = {
+                            (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 4 })
+                                .togetherWith(fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 4 })
+                        },
+                        label = "setupStage",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .animateContentSize(tween(220))
+                    ) { stage ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            when (stage) {
+                                "Fetching" -> {
+                                    Text(
+                                        text = "> Fetching ... Config",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                "Downloading" -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "> Downloading $archiveName",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextPrimary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (downloadSizeLabel.isNotBlank()) {
+                                            Text(
+                                                text = " $downloadSizeLabel",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                                "Extracting" -> {
+                                    Text(
+                                        text = "> Extracting ...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                                "Updating" -> {
+                                    StepStreamBuffer(
+                                        title = "> Updating",
+                                        lines = updatingLines
+                                    )
+                                }
+                                "Downloading Utilities" -> {
+                                    StepStreamBuffer(
+                                        title = "> Downloading Utilities",
+                                        lines = utilityLines
+                                    )
+                                }
+                                "Downloading Python" -> {
+                                    StepStreamBuffer(
+                                        title = "> Downloading Python",
+                                        lines = pythonLines
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = "> $stage",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+
+                            val prog = if (stage == "Downloading") downloadProgress else null
+                            if (prog != null) {
+                                LinearWavyProgressIndicator(
+                                    progress = { prog },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = AccentPrimary,
+                                    trackColor = SlateSurfaceVariant
+                                )
+                            } else {
+                                LinearWavyProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = AccentPrimary,
+                                    trackColor = SlateSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             SandboxSetupPhase.RESULT -> {
@@ -243,14 +416,10 @@ fun SandboxSetupScreen(
                             .padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        StatusCheckRow(
-                            label = "Network",
-                            state = res?.networkOk
-                        )
-                        StatusCheckRow(
-                            label = "Storage",
-                            state = res?.storageOk
-                        )
+                        StatusCheckRow(label = "Network", state = res?.networkOk)
+                        StatusCheckRow(label = "Storage", state = res?.storageOk)
+                        StatusCheckRow(label = "Utilities", state = res?.utilitiesOk)
+                        StatusCheckRow(label = "Python", state = res?.pythonOk)
                     }
 
                     if (!succeeded && !res?.logs.isNullOrBlank()) {
@@ -311,6 +480,61 @@ fun SandboxSetupScreen(
 }
 
 @Composable
+private fun StepStreamBuffer(
+    title: String,
+    lines: List<String>
+) {
+    Column(
+        modifier = Modifier.animateContentSize(tween(200)),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextPrimary,
+            fontSize = 12.sp
+        )
+        AnimatedVisibility(
+            visible = lines.isNotEmpty(),
+            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(start = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(OutlineSubtle)
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .animateContentSize(tween(160)),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    lines.takeLast(6).forEach { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SandboxToggleRow(
     title: String,
     subtitle: String,
@@ -322,7 +546,7 @@ private fun SandboxToggleRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 10.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -383,121 +607,5 @@ private fun StatusCheckRow(
             fontWeight = FontWeight.Bold,
             color = statusColor
         )
-    }
-}
-
-@Composable
-private fun SquigglyLoadingWheel(
-    modifier: Modifier = Modifier,
-    color: Color = AccentPrimary,
-    trackColor: Color = SlateSurfaceVariant
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "squiggly")
-    val phaseState = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "phase"
-    )
-    val rotationState = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
-    )
-
-    Canvas(modifier = modifier) {
-        val phase = phaseState.value
-        val rotation = rotationState.value
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val baseRadius = (size.minDimension / 2f) * 0.72f
-        val amplitude = (size.minDimension / 2f) * 0.14f
-        val lobes = 8
-        val steps = 120
-        val arcFraction = 0.78f
-        val rotRad = Math.toRadians(rotation.toDouble()).toFloat()
-
-        drawCircle(
-            color = trackColor,
-            radius = baseRadius,
-            style = Stroke(width = 3.dp.toPx())
-        )
-
-        val path = Path()
-        for (i in 0..steps) {
-            val t = i.toFloat() / steps.toFloat()
-            val angle = rotRad + t * (2f * PI.toFloat()) * arcFraction
-            val wave = sin(lobes * (angle - rotRad) + phase * 2f) * amplitude
-            val r = baseRadius + wave
-            val x = cx + r * cos(angle)
-            val y = cy + r * sin(angle)
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-        )
-    }
-}
-
-@Composable
-private fun WavyLinearProgress(
-    modifier: Modifier = Modifier,
-    color: Color = AccentPrimary,
-    trackColor: Color = SlateSurfaceVariant
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "wavyLinear")
-    val shiftState = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "shift"
-    )
-
-    Canvas(modifier = modifier) {
-        val shift = shiftState.value
-        val cy = size.height / 2f
-        val strokeW = 3.dp.toPx()
-        drawLine(
-            color = trackColor,
-            start = androidx.compose.ui.geometry.Offset(0f, cy),
-            end = androidx.compose.ui.geometry.Offset(size.width, cy),
-            strokeWidth = strokeW,
-            cap = StrokeCap.Round
-        )
-
-        val segWidth = size.width * 0.42f
-        val startX = (shift * (size.width + segWidth)) - segWidth
-        val endX = (startX + segWidth).coerceAtMost(size.width)
-        val clampedStart = startX.coerceAtLeast(0f)
-        if (endX > clampedStart) {
-            val amp = (size.height * 0.32f).coerceAtMost(3.dp.toPx())
-            val waveLen = 18.dp.toPx()
-            val phase = shift * (2f * PI.toFloat()) * 2f
-            val path = Path()
-            val steps = 48
-            for (i in 0..steps) {
-                val x = clampedStart + (endX - clampedStart) * (i.toFloat() / steps)
-                val y = cy + sin((x / waveLen) * (2f * PI.toFloat()) + phase) * amp
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(
-                path = path,
-                color = color,
-                style = Stroke(width = strokeW, cap = StrokeCap.Round)
-            )
-        }
     }
 }

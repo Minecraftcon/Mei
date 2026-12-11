@@ -21,12 +21,19 @@ import com.shado.localai.data.WebSearchProvider
 import com.shado.localai.tools.AlpineSandbox
 import com.shado.localai.tools.ToolDaemon
 import com.shado.localai.tools.ToolExecutor
+import com.shado.localai.tools.TtsManager
+import com.shado.localai.tools.TypingHaptics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+
+enum class UiStyle(val key: String, val displayName: String, val description: String) {
+    CLASSIC("classic", "Classic", "Monospace terminal aesthetic"),
+    GEMINI("gemini", "Gemini", "Sans-serif prose, rounded code pills & quick actions")
+}
 
 data class Conversation(
     val id: Long = System.nanoTime(),
@@ -37,8 +44,54 @@ data class Conversation(
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = ChatStorage(application)
+    private val typingHaptics = TypingHaptics(application)
     private val client = LocalAiClient()
     private val toolExecutor = ToolExecutor(application)
+    val ttsManager = TtsManager(application)
+
+    var ttsAutoSpeak by mutableStateOf(false)
+        private set
+    var ttsRate by mutableStateOf(1.0f)
+        private set
+    var ttsPitch by mutableStateOf(1.0f)
+        private set
+    var uiStyle by mutableStateOf(UiStyle.CLASSIC)
+        private set
+
+    fun setUiStyleMode(style: UiStyle) {
+        uiStyle = style
+        storage.setStringPref("ui_style", style.key)
+    }
+
+    fun setTtsAutoSpeakEnabled(enabled: Boolean) {
+        ttsAutoSpeak = enabled
+        storage.setBoolPref("tts_auto_speak", enabled)
+    }
+
+    fun setTtsRateValue(rate: Float) {
+        val clamped = rate.coerceIn(0.5f, 2.0f)
+        ttsRate = clamped
+        storage.setStringPref("tts_rate", clamped.toString())
+    }
+
+    fun setTtsPitchValue(pitch: Float) {
+        val clamped = pitch.coerceIn(0.5f, 1.5f)
+        ttsPitch = clamped
+        storage.setStringPref("tts_pitch", clamped.toString())
+    }
+
+    fun speakMessage(messageId: Long?, text: String) {
+        ttsManager.speak(messageId, text, ttsRate, ttsPitch)
+    }
+
+    fun stopSpeaking() {
+        ttsManager.stop()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        ttsManager.shutdown()
+    }
 
     val apis = mutableStateListOf<ApiConfig>()
     val models = mutableStateListOf<ModelConfig>()
@@ -65,6 +118,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var streamingMessageId by mutableStateOf<Long?>(null)
         private set
+    var isEditingArtifact by mutableStateOf(false)
+        private set
+    var artifactEditStatus by mutableStateOf<String?>(null)
+        private set
+    private var artifactEditJob: Job? = null
+    private val artifactEditHistory = mutableListOf<ApiMessage>()
     var enableReasoning by mutableStateOf(true)
     var reasoningEffort by mutableStateOf("medium")
     var enableTools by mutableStateOf(true)
@@ -173,6 +232,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         mountAndroidDirs = storage.getBoolPref("mount_android_dirs", false)
         sandboxNetworking = storage.getBoolPref("sandbox_networking", true)
         showSandboxSetup = !storage.getBoolPref("sandbox_setup_shown", false)
+        ttsAutoSpeak = storage.getBoolPref("tts_auto_speak", false)
+        ttsRate = storage.getStringPref("tts_rate", "1.0").toFloatOrNull()?.coerceIn(0.5f, 2.0f) ?: 1.0f
+        ttsPitch = storage.getStringPref("tts_pitch", "1.0").toFloatOrNull()?.coerceIn(0.5f, 1.5f) ?: 1.0f
+        uiStyle = UiStyle.entries.firstOrNull { it.key == storage.getStringPref("ui_style", "classic") } ?: UiStyle.CLASSIC
         if (enableSandbox) {
             viewModelScope.launch(Dispatchers.IO) {
                 AlpineSandbox.ensureInstalled(getApplication(), sandboxNetworking)
@@ -316,9 +379,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendPrompt(prompt: String, imagesBase64: List<String> = emptyList()) {
+    fun sendPrompt(
+        prompt: String,
+        imagesBase64: List<String> = emptyList(),
+        attachmentPaths: List<String> = emptyList()
+    ) {
         val trimmed = prompt.trim()
-        if ((trimmed.isEmpty() && imagesBase64.isEmpty()) || isGenerating) return
+        if ((trimmed.isEmpty() && imagesBase64.isEmpty() && attachmentPaths.isEmpty()) || isGenerating) return
+
+        val attachmentSuffix = attachmentPaths.joinToString("") { "<attachment>$it</attachment>" }
+        val userContent = listOf(trimmed, attachmentSuffix).filter { it.isNotBlank() }.joinToString("\n")
 
         val model = activeModel
         val api = activeApi
@@ -327,14 +397,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val isFirstTurn = conv.messages.isEmpty()
         if (isFirstTurn) {
             val idx = conversations.indexOfFirst { it.id == conv.id }
-            val shortTitle = (trimmed.ifEmpty { "Image prompt" }).replace("\n", " ").take(36)
+            val shortTitle = (trimmed.ifEmpty { attachmentPaths.firstOrNull()?.substringAfterLast('/') ?: "Attachment" }).replace("\n", " ").take(36)
             if (idx >= 0) {
                 conversations[idx] = conv.copy(title = shortTitle)
             }
             storage.upsertConversation(conv.id, shortTitle)
         }
 
-        conv.messages.add(ChatMessage(role = "user", content = trimmed, imagesBase64 = imagesBase64))
+        conv.messages.add(ChatMessage(role = "user", content = userContent, imagesBase64 = imagesBase64))
         storage.replaceMessages(conv.id, conv.messages)
 
         if (api == null || model == null) {
@@ -400,9 +470,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             null
         }
         val useTools = model.supportsTools && enableTools
-        val apiHistory = history.filter { !it.isError }
-            .map { ApiMessage(it.role, it.content, it.imagesBase64) }
-            .toMutableList()
+        val attachmentTagRegex = Regex("<attachment>(.*?)</attachment>")
+        val apiHistory = withContext(Dispatchers.IO) {
+            history.filter { !it.isError }
+                .map { msg ->
+                    val attachmentPaths = attachmentTagRegex.findAll(msg.content)
+                        .map { it.groupValues[1].trim() }
+                        .filter { it.isNotEmpty() }
+                        .toList()
+                    val resolvedImages = if (model.isMultimodal && msg.role == "user" && msg.imagesBase64.isEmpty() && attachmentPaths.isNotEmpty()) {
+                        attachmentPaths
+                            .filter { isImagePath(it) }
+                            .mapNotNull { path ->
+                                val file = AlpineSandbox.resolveArtifactFile(getApplication(), conv.id, path)
+                                if (file.exists()) encodeImageFileToBase64(file) else null
+                            }
+                    } else {
+                        msg.imagesBase64
+                    }
+                    val expanded = attachmentTagRegex.replace(msg.content) { m ->
+                        "\nUser sent an attachment ( ${m.groupValues[1]} )"
+                    }.trim()
+                    ApiMessage(msg.role, expanded, resolvedImages)
+                }
+                .toMutableList()
+        }
 
         val wsProvider = activeWebSearchProvider
         val wsKey = wsProvider?.let { webSearchKeys[it].orEmpty() }.orEmpty()
@@ -412,38 +504,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val convArtifactDir = AlpineSandbox.artifactDir(getApplication(), conv.id)
 
         val basePrompt = buildString {
-            appendLine("Running on Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). To display web or local images inline in chat, use Markdown image syntax: ![description](url_or_path).")
-            if (sandboxOn) {
-                appendLine("Sandbox mode is ON: tools run inside an unprivileged Alpine Linux 3.25 (proot, aarch64) userland with emulated root (uid=0), working directory /root (~), and networking/DNS preconfigured (apk add works).")
-                appendLine("Alpine paths:")
-                appendLine("- Alpine Home: /root (~)")
-                appendLine("- App Workspace (persistent host bind): /root/home (maps to ${ToolDaemon.homeDir.absolutePath})")
-                appendLine("- Conversation Artifacts (save or copy generated images/charts/files here FIRST before referencing them in Markdown): /artifacts (host: ${convArtifactDir.absolutePath})")
-                if (mountOn) {
-                    appendLine("- Android External Storage: /storage/emulated/0 (also /sdcard and /mnt/sdcard)")
-                    appendLine("- Android Downloads: /mnt/downloads")
-                    appendLine("- Android Pictures: /mnt/pictures")
-                } else {
-                    appendLine("- Android storage directories are NOT mounted in /mnt (Mount Android Dirs is OFF).")
-                }
-            } else {
-                appendLine("Storage paths:")
-                appendLine("- Home: ${ToolDaemon.homeDir.absolutePath}")
-                appendLine("- Conversation Artifacts (save or copy generated images/charts/files here FIRST before referencing them in Markdown): ${convArtifactDir.absolutePath}")
-                appendLine("- External Storage: ${Environment.getExternalStorageDirectory().absolutePath}")
-                appendLine("- Downloads: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).absolutePath}")
-                appendLine("- Pictures: ${Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath}")
-            }
-            val artExample = if (sandboxOn) "/artifacts/chart.png" else "${convArtifactDir.absolutePath}/chart.png"
-            appendLine("IMPORTANT: Before displaying any local image in Markdown, save or copy it into the Conversation Artifacts directory and reference that exact path (e.g. ![Chart]($artExample)) so the app can load it.")
+            appendLine("Running on Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). Standard Markdown is supported (plus <u>, <sup>, <sub>, <br> if needed). Display images with ![description](url_or_path).")
             if (useTools) {
-                val wsNote = if (wsReady) " Also use web_search for live web lookups." else ""
-                val envNote = if (sandboxOn) "inside Alpine Linux (/bin/sh, /root)" else "in ${ToolDaemon.homeDir.absolutePath} using /system/bin/sh"
-                val apkNote = if (sandboxOn) " Prefer Alpine apk add (e.g. apk add py3-matplotlib py3-pillow) over pip3 install when installing Python/CLI packages." else ""
-                append("You have shell/file tools $envNote. Use read_file, write_file, run_command (5s wait, then background), manage (inspect, send_input, kill), wait (sleep N seconds, set a timer on a task, or wait until a task finishes), and final_message.$apkNote$wsNote IMPORTANT: While using tools, do NOT generate normal user-facing text/content alongside tool calls — only emit tool calls (and reasoning if applicable). Output your normal response content only after all tool calls are finished (or via final_message).")
+                if (sandboxOn) {
+                    appendLine("Sandbox ON: Alpine Linux (proot, aarch64), uid=0, cwd /root (~). Paths: /root/home (workspace -> ${ToolDaemon.homeDir.absolutePath}), /artifacts (conversation artifacts -> ${convArtifactDir.absolutePath}).")
+                    if (mountOn) {
+                        appendLine("Android storage mounts: /storage/emulated/0 (also /sdcard, /mnt/sdcard), /mnt/downloads, /mnt/pictures.")
+                    } else {
+                        appendLine("Android storage is NOT mounted (Mount Android Dirs is OFF).")
+                    }
+                    appendLine("If a package is missing, prefer apk add over pip3 install, and never kill apk add or pip install early.")
+                } else {
+                    appendLine("Host paths (/system/bin/sh): Home=${ToolDaemon.homeDir.absolutePath}, Artifacts=${convArtifactDir.absolutePath}, Storage=${Environment.getExternalStorageDirectory().absolutePath}.")
+                }
+                val artExample = if (sandboxOn) "/artifacts/chart.png" else "${convArtifactDir.absolutePath}/chart.png"
+                appendLine("Save or copy any local artifact (images, charts, PDFs, spreadsheets, code, or other files) into the Artifacts directory before referencing it in Markdown with ![name](path) (e.g. ![Chart]($artExample)).")
+                val wsNote = if (wsReady) " Use web_search only when live web lookup is needed." else ""
+                appendLine("Tools available: read_file, write_file, run_command (5s wait, then background), manage, wait.$wsNote IMPORTANT: Only call tools when the request genuinely requires shell execution, file access, computation, or web lookup—for greetings, general knowledge, or normal chat, answer directly without calling any tool (never run dummy commands like echo). While calling tools, do not output user-facing text alongside tool calls; give your final answer only after tool calls finish.")
             }
-            appendLine()
-            append("At the very end of your final response, suggest up to 5 concise follow-up prompts (3-8 words each) for the user inside XML tags: <followups><followup>...</followup></followups>.")
+            append("At the very end of your final response, suggest 2 to 4 very short follow-up prompts (2-4 words each, e.g. 'Explain more', 'Show an example') inside XML tags: <followups><followup>...</followup></followups>.")
         }.trim()
 
         val sysIdx = apiHistory.indexOfFirst { it.role == "system" }
@@ -466,6 +545,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         var thoughtStartMs = 0L
         var totalThoughtMs = 0L
         var emptyNudges = 0
+        var lastHapticContentLen = 0
+        typingHaptics.reset()
 
         for (round in 0 until 50) {
             val prefixContent = accumulatedContentSb.toString()
@@ -477,15 +558,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             fun splitThinkTags(): Pair<String, String> {
                 val raw = rawContentSb.toString()
                 val explicit = explicitThinkSb.toString()
-                if (explicit.isNotEmpty() || !raw.startsWith("<think>")) {
+                if (explicit.isNotEmpty()) {
                     return raw to explicit
                 }
-                val endIdx = raw.indexOf("</think>")
+                val (openTag, closeTag) = when {
+                    raw.startsWith("<think>") -> "<think>" to "</think>"
+                    raw.startsWith("[THINK]") -> "[THINK]" to "[/THINK]"
+                    else -> return raw to explicit
+                }
+                val endIdx = raw.indexOf(closeTag)
                 return if (endIdx < 0) {
-                    "" to raw.removePrefix("<think>")
+                    "" to raw.removePrefix(openTag)
                 } else {
-                    val thinkPart = raw.substring(7, endIdx).trim()
-                    val ansPart = raw.substring(endIdx + 8).trimStart()
+                    val thinkPart = raw.substring(openTag.length, endIdx).trim()
+                    val ansPart = raw.substring(endIdx + closeTag.length).trimStart()
                     ansPart to thinkPart
                 }
             }
@@ -514,6 +600,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val combinedC = if (prefixContent.isNotEmpty() && cSnap.isNotEmpty()) "$prefixContent\n\n$cSnap" else (prefixContent + cSnap)
                     val combinedT = if (prefixThink.isNotEmpty() && tSnap.isNotEmpty()) "$prefixThink\n\n$tSnap" else (prefixThink + tSnap)
                     val (cleanC, parsedFollowups) = parseFollowups(combinedC)
+                    if (cleanC.length > lastHapticContentLen && conv.id == activeConversationId) {
+                        val delta = cleanC.substring(lastHapticContentLen)
+                        lastHapticContentLen = cleanC.length
+                        typingHaptics.onStreamDelta(delta)
+                    }
                     withContext(Dispatchers.Main) {
                         val idx = conv.messages.indexOfFirst { it.id == assistantId }
                         if (idx >= 0) {
@@ -534,13 +625,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val thoughtSec = if (totalThoughtMs > 0L) ((totalThoughtMs + 500L) / 1000L).toInt().coerceAtLeast(1) else 0
 
             val (roundContent, roundThinking) = splitThinkTags()
-            if (roundContent.isNotBlank()) {
-                if (accumulatedContentSb.isNotEmpty()) accumulatedContentSb.append("\n\n")
-                accumulatedContentSb.append(roundContent.trim())
-            }
             if (roundThinking.isNotBlank()) {
                 if (accumulatedThinkSb.isNotEmpty()) accumulatedThinkSb.append("\n\n")
                 accumulatedThinkSb.append(roundThinking.trim())
+            }
+            if (toolCalls.isNotEmpty()) {
+                if (roundContent.isNotBlank()) {
+                    if (accumulatedThinkSb.isNotEmpty()) accumulatedThinkSb.append("\n\n")
+                    accumulatedThinkSb.append(roundContent.trim())
+                }
+            } else if (roundContent.isNotBlank()) {
+                if (accumulatedContentSb.isNotEmpty()) accumulatedContentSb.append("\n\n")
+                accumulatedContentSb.append(roundContent.trim())
             }
 
             if (toolCalls.isEmpty()) {
@@ -556,6 +652,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     continue
                 }
                 val (cleanC, parsedFollowups) = parseFollowups(finalContent)
+                if (cleanC.length > lastHapticContentLen && conv.id == activeConversationId) {
+                    val delta = cleanC.substring(lastHapticContentLen)
+                    lastHapticContentLen = cleanC.length
+                    typingHaptics.onStreamDelta(delta)
+                }
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
                 if (idx >= 0) {
                     conv.messages[idx] = conv.messages[idx].copy(
@@ -610,9 +711,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (pendingIdx >= 0) {
                     val idx = conv.messages.indexOfFirst { it.id == assistantId }
                     if (idx >= 0) {
+                        val (cleanC, parsedFollowups) = parseFollowups(accumulatedContentSb.toString().trim())
                         conv.messages[idx] = conv.messages[idx].copy(
+                            content = cleanC,
                             thinking = accumulatedThinkSb.toString().trim(),
-                            toolLogs = logs.toList()
+                            toolLogs = logs.toList(),
+                            followups = parsedFollowups
                         )
                     }
                 }
@@ -687,6 +791,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 apiHistory.add(ApiMessage(role = "user", content = "[Task Notifications]\n$midNotes"))
             }
         }
+        if (ttsAutoSpeak) {
+            val finalMsg = conv.messages.firstOrNull { it.id == assistantId }
+            if (finalMsg != null && !finalMsg.isError && finalMsg.content.isNotBlank()) {
+                ttsManager.speak(finalMsg.id, finalMsg.content, ttsRate, ttsPitch)
+            }
+        }
     }
 
     private fun parseFollowups(raw: String): Pair<String, List<String>> {
@@ -742,6 +852,181 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (!isGenerating) {
             activeConversation.messages.clear()
             storage.replaceMessages(activeConversation.id, emptyList())
+        }
+    }
+
+    fun resetArtifactEditSession() {
+        artifactEditJob?.cancel()
+        artifactEditJob = null
+        isEditingArtifact = false
+        artifactEditStatus = null
+        artifactEditHistory.clear()
+    }
+
+    fun stopArtifactEdit() {
+        artifactEditJob?.cancel()
+        artifactEditJob = null
+        isEditingArtifact = false
+        artifactEditStatus = "Stopped"
+    }
+
+    fun editArtifactWithAi(
+        conversationId: Long,
+        displayPath: String,
+        filePath: String,
+        instruction: String,
+        focusSummary: String = "",
+        focusImagesBase64: List<String> = emptyList()
+    ) {
+        val trimmed = instruction.trim()
+        if (trimmed.isEmpty() || isEditingArtifact) return
+        val model = activeModel ?: return
+        val api = activeApi ?: return
+
+        isEditingArtifact = true
+        artifactEditStatus = "Thinking..."
+        artifactEditJob = viewModelScope.launch {
+            try {
+                val sandboxOn = model.supportsTools && enableSandbox
+                val mountOn = sandboxOn && mountAndroidDirs
+                val convArtifactDir = AlpineSandbox.artifactDir(getApplication(), conversationId)
+                val wsProvider = activeWebSearchProvider
+                val wsKey = wsProvider?.let { webSearchKeys[it].orEmpty() }.orEmpty()
+                val wsReady = model.supportsTools && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
+
+                if (artifactEditHistory.isEmpty()) {
+                    val baseConv = conversations.firstOrNull { it.id == conversationId }
+                    val attachmentTagRegex = Regex("<attachment>(.*?)</attachment>")
+                    if (baseConv != null) {
+                        baseConv.messages.filter { !it.isError && it.content.isNotBlank() }.forEach { msg ->
+                            val expanded = attachmentTagRegex.replace(msg.content) { m ->
+                                "\nUser sent an attachment ( ${m.groupValues[1]} )"
+                            }.trim()
+                            val toolNote = if (msg.role == "assistant" && msg.toolLogs.isNotEmpty()) {
+                                val logSummary = msg.toolLogs.joinToString("\n") { t ->
+                                    val det = t.detail.trim().take(450)
+                                    if (det.isNotEmpty()) "- ${t.label}: $det" else "- ${t.label}"
+                                }
+                                "\n[Tools used:\n$logSummary]"
+                            } else ""
+                            artifactEditHistory.add(ApiMessage(msg.role, expanded + toolNote))
+                        }
+                    }
+                    val targetFile = java.io.File(filePath)
+                    val snapshot = withContext(Dispatchers.IO) {
+                        buildString {
+                            val artFiles = convArtifactDir.listFiles()?.map { it.name }?.take(12).orEmpty()
+                            if (artFiles.isNotEmpty()) appendLine("Artifacts dir files: ${artFiles.joinToString(", ")}")
+                            val ext = targetFile.extension.lowercase()
+                            when {
+                                ext in setOf("txt", "md", "json", "py", "kt", "js", "ts", "html", "xml", "css", "sh", "yaml", "yml", "csv") -> {
+                                    val txt = runCatching { targetFile.readText() }.getOrDefault("")
+                                    if (txt.isNotEmpty()) {
+                                        appendLine("Current file content (${txt.length} chars):")
+                                        appendLine(txt.take(6000))
+                                    }
+                                }
+                                ext == "xlsx" -> {
+                                    val grid = runCatching { com.shado.localai.tools.XlsxCodec.readGrid(targetFile) }.getOrNull()
+                                    if (!grid.isNullOrEmpty()) {
+                                        val cols = grid.firstOrNull()?.mapIndexed { i, h -> "${com.shado.localai.tools.XlsxCodec.colIndexToName(i)}=$h" }?.joinToString(", ").orEmpty()
+                                        appendLine("Current XLSX (${grid.size} rows). Columns: $cols")
+                                        grid.take(25).forEachIndexed { r, row ->
+                                            appendLine("Row ${r + 1}: ${row.joinToString(" | ")}")
+                                        }
+                                    }
+                                }
+                            }
+                        }.trim()
+                    }
+                    val sys = buildString {
+                        appendLine("You are editing a single local artifact in an isolated, destroyable copy of this chat session.")
+                        appendLine("Target artifact: displayPath=$displayPath, hostPath=$filePath")
+                        if (sandboxOn) {
+                            appendLine("Sandbox ON (Alpine proot): /artifacts -> ${convArtifactDir.absolutePath}, /root/home -> ${ToolDaemon.homeDir.absolutePath}.")
+                        } else {
+                            appendLine("Host shell (/system/bin/sh): Artifacts=${convArtifactDir.absolutePath}, Home=${ToolDaemon.homeDir.absolutePath}.")
+                        }
+                        if (snapshot.isNotEmpty()) appendLine(snapshot)
+                        appendLine("User Focus & Markup Guide (may appear in user messages):")
+                        appendLine("- [Selected cell: ColRow = \"value\"]: The exact spreadsheet cell the user currently has selected.")
+                        appendLine("- [User marked rows:]: Specific 1-based rows (Row N: ...) the user flagged/highlighted for your edit—apply row-targeted changes only to these rows unless told otherwise.")
+                        appendLine("- [User annotations/pointers on PDF:]:")
+                        appendLine("  * Pin #N on page P at (x=..., y=...): Normalized 0.0..1.0 coordinates from top-left (0,0) to bottom-right (1,1) pointing directly at the target element/region (also shown as numbered yellow circle N on attached page image if multimodal).")
+                        appendLine("  * Highlight on page P box (x=x1..x2, y=y1..y2): Normalized bounding box of the region the user highlighted to target or emphasize.")
+                        appendLine("  * Pen stroke / Text note: Freehand markup or text note placed by the user at that location.")
+                        append("Apply the requested edit directly in a single tool call (write_file for text/code/csv, or one run_command python script for pdf/xlsx/charts). Skip exploratory ls/read_file calls. Reply briefly when done.")
+                    }
+                    artifactEditHistory.add(ApiMessage(role = "system", content = sys))
+                }
+                val userText = if (focusSummary.isNotBlank()) {
+                    "$focusSummary\n\nInstruction: $trimmed"
+                } else {
+                    trimmed
+                }
+                val attachImgs = if (model.isMultimodal) focusImagesBase64 else emptyList()
+                artifactEditHistory.add(ApiMessage(role = "user", content = userText, imagesBase64 = attachImgs))
+
+                val effort = if (model.reasoningControl && reasoningEffort.isNotBlank() && !reasoningEffort.equals("off", ignoreCase = true)) {
+                    reasoningEffort
+                } else null
+
+                for (round in 0 until 25) {
+                    val roundText = StringBuilder()
+                    val toolCalls = client.streamWithTools(
+                        api = api,
+                        modelId = model.modelId,
+                        history = artifactEditHistory,
+                        reasoningEffort = effort,
+                        enableTools = model.supportsTools && round < 24,
+                        includeWebSearch = wsReady
+                    ) { textChunk, _ ->
+                        if (textChunk.isNotEmpty()) roundText.append(textChunk)
+                    }
+                    val contentStr = roundText.toString()
+                    if (toolCalls.isEmpty()) {
+                        artifactEditHistory.add(ApiMessage(role = "assistant", content = contentStr))
+                        artifactEditStatus = "Updated"
+                        break
+                    }
+                    artifactEditHistory.add(ApiMessage(role = "assistant", content = contentStr, toolCalls = toolCalls))
+                    for (call in toolCalls) {
+                        withContext(Dispatchers.Main) {
+                            artifactEditStatus = "Running ${call.name}..."
+                        }
+                        val res = runInterruptible(Dispatchers.IO) {
+                            toolExecutor.execute(
+                                call = call,
+                                webSearchProvider = wsProvider,
+                                webSearchApiKey = wsKey,
+                                enableSandbox = sandboxOn,
+                                mountAndroidDirs = mountOn,
+                                enableSandboxNetworking = sandboxNetworking,
+                                conversationId = conversationId
+                            ) { pLabel, _, _, _ ->
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    artifactEditStatus = pLabel
+                                }
+                            }
+                        }
+                        artifactEditHistory.add(
+                            ApiMessage(
+                                role = "tool",
+                                content = res.outputText,
+                                toolCallId = call.callId,
+                                toolName = call.name
+                            )
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                artifactEditStatus = "Stopped"
+            } catch (e: Exception) {
+                artifactEditStatus = e.message?.take(40) ?: "Edit failed"
+            } finally {
+                isEditingArtifact = false
+                artifactEditJob = null
+            }
         }
     }
 

@@ -20,8 +20,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
@@ -40,6 +42,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,6 +77,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
@@ -89,6 +94,8 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -109,14 +116,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.composables.icons.lucide.ArrowDown
 import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.Camera
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.Copy
+import com.composables.icons.lucide.FileText
 import com.composables.icons.lucide.GitFork
 import com.composables.icons.lucide.Globe
+import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Menu
 import com.composables.icons.lucide.MessageSquare
@@ -125,9 +136,11 @@ import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Square
 import com.composables.icons.lucide.SquarePen
 import com.composables.icons.lucide.Terminal
 import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.X
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -156,11 +169,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
+    var showCameraOverlay by remember { mutableStateOf(false) }
     var expandedMessageId by remember { mutableStateOf<Long?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var openArtifact by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     var menuForConvId by remember { mutableStateOf<Long?>(null) }
     var renamingConv by remember { mutableStateOf<Conversation?>(null) }
-    val attachedImages = remember { mutableStateListOf<Pair<String, ImageBitmap>>() }
+    val pendingAttachments = remember { mutableStateListOf<PendingAttachment>() }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
@@ -172,15 +188,52 @@ fun ChatScreen(viewModel: ChatViewModel) {
     )
     val scope = rememberCoroutineScope()
 
-    val imagePicker = rememberLauncherForActivityResult(
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            showCameraOverlay = true
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             scope.launch {
                 val loaded = withContext(Dispatchers.IO) {
-                    uris.mapNotNull { uri -> encodeImageUri(context, uri) }
+                    uris.mapNotNull { uri ->
+                        saveUriToArtifact(
+                            context = context,
+                            uri = uri,
+                            conversationId = viewModel.activeConversationId,
+                            enableSandbox = viewModel.enableSandbox,
+                            encodeImage = true
+                        )
+                    }
                 }
-                attachedImages.addAll(loaded)
+                pendingAttachments.addAll(loaded)
+            }
+        }
+    }
+
+    val fileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    uris.mapNotNull { uri ->
+                        saveUriToArtifact(
+                            context = context,
+                            uri = uri,
+                            conversationId = viewModel.activeConversationId,
+                            enableSandbox = viewModel.enableSandbox,
+                            encodeImage = true
+                        )
+                    }
+                }
+                pendingAttachments.addAll(loaded)
             }
         }
     }
@@ -531,7 +584,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 onDismissRequest = { showModelMenu = false },
                                 shape = RoundedCornerShape(24.dp),
                                 containerColor = Color(0xFF1E1F20),
-                                modifier = Modifier.widthIn(min = 240.dp, max = 290.dp)
+                                modifier = Modifier
+                                    .widthIn(min = 240.dp, max = 290.dp)
+                                    .animateContentSize(
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
                             ) {
                                 var browsingApiId by remember(showModelMenu, activeApi?.id) {
                                     mutableStateOf(activeApi?.id ?: viewModel.apis.firstOrNull()?.id)
@@ -626,7 +686,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 }
 
                                 val reasoningLevels = viewModel.activeReasoningLevels()
-                                if (reasoningLevels.isNotEmpty()) {
+                                AnimatedVisibility(
+                                    visible = reasoningLevels.isNotEmpty(),
+                                    enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                                    exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+                                ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -663,7 +727,12 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     }
                                 }
 
-                                if (viewModel.activeModel?.supportsTools == true) {
+                                AnimatedVisibility(
+                                    visible = viewModel.activeModel?.supportsTools == true,
+                                    enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                                    exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -689,40 +758,58 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                         )
                                     }
 
-                                    if (viewModel.enableTools) {
-                                        Row(
+                                    AnimatedVisibility(
+                                        visible = viewModel.enableTools,
+                                        enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                                        exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                        Surface(
+                                            onClick = { viewModel.setSandboxEnabled(!viewModel.enableSandbox) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (viewModel.enableSandbox) Color(0xFF1B3A6B) else Color(0xFF141518),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clickable { viewModel.setSandboxEnabled(!viewModel.enableSandbox) }
-                                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                                .padding(horizontal = 12.dp, vertical = 4.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                Text(
-                                                    text = "Sandbox",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = Color(0xFFE3E3E3)
-                                                )
-                                                Text(
-                                                    text = if (viewModel.enableSandbox) "Alpine Linux (proot)" else "No Sandbox (/system/bin/sh)",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF8E918F)
-                                                )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        text = "Sandbox",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (viewModel.enableSandbox) Color(0xFFA8C7FA) else Color(0xFFE3E3E3)
+                                                    )
+                                                    Text(
+                                                        text = if (viewModel.enableSandbox) "Alpine (proot)" else "System utils (sh, etc.)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (viewModel.enableSandbox) Color(0xFFA8C7FA).copy(alpha = 0.8f) else Color(0xFF8E918F)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = if (viewModel.enableSandbox) Color(0xFFA8C7FA) else Color(0xFF232426)
+                                                ) {
+                                                    Text(
+                                                        text = if (viewModel.enableSandbox) "Alpine" else "OFF",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (viewModel.enableSandbox) Color(0xFF0A1B4D) else Color(0xFF8E918F),
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
                                             }
-                                            Switch(
-                                                checked = viewModel.enableSandbox,
-                                                onCheckedChange = { viewModel.setSandboxEnabled(it) },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color(0xFFA8C7FA),
-                                                    checkedTrackColor = Color(0xFF1B3A6B),
-                                                    uncheckedThumbColor = Color(0xFF8E918F),
-                                                    uncheckedTrackColor = Color(0xFF232426)
-                                                )
-                                            )
                                         }
 
-                                        if (viewModel.enableSandbox) {
+                                        AnimatedVisibility(
+                                            visible = viewModel.enableSandbox,
+                                            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                                            exit = shrinkVertically(tween(200)) + fadeOut(tween(150))
+                                        ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -755,8 +842,22 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 )
                                             }
                                         }
+                                        }
+                                    }
                                     }
                                 }
+                            }
+                        }
+                    },
+                    actions = {
+                        if (viewModel.uiStyle == UiStyle.GEMINI) {
+                            IconButton(onClick = { viewModel.newChat() }) {
+                                Icon(
+                                    Lucide.SquarePen,
+                                    contentDescription = "New chat",
+                                    tint = Color(0xFFE3E3E3),
+                                    modifier = Modifier.size(19.dp)
+                                )
                             }
                         }
                     }
@@ -767,13 +868,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color(0x66000000),
-                                Color(0xD9000000),
-                                Color(0xFF000000)
+                    .then(
+                        if (viewModel.messages.isEmpty()) Modifier
+                        else Modifier.background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color(0x66000000),
+                                    Color(0xD9000000),
+                                    Color(0xFF000000)
+                                )
                             )
                         )
                     )
@@ -795,39 +899,76 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             .fillMaxWidth()
                             .padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
                     ) {
-                        if (attachedImages.isNotEmpty()) {
+                        if (pendingAttachments.isNotEmpty()) {
                             LazyRow(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                itemsIndexed(attachedImages) { index, (_, thumb) ->
-                                    Box(modifier = Modifier.size(58.dp)) {
-                                        Image(
-                                            bitmap = thumb,
-                                            contentDescription = "Attached image",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(12.dp))
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(2.dp)
-                                                .size(18.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xCC000000))
-                                                .clickable { attachedImages.removeAt(index) },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Lucide.X,
-                                                contentDescription = "Remove image",
-                                                tint = Color(0xFFE3E3E3),
-                                                modifier = Modifier.size(12.dp)
+                                itemsIndexed(pendingAttachments) { index, att ->
+                                    if (att.thumb != null) {
+                                        Box(modifier = Modifier.size(58.dp)) {
+                                            Image(
+                                                bitmap = att.thumb,
+                                                contentDescription = att.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(RoundedCornerShape(12.dp))
                                             )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(2.dp)
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xCC000000))
+                                                    .clickable { pendingAttachments.removeAt(index) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Lucide.X,
+                                                    contentDescription = "Remove attachment",
+                                                    tint = Color(0xFFE3E3E3),
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color(0xFF141518)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    Lucide.FileText,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFA8C7FA),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = att.displayName,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFFE3E3E3),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.widthIn(max = 140.dp)
+                                                )
+                                                Icon(
+                                                    Lucide.X,
+                                                    contentDescription = "Remove attachment",
+                                                    tint = Color(0xFF8E918F),
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clickable { pendingAttachments.removeAt(index) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -838,20 +979,18 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Bottom
                         ) {
-                            if (viewModel.activeModel?.isMultimodal == true) {
-                                IconButton(
-                                    onClick = { imagePicker.launch("image/*") },
-                                    modifier = Modifier
-                                        .padding(bottom = 8.dp)
-                                        .size(40.dp)
-                                ) {
-                                    Icon(
-                                        Lucide.Plus,
-                                        contentDescription = "Attach image",
-                                        tint = Color(0xFFE3E3E3),
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                            IconButton(
+                                onClick = { showAttachSheet = true },
+                                modifier = Modifier
+                                    .padding(bottom = 8.dp)
+                                    .size(40.dp)
+                            ) {
+                                Icon(
+                                    Lucide.Plus,
+                                    contentDescription = "Attach",
+                                    tint = Color(0xFFE3E3E3),
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                             TextField(
                                 value = inputText,
@@ -883,13 +1022,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     if (viewModel.isGenerating) {
                                         viewModel.stopGeneration()
                                     } else {
-                                        val imgs = attachedImages.map { it.first }
-                                        viewModel.sendPrompt(inputText, imgs)
+                                        val imgs = if (viewModel.activeModel?.isMultimodal == true) {
+                                            pendingAttachments.mapNotNull { it.imageBase64 }
+                                        } else emptyList()
+                                        val paths = pendingAttachments.map { it.path }
+                                        viewModel.sendPrompt(inputText, imgs, paths)
                                         inputText = ""
-                                        attachedImages.clear()
+                                        pendingAttachments.clear()
                                     }
                                 },
-                                enabled = viewModel.isGenerating || inputText.isNotBlank() || attachedImages.isNotEmpty(),
+                                enabled = viewModel.isGenerating || inputText.isNotBlank() || pendingAttachments.isNotEmpty(),
                                 colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
                                     containerColor = Color(0xFF1B3A6B),
                                     contentColor = Color(0xFFA8C7FA),
@@ -925,30 +1067,64 @@ fun ChatScreen(viewModel: ChatViewModel) {
             modifier = Modifier.fillMaxSize()
         ) {
             if (viewModel.messages.isEmpty()) {
-                Column(
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.55f to Color.Transparent,
+                                0.80f to Color(0x28102A6B),
+                                1.0f to Color(0x55183C94)
+                            )
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0x5A1E46A8),
+                                Color(0x2E102A6B),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.96f),
+                            radius = size.width * 1.55f
+                        )
+                    )
+                }
+                Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxSize()
+                        .padding(
+                            top = innerPadding.calculateTopPadding(),
+                            bottom = innerPadding.calculateBottomPadding()
+                        )
+                        .padding(horizontal = 32.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Lucide.Sparkles,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "LocalAI Ready",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = viewModel.activeApi?.let { "Using ${it.name}" } ?: "Open drawer → Settings to add an API",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Lucide.Sparkles,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "How can I help you with?",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color(0xFFE3E3E3),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        if (viewModel.activeApi == null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Open drawer → Settings to add an API",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -973,6 +1149,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             isStreaming = message.id == viewModel.streamingMessageId,
                             isLastMessage = message.id == viewModel.messages.lastOrNull()?.id,
                             enableReasoning = viewModel.enableReasoning,
+                            useGeminiStyle = viewModel.uiStyle == UiStyle.GEMINI,
                             isExpanded = expandedMessageId == message.id,
                             onToggle = {
                                 expandedMessageId = if (expandedMessageId == message.id) null else message.id
@@ -989,16 +1166,228 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 viewModel.regenerateFromMessage(message.id)
                                 expandedMessageId = null
                             },
+                            isSpeaking = message.id == viewModel.ttsManager.speakingMessageId,
+                            onSpeak = {
+                                viewModel.speakMessage(message.id, message.content)
+                            },
                             onFollowupClick = { prompt ->
                                 expandedMessageId = null
                                 viewModel.sendPrompt(prompt)
+                            },
+                            onOpenArtifact = { file, displayPath ->
+                                openArtifact = file to displayPath
                             }
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = listState.canScrollForward && viewModel.messages.isNotEmpty(),
+                enter = fadeIn(tween(260)),
+                exit = fadeOut(tween(240)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = innerPadding.calculateBottomPadding() + 8.dp)
+            ) {
+                Surface(
+                    onClick = {
+                        scope.launch {
+                            stickToBottom = true
+                            if (viewModel.messages.isNotEmpty()) {
+                                listState.animateScrollToItem(viewModel.messages.lastIndex, scrollOffset = 100_000)
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    color = Color(0xFF1E1F20),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Lucide.ArrowDown,
+                            contentDescription = "Scroll to bottom",
+                            tint = Color(0xFFE3E3E3),
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             }
         }
     }
+        if (showCameraOverlay) {
+            CameraOverlay(
+                conversationId = viewModel.activeConversationId,
+                onDismiss = { showCameraOverlay = false },
+                onCaptured = { destFile ->
+                    showCameraOverlay = false
+                    scope.launch {
+                        val att = withContext(Dispatchers.IO) {
+                            val encoded = encodeImageFile(
+                                destFile,
+                                includeBase64 = true
+                            )
+                            val folderName = destFile.parentFile?.name ?: destFile.nameWithoutExtension
+                            val path = if (viewModel.enableSandbox) {
+                                "/artifacts/$folderName/${destFile.name}"
+                            } else {
+                                destFile.absolutePath
+                            }
+                            PendingAttachment(
+                                displayName = destFile.name,
+                                path = path,
+                                imageBase64 = encoded?.first,
+                                thumb = encoded?.second
+                            )
+                        }
+                        pendingAttachments.add(att)
+                    }
+                }
+            )
+        }
+        openArtifact?.let { (artFile, artDisplayPath) ->
+            ArtifactViewerDialog(
+                file = artFile,
+                displayPath = artDisplayPath,
+                conversationId = viewModel.activeConversationId,
+                isGenerating = viewModel.isEditingArtifact,
+                aiStatus = viewModel.artifactEditStatus,
+                onStopGeneration = { viewModel.stopArtifactEdit() },
+                onSendAiEdit = { instruction, focusSummary, focusImages ->
+                    viewModel.editArtifactWithAi(
+                        conversationId = viewModel.activeConversationId,
+                        displayPath = artDisplayPath,
+                        filePath = artFile.absolutePath,
+                        instruction = instruction,
+                        focusSummary = focusSummary,
+                        focusImagesBase64 = focusImages
+                    )
+                },
+                onDismiss = {
+                    viewModel.resetArtifactEditSession()
+                    openArtifact = null
+                }
+            )
+        }
+    }
+
+    if (showAttachSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showAttachSheet = false },
+            sheetState = sheetState,
+            containerColor = Color(0xFF1E1F20),
+            contentColor = Color(0xFFE3E3E3)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        onClick = {
+                            showAttachSheet = false
+                            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                context,
+                                android.Manifest.permission.CAMERA
+                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                showCameraOverlay = true
+                            } else {
+                                cameraPermissionLauncher.launch(android.Manifest.permission.CAMERA)
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF141518),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Lucide.Camera,
+                                contentDescription = "Camera",
+                                tint = Color(0xFFE3E3E3),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Camera",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFE3E3E3)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            showAttachSheet = false
+                            galleryLauncher.launch("image/*")
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF141518),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Lucide.Image,
+                                contentDescription = "Gallery",
+                                tint = Color(0xFFE3E3E3),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Gallery",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFE3E3E3)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        showAttachSheet = false
+                        fileLauncher.launch(arrayOf("*/*"))
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            Lucide.FileText,
+                            contentDescription = "Add an attachment",
+                            tint = Color(0xFFE3E3E3),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Add an attachment",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFE3E3E3)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
     }
 
     editingMessage?.let { msg ->
@@ -1098,12 +1487,16 @@ private fun MessageBubble(
     isStreaming: Boolean,
     isLastMessage: Boolean,
     enableReasoning: Boolean,
+    useGeminiStyle: Boolean,
     isExpanded: Boolean,
     onToggle: () -> Unit,
     onCopy: () -> Unit,
     onEdit: () -> Unit,
     onRegen: () -> Unit,
-    onFollowupClick: (String) -> Unit
+    isSpeaking: Boolean,
+    onSpeak: () -> Unit,
+    onFollowupClick: (String) -> Unit,
+    onOpenArtifact: (java.io.File, String) -> Unit
 ) {
     val isUser = message.role == "user"
     val interactionSource = remember { MutableInteractionSource() }
@@ -1119,32 +1512,119 @@ private fun MessageBubble(
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
     ) {
         if (isUser) {
-            if (message.imagesBase64.isNotEmpty()) {
+            val (cleanUserText, userAttachments) = remember(message.id, message.content) {
+                parseUserAttachments(message.content)
+            }
+            val imageAttachments = remember(userAttachments) {
+                userAttachments.filter { isImagePath(it) }
+            }
+            val fileChips = remember(userAttachments) {
+                userAttachments.filter { !isImagePath(it) }
+            }
+            val context = LocalContext.current
+            if (message.imagesBase64.isNotEmpty() || imageAttachments.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (message.imagesBase64.isNotEmpty()) {
+                        items(
+                            items = message.imagesBase64,
+                            contentType = { "sent_thumb" }
+                        ) { b64 ->
+                            val bmp = remember(b64) { ThumbnailCache.get(b64) }
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = "Sent image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(88.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
+                            }
+                        }
+                    } else {
+                        items(
+                            items = imageAttachments,
+                            contentType = { "sent_thumb_file" }
+                        ) { path ->
+                            val bmpState = produceState<ImageBitmap?>(initialValue = null, path, conversationId) {
+                                value = withContext(Dispatchers.IO) {
+                                    val file = com.shado.localai.tools.AlpineSandbox.resolveArtifactFile(
+                                        context,
+                                        conversationId,
+                                        path
+                                    )
+                                    if (file.exists()) ThumbnailCache.getFile(file) else null
+                                }
+                            }
+                            val bmp = bmpState.value
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = "Sent image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(88.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (fileChips.isNotEmpty()) {
                 LazyRow(
                     modifier = Modifier.padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(
-                        items = message.imagesBase64,
-                        contentType = { "sent_thumb" }
-                    ) { b64 ->
-                        val bmp = remember(b64) { ThumbnailCache.get(b64) }
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = "Sent image",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(88.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                            )
+                        items = fileChips,
+                        contentType = { "sent_file" }
+                    ) { path ->
+                        val fileName = path.substringAfterLast('/')
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF1E1F20),
+                            modifier = Modifier.clickable {
+                                val resolved = com.shado.localai.tools.AlpineSandbox.resolveArtifactFile(
+                                    context,
+                                    conversationId,
+                                    path
+                                )
+                                if (resolved.exists()) {
+                                    onOpenArtifact(resolved, path)
+                                }
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Lucide.FileText,
+                                    contentDescription = null,
+                                    tint = Color(0xFFA8C7FA),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = fileName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFE3E3E3),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 200.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
-            if (message.content.isNotBlank()) {
+            if (cleanUserText.isNotBlank()) {
                 var isUserTextExpanded by remember(message.id) { mutableStateOf(false) }
-                var isLongUserText by remember(message.id, message.content) { mutableStateOf(false) }
+                var isLongUserText by remember(message.id, cleanUserText) { mutableStateOf(false) }
                 val expandChevronRot = animateFloatAsState(
                     targetValue = if (isUserTextExpanded) 180f else 0f,
                     animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
@@ -1166,7 +1646,7 @@ private fun MessageBubble(
                 ) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                         Text(
-                            text = message.content,
+                            text = cleanUserText,
                             style = MaterialTheme.typography.bodyLarge,
                             maxLines = if (isUserTextExpanded) Int.MAX_VALUE else 3,
                             overflow = TextOverflow.Ellipsis,
@@ -1283,7 +1763,9 @@ private fun MessageBubble(
             MarkdownLatexText(
                 markdown = message.content,
                 isStreaming = isStreaming,
+                useGeminiStyle = useGeminiStyle,
                 conversationId = conversationId,
+                onOpenArtifact = onOpenArtifact,
                 onTap = onToggle,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1321,57 +1803,77 @@ private fun MessageBubble(
                         modifier = Modifier.size(16.dp)
                     )
                 }
+                if (!isUser && !message.isError && message.content.isNotBlank()) {
+                    IconButton(onClick = onSpeak, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = if (isSpeaking) Lucide.Square else Lucide.Volume2,
+                            contentDescription = if (isSpeaking) "Stop speaking" else "Speak",
+                            tint = if (isSpeaking) Color(0xFFA8C7FA) else Color(0xFF8E918F),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
 
         if (!isUser && isLastMessage && !isStreaming && !message.isError && message.followups.isNotEmpty()) {
-            val followupFont = remember {
-                androidx.compose.ui.text.font.FontFamily(
-                    androidx.compose.ui.text.font.Font(
-                        com.shado.localai.R.font.ubuntu_mono_nerd_bold,
-                        androidx.compose.ui.text.font.FontWeight.Bold
-                    )
-                )
-            }
-            FlowRow(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, start = 4.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(top = 8.dp, start = 2.dp, end = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                message.followups.forEach { prompt ->
-                    Surface(
-                        onClick = { onFollowupClick(prompt) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF1E1F20)
+                message.followups.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Canvas(modifier = Modifier.size(13.dp)) {
-                                val sw = 1.8.dp.toPx()
-                                val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                                val p = androidx.compose.ui.graphics.Path().apply {
-                                    moveTo(size.width * 0.2f, size.height * 0.16f)
-                                    lineTo(size.width * 0.2f, size.height * 0.62f)
-                                    lineTo(size.width * 0.82f, size.height * 0.62f)
-                                    moveTo(size.width * 0.58f, size.height * 0.38f)
-                                    lineTo(size.width * 0.82f, size.height * 0.62f)
-                                    lineTo(size.width * 0.58f, size.height * 0.86f)
+                        pair.forEach { prompt ->
+                            Surface(
+                                onClick = { onFollowupClick(prompt) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color(0xFF17181B),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = prompt,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                                        color = Color(0xFFE3E3E3),
+                                        maxLines = 2
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Canvas(modifier = Modifier.size(16.dp)) {
+                                        val sw = 1.6.dp.toPx()
+                                        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                        val p = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.22f, size.height * 0.18f)
+                                            lineTo(size.width * 0.22f, size.height * 0.44f)
+                                            quadraticTo(
+                                                size.width * 0.22f,
+                                                size.height * 0.62f,
+                                                size.width * 0.40f,
+                                                size.height * 0.62f
+                                            )
+                                            lineTo(size.width * 0.80f, size.height * 0.62f)
+                                            moveTo(size.width * 0.60f, size.height * 0.42f)
+                                            lineTo(size.width * 0.80f, size.height * 0.62f)
+                                            lineTo(size.width * 0.60f, size.height * 0.82f)
+                                        }
+                                        drawPath(p, color = Color(0xFFC4C7C5), style = stroke)
+                                    }
                                 }
-                                drawPath(p, color = Color(0xFF8E918F), style = stroke)
                             }
-                            Text(
-                                text = prompt,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = followupFont,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = Color(0xFFE3E3E3)
-                            )
                         }
                     }
                 }
@@ -1757,12 +2259,115 @@ private object ThumbnailCache {
             }
         }.getOrNull()
     }
+
+    fun getFile(file: java.io.File): ImageBitmap? {
+        val key = "file_${file.absolutePath}_${file.lastModified()}"
+        cache.get(key)?.let { return it }
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            var sample = 1
+            while (opts.outWidth / sample > 256 || opts.outHeight / sample > 256) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(file.absolutePath, decodeOpts)?.asImageBitmap()?.also {
+                cache.put(key, it)
+            }
+        }.getOrNull()
+    }
 }
 
-private fun encodeImageUri(context: android.content.Context, uri: Uri): Pair<String, ImageBitmap>? {
+internal fun isImagePath(path: String): Boolean =
+    path.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "webp", "gif")
+
+private val ATTACHMENT_TAG_REGEX = Regex("<attachment>(.*?)</attachment>")
+
+private fun parseUserAttachments(raw: String): Pair<String, List<String>> {
+    val paths = ATTACHMENT_TAG_REGEX.findAll(raw).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.toList()
+    val clean = ATTACHMENT_TAG_REGEX.replace(raw, "").trim()
+    return clean to paths
+}
+
+private data class PendingAttachment(
+    val displayName: String,
+    val path: String,
+    val imageBase64: String? = null,
+    val thumb: ImageBitmap? = null
+)
+
+private fun resolveUriFileName(context: android.content.Context, uri: Uri): String {
+    var name: String? = null
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) name = c.getString(0)
+        }
+    }
+    val raw = name?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    return (raw ?: "attachment_${System.currentTimeMillis()}").replace(Regex("[/\\\\]"), "_")
+}
+
+private fun saveUriToArtifact(
+    context: android.content.Context,
+    uri: Uri,
+    conversationId: Long,
+    enableSandbox: Boolean,
+    encodeImage: Boolean
+): PendingAttachment? {
     return runCatching {
-        val raw = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: return null
+        val fileName = resolveUriFileName(context, uri)
+        val folderName = fileName.substringBeforeLast('.').ifBlank { fileName }
+        val artRoot = com.shado.localai.tools.AlpineSandbox.artifactDir(context, conversationId)
+        val targetDir = java.io.File(artRoot, folderName).apply { mkdirs() }
+        val destFile = java.io.File(targetDir, fileName)
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            destFile.outputStream().use { output -> input.copyTo(output) }
+        } ?: return null
+
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        val isImg = mime.startsWith("image/") || fileName.lowercase().substringAfterLast('.', "") in setOf("png", "jpg", "jpeg", "webp", "gif")
+        val encoded = if (isImg) encodeImageFile(destFile, encodeImage) else null
+        val path = if (enableSandbox) "/artifacts/$folderName/$fileName" else destFile.absolutePath
+        PendingAttachment(
+            displayName = fileName,
+            path = path,
+            imageBase64 = encoded?.first,
+            thumb = encoded?.second
+        )
+    }.getOrNull()
+}
+
+private fun saveBitmapToArtifact(
+    context: android.content.Context,
+    bitmap: Bitmap,
+    conversationId: Long,
+    enableSandbox: Boolean,
+    encodeImage: Boolean
+): PendingAttachment? {
+    return runCatching {
+        val ts = System.currentTimeMillis()
+        val folderName = "camera_$ts"
+        val fileName = "$folderName.png"
+        val artRoot = com.shado.localai.tools.AlpineSandbox.artifactDir(context, conversationId)
+        val targetDir = java.io.File(artRoot, folderName).apply { mkdirs() }
+        val destFile = java.io.File(targetDir, fileName)
+        destFile.outputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+        }
+        val encoded = encodeImageFile(destFile, encodeImage)
+        val path = if (enableSandbox) "/artifacts/$folderName/$fileName" else destFile.absolutePath
+        PendingAttachment(
+            displayName = fileName,
+            path = path,
+            imageBase64 = encoded?.first,
+            thumb = encoded?.second
+        )
+    }.getOrNull()
+}
+
+private fun encodeImageFile(file: java.io.File, includeBase64: Boolean): Pair<String?, ImageBitmap>? {
+    return runCatching {
+        val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return null
         val maxDim = 1024
         val scale = minOf(maxDim.toFloat() / raw.width, maxDim.toFloat() / raw.height, 1f)
         val scaled = if (scale < 1f) {
@@ -1770,11 +2375,18 @@ private fun encodeImageUri(context: android.content.Context, uri: Uri): Pair<Str
         } else {
             raw
         }
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        val b64 = if (includeBase64) encodeScaledBitmapToBase64(scaled) else null
         b64 to scaled.asImageBitmap()
     }.getOrNull()
 }
+
+private fun encodeScaledBitmapToBase64(scaled: Bitmap): String {
+    val out = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+    return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+}
+
+internal fun encodeImageFileToBase64(file: java.io.File): String? =
+    encodeImageFile(file, includeBase64 = true)?.first
 
 

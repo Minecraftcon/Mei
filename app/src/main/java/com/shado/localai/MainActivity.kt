@@ -18,6 +18,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shado.localai.ui.ChatScreen
 import com.shado.localai.ui.ChatViewModel
 import com.shado.localai.ui.SandboxSetupScreen
+import com.shado.localai.ui.UiStyle
 import com.shado.localai.ui.theme.LocalAITheme
 
 class MainActivity : ComponentActivity() {
@@ -29,8 +30,8 @@ class MainActivity : ComponentActivity() {
         )
         requestStorageAccessIfNeeded()
         setContent {
-            LocalAITheme {
-                val vm: ChatViewModel = viewModel()
+            val vm: ChatViewModel = viewModel()
+            LocalAITheme(useGeminiStyle = vm.uiStyle == UiStyle.GEMINI) {
                 if (vm.showSandboxSetup) {
                     SandboxSetupScreen(
                         initialNetworking = vm.sandboxNetworking,

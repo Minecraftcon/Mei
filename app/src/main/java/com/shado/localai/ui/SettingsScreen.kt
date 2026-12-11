@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,6 +33,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -58,6 +64,7 @@ import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RefreshCw
+import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Volume2
 import com.shado.localai.data.ApiConfig
@@ -74,7 +81,9 @@ private enum class SettingsPage {
     WEB_SEARCH,
     WEB_SEARCH_KEYS,
     NEURAL_VOICE,
-    TEXT_TO_SPEECH
+    TEXT_TO_SPEECH,
+    APPEARANCES,
+    STYLES
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,6 +105,8 @@ fun SettingsScreen(
             SettingsPage.MAIN -> onBack()
             SettingsPage.API_MANAGEMENT -> page = SettingsPage.MAIN
             SettingsPage.SERVICES -> page = SettingsPage.MAIN
+            SettingsPage.APPEARANCES -> page = SettingsPage.MAIN
+            SettingsPage.STYLES -> page = SettingsPage.APPEARANCES
             SettingsPage.WEB_SEARCH,
             SettingsPage.NEURAL_VOICE,
             SettingsPage.TEXT_TO_SPEECH -> page = SettingsPage.SERVICES
@@ -142,6 +153,8 @@ fun SettingsScreen(
                             SettingsPage.WEB_SEARCH_KEYS -> "Keys"
                             SettingsPage.NEURAL_VOICE -> "Neural Voice"
                             SettingsPage.TEXT_TO_SPEECH -> "Text To Speech"
+                            SettingsPage.APPEARANCES -> "Appearances"
+                            SettingsPage.STYLES -> "Styles"
                         },
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -169,6 +182,8 @@ fun SettingsScreen(
                         targetState.first in setOf(SettingsPage.WEB_SEARCH, SettingsPage.NEURAL_VOICE, SettingsPage.TEXT_TO_SPEECH) -> true
                     targetState.first == SettingsPage.WEB_SEARCH && initialState.first == SettingsPage.WEB_SEARCH_KEYS -> false
                     initialState.first == SettingsPage.WEB_SEARCH && targetState.first == SettingsPage.WEB_SEARCH_KEYS -> true
+                    targetState.first == SettingsPage.APPEARANCES && initialState.first == SettingsPage.STYLES -> false
+                    initialState.first == SettingsPage.APPEARANCES && targetState.first == SettingsPage.STYLES -> true
                     targetState.first == SettingsPage.API_EDITOR -> true
                     initialState.first == SettingsPage.API_EDITOR -> false
                     targetState.second != null && initialState.second == null -> true
@@ -210,6 +225,56 @@ fun SettingsScreen(
                         subtitle = if (activeSearchName != null) "Web Search: $activeSearchName" else "Voice, TTS & Web Search",
                         onClick = { page = SettingsPage.SERVICES }
                     )
+                    SettingsRow(
+                        icon = Lucide.Sparkles,
+                        title = "Appearances",
+                        subtitle = "Style: ${viewModel.uiStyle.displayName}",
+                        onClick = { page = SettingsPage.APPEARANCES }
+                    )
+                }
+
+                SettingsPage.APPEARANCES -> {
+                    SettingsRow(
+                        icon = Lucide.Sparkles,
+                        title = "Styles",
+                        subtitle = viewModel.uiStyle.displayName,
+                        onClick = { page = SettingsPage.STYLES }
+                    )
+                }
+
+                SettingsPage.STYLES -> {
+                    UiStyle.entries.forEach { style ->
+                        val isSelected = viewModel.uiStyle == style
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.setUiStyleMode(style) }
+                                .padding(vertical = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = style.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (isSelected) Color(0xFFA8C7FA) else Color(0xFFE3E3E3)
+                                )
+                                Text(
+                                    text = style.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF8E918F)
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    Lucide.Check,
+                                    contentDescription = "Selected",
+                                    tint = Color(0xFFA8C7FA),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 SettingsPage.API_MANAGEMENT -> {
@@ -453,7 +518,7 @@ fun SettingsScreen(
                     SettingsRow(
                         icon = Lucide.Volume2,
                         title = "Text To Speech",
-                        subtitle = "Coming soon",
+                        subtitle = "Android System TTS",
                         onClick = { page = SettingsPage.TEXT_TO_SPEECH }
                     )
                     SettingsRow(
@@ -576,12 +641,98 @@ fun SettingsScreen(
                 }
 
                 SettingsPage.TEXT_TO_SPEECH -> {
-                    Text(
-                        text = "Text To Speech service configuration will appear here.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF8E918F),
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
+                    val tts = viewModel.ttsManager
+                    val isTesting = tts.speakingMessageId == -99L
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.setTtsAutoSpeakEnabled(!viewModel.ttsAutoSpeak) }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Auto-play replies",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFE3E3E3)
+                                )
+                                Text(
+                                    text = "Automatically speak new replies (manual play always works)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF8E918F)
+                                )
+                            }
+                            Switch(
+                                checked = viewModel.ttsAutoSpeak,
+                                onCheckedChange = { viewModel.setTtsAutoSpeakEnabled(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFFA8C7FA),
+                                    checkedTrackColor = Color(0xFF1B3A6B),
+                                    uncheckedThumbColor = Color(0xFF8E918F),
+                                    uncheckedTrackColor = Color(0xFF232426)
+                                )
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Speech Rate", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                Text(String.format("%.2fx", viewModel.ttsRate), style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8C7FA))
+                            }
+                            Slider(
+                                value = viewModel.ttsRate,
+                                onValueChange = { viewModel.setTtsRateValue(it) },
+                                valueRange = 0.5f..2.0f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFFA8C7FA),
+                                    activeTrackColor = Color(0xFFA8C7FA),
+                                    inactiveTrackColor = Color(0xFF232426)
+                                )
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Pitch", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                Text(String.format("%.2fx", viewModel.ttsPitch), style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8C7FA))
+                            }
+                            Slider(
+                                value = viewModel.ttsPitch,
+                                onValueChange = { viewModel.setTtsPitchValue(it) },
+                                valueRange = 0.5f..1.5f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFFA8C7FA),
+                                    activeTrackColor = Color(0xFFA8C7FA),
+                                    inactiveTrackColor = Color(0xFF232426)
+                                )
+                            )
+                        }
+
+                        TextButton(
+                            onClick = {
+                                if (isTesting) viewModel.stopSpeaking()
+                                else viewModel.speakMessage(-99L, "Hello, Android system text to speech is working.")
+                            },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text(
+                                text = if (isTesting) "Stop Test" else "Test System TTS",
+                                color = Color(0xFFA8C7FA)
+                            )
+                        }
+                    }
                 }
             }
             }

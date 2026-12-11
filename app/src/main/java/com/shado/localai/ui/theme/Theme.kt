@@ -47,11 +47,12 @@ private val MonoTypography = Typography(
 
 @Composable
 fun LocalAITheme(
+    useGeminiStyle: Boolean = false,
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
         colorScheme = DarkColorScheme,
-        typography = MonoTypography,
+        typography = if (useGeminiStyle) DefaultTypography else MonoTypography,
         content = content
     )
 }

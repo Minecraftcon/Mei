@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger
 data class ToolCallRequest(
     val callId: String,
     val name: String,
-    val argumentsJson: String
+    val argumentsJson: String,
+    val thoughtSignature: String? = null
 )
 
 data class ToolExecutionResult(

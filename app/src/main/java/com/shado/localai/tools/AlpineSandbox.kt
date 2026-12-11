@@ -3,14 +3,18 @@ package com.shado.localai.tools
 import android.content.Context
 import android.os.Environment
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 object AlpineSandbox {
-    private const val ASSET_ROOTFS = "alpine-minirootfs-aarch64.tgz"
+    private const val ALPINE_RELEASES_BASE = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/"
 
     data class SandboxTestResult(
         val success: Boolean,
         val networkOk: Boolean?,
         val storageOk: Boolean?,
+        val utilitiesOk: Boolean? = null,
+        val pythonOk: Boolean? = null,
         val logs: String
     )
 
@@ -48,7 +52,8 @@ object AlpineSandbox {
     fun ensureInstalled(
         context: Context,
         enableNetworking: Boolean = true,
-        onStatus: ((String) -> Unit)? = null
+        onArchiveName: ((String) -> Unit)? = null,
+        onStatus: ((String, Float?) -> Unit)? = null
     ): Result<Unit> {
         ensureInit(context)
         if (isInstalled(context)) {
@@ -57,13 +62,71 @@ object AlpineSandbox {
         }
         return runCatching {
             val appCtx = context.applicationContext
-            onStatus?.invoke("extracting rootfs...")
-            val tmpTar = File(appCtx.cacheDir, ASSET_ROOTFS)
-            appCtx.assets.open(ASSET_ROOTFS).use { input ->
-                tmpTar.outputStream().use { output ->
-                    input.copyTo(output)
-                }
+            onStatus?.invoke("checking latest alpine release...", null)
+
+            val yamlConn = (URL("${ALPINE_RELEASES_BASE}latest-releases.yaml").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                setRequestProperty("User-Agent", "LocalAI/1.0")
             }
+            val yaml = try {
+                if (yamlConn.responseCode !in 200..299) {
+                    throw IllegalStateException("Failed to fetch release index: HTTP ${yamlConn.responseCode}")
+                }
+                yamlConn.inputStream.bufferedReader().readText()
+            } finally {
+                yamlConn.disconnect()
+            }
+
+            val fileMatch = Regex("""file:\s*(alpine-minirootfs-[^\s]+-aarch64\.tar\.gz)""").find(yaml)
+                ?: throw IllegalStateException("Could not find aarch64 minirootfs in latest-releases.yaml")
+            val fileName = fileMatch.groupValues[1]
+            onArchiveName?.invoke(fileName)
+            val yamlSize = Regex("""file:\s*${Regex.escape(fileName)}[\s\S]*?size:\s*(\d+)""")
+                .find(yaml)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+
+            val tmpTar = File(appCtx.cacheDir, fileName)
+            val dlConn = (URL("$ALPINE_RELEASES_BASE$fileName").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 60_000
+                setRequestProperty("User-Agent", "LocalAI/1.0")
+            }
+            try {
+                if (dlConn.responseCode !in 200..299) {
+                    throw IllegalStateException("Download failed: HTTP ${dlConn.responseCode}")
+                }
+                val totalBytes = dlConn.contentLengthLong.takeIf { it > 0 } ?: yamlSize
+                val buf = ByteArray(16 * 1024)
+                var downloaded = 0L
+                var lastReportMs = 0L
+                dlConn.inputStream.use { input ->
+                    tmpTar.outputStream().use { output ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 80L) {
+                                lastReportMs = now
+                                val pct = if (totalBytes > 0) (downloaded.toFloat() / totalBytes).coerceIn(0f, 1f) else null
+                                val dlMb = String.format("%.1f", downloaded / (1024f * 1024f))
+                                val label = if (totalBytes > 0) {
+                                    val totMb = String.format("%.1f", totalBytes / (1024f * 1024f))
+                                    "$fileName ($dlMb / $totMb MB)"
+                                } else {
+                                    "$fileName ($dlMb MB)"
+                                }
+                                onStatus?.invoke(label, pct)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                dlConn.disconnect()
+            }
+
+            onStatus?.invoke("extracting rootfs...", null)
             if (alpineRootDir.exists()) {
                 alpineRootDir.deleteRecursively()
             }
@@ -80,7 +143,7 @@ object AlpineSandbox {
             }
 
             ensureRuntimeFiles(enableNetworking)
-            File(alpineRootDir, ".installed").writeText("alpine-3.25.0-aarch64\n")
+            File(alpineRootDir, ".installed").writeText("$fileName\n")
         }
     }
 
@@ -115,6 +178,15 @@ object AlpineSandbox {
 
     fun artifactDirForId(conversationId: Long): File =
         File(alpineRootDir.parentFile ?: ToolDaemon.homeDir.parentFile!!, "Artifact/$conversationId").apply { mkdirs() }
+
+    fun resolveArtifactFile(context: Context, conversationId: Long, rawPath: String): File {
+        val p = rawPath.trim()
+        return if (p.startsWith("/artifacts/")) {
+            File(artifactDir(context, conversationId), p.removePrefix("/artifacts/"))
+        } else {
+            File(p)
+        }
+    }
 
     fun resolveSandboxPath(rawPath: String?, mountAndroidDirs: Boolean, conversationId: Long = 0L): File {
         val p = rawPath?.trim().orEmpty()
@@ -180,7 +252,7 @@ object AlpineSandbox {
         }.joinToString(" ")
 
         val safeWork = guestWorkDir.trim().ifBlank { "/root" }
-        val innerScript = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=xterm-256color; $rawCommand"
+        val innerScript = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=xterm-256color PIP_BREAK_SYSTEM_PACKAGES=1; $rawCommand"
         return buildString {
             append("export LD_LIBRARY_PATH=${shQuote("$nativeLibDir:/system/lib64:/apex/com.android.runtime/lib64")} ")
             append("PROOT_TMP_DIR=${shQuote(tmpDir.absolutePath)} ")
@@ -214,32 +286,176 @@ object AlpineSandbox {
         return code to out
     }
 
+    fun runStreamingCommand(
+        context: Context,
+        rawCommand: String,
+        mountAndroidDirs: Boolean,
+        enableNetworking: Boolean,
+        onLine: (String) -> Unit
+    ): Int {
+        ensureInit(context)
+        val wrapped = wrapCommand(
+            rawCommand = rawCommand,
+            guestWorkDir = "/root",
+            mountAndroidDirs = mountAndroidDirs,
+            enableNetworking = enableNetworking
+        )
+        val proc = ProcessBuilder("/system/bin/sh", "-c", wrapped)
+            .directory(ToolDaemon.homeDir.apply { mkdirs() })
+            .redirectErrorStream(true)
+            .start()
+        val reader = proc.inputStream.bufferedReader()
+        val sb = StringBuilder()
+        while (true) {
+            val ch = reader.read()
+            if (ch == -1) break
+            if (ch == '\n'.code || ch == '\r'.code) {
+                val line = sb.toString().trim()
+                sb.setLength(0)
+                if (line.isNotEmpty()) onLine(line)
+            } else {
+                sb.append(ch.toChar())
+            }
+        }
+        val tail = sb.toString().trim()
+        if (tail.isNotEmpty()) onLine(tail)
+        return proc.waitFor()
+    }
+
     fun runSelfTest(
         context: Context,
         enableNetworking: Boolean,
         mountAndroidDirs: Boolean,
-        onStep: (String) -> Unit
+        installUtilities: Boolean = false,
+        installPython: Boolean = false,
+        onArchiveName: (String) -> Unit = {},
+        onStage: (String) -> Unit = {},
+        onProgress: (Float?) -> Unit = {},
+        onStepLine: (String, String) -> Unit = { _, _ -> }
     ): SandboxTestResult {
         val logBuf = StringBuilder()
         fun log(msg: String) {
             logBuf.appendLine(msg)
         }
 
-        val installRes = ensureInstalled(context, enableNetworking) { msg ->
-            onStep(msg)
-            log(msg)
+        var lastLoggedMsg = ""
+        onStage("Fetching")
+        val installRes = ensureInstalled(
+            context = context,
+            enableNetworking = true,
+            onArchiveName = onArchiveName
+        ) { msg, progress ->
+            onProgress(progress)
+            when {
+                msg.startsWith("extracting") -> onStage("Extracting")
+                msg.contains("MB)") -> {
+                    onStage("Downloading")
+                    val parts = msg.split(" (", limit = 2)
+                    if (parts.size == 2) {
+                        onArchiveName(parts[0])
+                        onStepLine("download_size", "(${parts[1]}")
+                    }
+                }
+            }
+            if (!msg.contains("MB)") || lastLoggedMsg != "downloading") {
+                log(msg)
+                lastLoggedMsg = if (msg.contains("MB)")) "downloading" else msg
+            }
         }
         if (installRes.isFailure) {
-            val err = installRes.exceptionOrNull()?.stackTraceToString() ?: "Unknown extraction error"
-            log("Extraction failed:\n$err")
+            val err = installRes.exceptionOrNull()?.stackTraceToString() ?: "Unknown setup error"
+            log("Setup failed:\n$err")
             return SandboxTestResult(success = false, networkOk = null, storageOk = null, logs = logBuf.toString().trim())
         }
+        onProgress(1f)
 
-        onStep("setting up network...")
+        if (installUtilities || installPython) {
+            onStage("Updating")
+            onProgress(null)
+            ensureRuntimeFiles(enableNetworking = true)
+            runCatching {
+                runStreamingCommand(
+                    context,
+                    "apk update --progress",
+                    mountAndroidDirs = false,
+                    enableNetworking = true
+                ) { line ->
+                    onStepLine("updating", line)
+                    log("[updating] $line")
+                }
+            }.onFailure {
+                val err = it.message ?: "apk update failed"
+                onStepLine("updating", err)
+                log("[updating] $err")
+            }
+        }
+
+        var utilitiesOk: Boolean? = null
+        if (installUtilities) {
+            onStage("Downloading Utilities")
+            onProgress(null)
+            ensureRuntimeFiles(enableNetworking = true)
+            val uCode = runCatching {
+                runStreamingCommand(
+                    context,
+                    "apk add --progress --no-cache bash curl wget git jq file coreutils grep sed unzip ca-certificates",
+                    mountAndroidDirs = false,
+                    enableNetworking = true
+                ) { line ->
+                    onStepLine("utilities", line)
+                    log("[utilities] $line")
+                }
+            }.getOrElse {
+                val err = it.message ?: "utilities install failed"
+                onStepLine("utilities", err)
+                log("[utilities] $err")
+                -1
+            }
+            val (uCheck, uOut) = runCatching {
+                runDirectCommand(context, "curl --version >/dev/null 2>&1 && git --version >/dev/null 2>&1 && echo UTIL_OK", false, true)
+            }.getOrElse { -1 to "" }
+            utilitiesOk = uCode == 0 && uCheck == 0 && uOut.contains("UTIL_OK")
+            log("Utilities check: ${if (utilitiesOk == true) "OK" else "BAD"}")
+        }
+
+        var pythonOk: Boolean? = null
+        if (installPython) {
+            onStage("Downloading Python")
+            onProgress(null)
+            ensureRuntimeFiles(enableNetworking = true)
+            val pCode = runCatching {
+                runStreamingCommand(
+                    context,
+                    "apk add --progress --no-cache python3 py3-pip py3-numpy py3-pillow py3-matplotlib && rm -f /usr/lib/python*/EXTERNALLY-MANAGED",
+                    mountAndroidDirs = false,
+                    enableNetworking = true
+                ) { line ->
+                    onStepLine("python", line)
+                    log("[python] $line")
+                }
+            }.getOrElse {
+                val err = it.message ?: "python install failed"
+                onStepLine("python", err)
+                log("[python] $err")
+                -1
+            }
+            val (pCheck, pOut) = runCatching {
+                runDirectCommand(
+                    context,
+                    "python3 -c 'import numpy, PIL, matplotlib; print(\"PY_OK\")' >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1 && ! ls /usr/lib/python*/EXTERNALLY-MANAGED >/dev/null 2>&1 && echo PY_OK",
+                    false,
+                    true
+                )
+            }.getOrElse { -1 to "" }
+            pythonOk = pCode == 0 && pCheck == 0 && pOut.contains("PY_OK")
+            log("Python check: ${if (pythonOk == true) "OK" else "BAD"}")
+        }
+
+        onStage("Setting up")
+        onProgress(null)
         ensureRuntimeFiles(enableNetworking)
         log("Network mode: ${if (enableNetworking) "enabled (DNS 1.1.1.1, 8.8.8.8)" else "disabled"}")
 
-        onStep("setting up storage...")
         if (mountAndroidDirs) {
             for ((hostDir, guestPath) in androidMountPoints()) {
                 if (hostDir.exists()) {
@@ -251,7 +467,7 @@ object AlpineSandbox {
             log("Storage access: isolated")
         }
 
-        onStep("testing...")
+        onStage("Testing")
         val (shellCode, shellOut) = runCatching {
             runDirectCommand(context, "uname -m && echo SHELL_OK", mountAndroidDirs, enableNetworking)
         }.getOrElse {
@@ -263,6 +479,8 @@ object AlpineSandbox {
                 success = false,
                 networkOk = if (enableNetworking) false else null,
                 storageOk = if (mountAndroidDirs) false else null,
+                utilitiesOk = utilitiesOk,
+                pythonOk = pythonOk,
                 logs = logBuf.toString().trim()
             )
         }
@@ -303,6 +521,8 @@ object AlpineSandbox {
             success = true,
             networkOk = networkOk,
             storageOk = storageOk,
+            utilitiesOk = utilitiesOk,
+            pythonOk = pythonOk,
             logs = logBuf.toString().trim()
         )
     }
