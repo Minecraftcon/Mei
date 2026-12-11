@@ -202,6 +202,13 @@ object AlpineSandbox {
             val rel = p.removePrefix("/root/home").trimStart('/')
             return if (rel.isEmpty()) ToolDaemon.homeDir else File(ToolDaemon.homeDir, rel)
         }
+        // Tool outputs and the artifact editor may hand back real host paths. Treat those as
+        // host paths instead of re-rooting them inside the Alpine tree (which silently wrote
+        // to a bogus files/alpine/data/... location).
+        val hostFilesDir = ToolDaemon.homeDir.parentFile?.absolutePath
+        if (hostFilesDir != null && (p == hostFilesDir || p.startsWith("$hostFilesDir/"))) {
+            return File(p)
+        }
         if (mountAndroidDirs) {
             for ((hostDir, guestPath) in androidMountPoints()) {
                 if (p == guestPath || p.startsWith("$guestPath/")) {
@@ -214,6 +221,29 @@ object AlpineSandbox {
             File(alpineRootDir, p.removePrefix("/"))
         } else {
             File(alpineHome, p)
+        }
+    }
+
+    /** Converts a real host file back to the path the sandbox/model should use. */
+    fun toGuestPath(file: File, conversationId: Long = 0L): String {
+        val p = file.absolutePath
+        if (conversationId > 0L) {
+            val art = artifactDirForId(conversationId).absolutePath
+            when {
+                p == art -> return "/artifacts"
+                p.startsWith("$art/") -> return "/artifacts/" + p.removePrefix("$art/")
+            }
+        }
+        val home = ToolDaemon.homeDir.absolutePath
+        when {
+            p == home -> return "/root/home"
+            p.startsWith("$home/") -> return "/root/home/" + p.removePrefix("$home/")
+        }
+        val root = alpineRootDir.absolutePath
+        return when {
+            p == root -> "/"
+            p.startsWith("$root/") -> "/" + p.removePrefix("$root/")
+            else -> p
         }
     }
 

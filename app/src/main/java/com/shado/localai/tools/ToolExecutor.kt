@@ -125,9 +125,10 @@ class ToolExecutor(context: Context) {
     ): ToolExecutionResult {
         val rawPath = args.optString("path").ifBlank { args.optString("filename") }
         val file = resolvePath(rawPath, enableSandbox, mountAndroidDirs, conversationId)
+        val displayPath = if (enableSandbox) AlpineSandbox.toGuestPath(file, conversationId) else file.absolutePath
         if (!file.exists() || !file.isFile) {
             return ToolExecutionResult(
-                outputText = "{\"error\":\"File not found: ${file.absolutePath}\"}",
+                outputText = "{\"error\":\"File not found: $displayPath\"}",
                 uiLabel = "Read failed: ${file.name}"
             )
         }
@@ -137,8 +138,9 @@ class ToolExecutor(context: Context) {
             val b64 = encodeImageFile(file)
             return if (b64 != null) {
                 ToolExecutionResult(
-                    outputText = "{\"path\":\"${file.absolutePath}\",\"type\":\"image\",\"note\":\"Image attached for visual inspection\"}",
+                    outputText = "{\"path\":\"$displayPath\",\"type\":\"image\",\"note\":\"Image attached for visual inspection\"}",
                     uiLabel = "Read ${file.name}",
+                    uiDetail = displayPath,
                     imageBase64 = b64
                 )
             } else {
@@ -165,7 +167,7 @@ class ToolExecutor(context: Context) {
             }
         }
         val resultJson = JSONObject().apply {
-            put("path", file.absolutePath)
+            put("path", displayPath)
             put("total_lines", lines.size)
             put("start_line", startLine)
             put("end_line", toIdx)
@@ -175,7 +177,7 @@ class ToolExecutor(context: Context) {
         return ToolExecutionResult(
             outputText = resultJson,
             uiLabel = "Read ${file.name}",
-            uiDetail = file.absolutePath,
+            uiDetail = displayPath,
             uiOutput = slice.take(2000)
         )
     }
@@ -191,6 +193,7 @@ class ToolExecutor(context: Context) {
             return ToolExecutionResult("{\"error\":\"Missing path\"}", "Write failed")
         }
         val file = resolvePath(rawPath, enableSandbox, mountAndroidDirs, conversationId)
+        val displayPath = if (enableSandbox) AlpineSandbox.toGuestPath(file, conversationId) else file.absolutePath
         val content = args.optString("content")
         val append = args.optBoolean("append", false)
         return runCatching {
@@ -199,11 +202,11 @@ class ToolExecutor(context: Context) {
             ToolExecutionResult(
                 outputText = JSONObject().apply {
                     put("ok", true)
-                    put("path", file.absolutePath)
+                    put("path", displayPath)
                     put("bytes", content.toByteArray().size)
                 }.toString(),
                 uiLabel = "Wrote ${file.name}",
-                uiDetail = file.absolutePath,
+                uiDetail = displayPath,
                 uiOutput = content.take(2000)
             )
         }.getOrElse {

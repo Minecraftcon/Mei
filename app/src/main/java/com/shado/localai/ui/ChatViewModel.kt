@@ -507,7 +507,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             appendLine("Running on Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). Standard Markdown is supported (plus <u>, <sup>, <sub>, <br> if needed). Display images with ![description](url_or_path).")
             if (useTools) {
                 if (sandboxOn) {
-                    appendLine("Sandbox ON: Alpine Linux (proot, aarch64), uid=0, cwd /root (~). Paths: /root/home (workspace -> ${ToolDaemon.homeDir.absolutePath}), /artifacts (conversation artifacts -> ${convArtifactDir.absolutePath}).")
+                    appendLine("Sandbox ON: Alpine Linux (proot, aarch64), uid=0, cwd /root (~). Paths: /root/home (workspace), /artifacts (conversation artifacts). Use these guest paths in every tool call and command; never use host paths like /data/user/0/... .")
                     if (mountOn) {
                         appendLine("Android storage mounts: /storage/emulated/0 (also /sdcard, /mnt/sdcard), /mnt/downloads, /mnt/pictures.")
                     } else {
@@ -890,6 +890,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val sandboxOn = model.supportsTools && enableSandbox
                 val mountOn = sandboxOn && mountAndroidDirs
                 val convArtifactDir = AlpineSandbox.artifactDir(getApplication(), conversationId)
+                val targetFileForEdit = java.io.File(filePath)
+                val targetFilePath = if (sandboxOn) {
+                    AlpineSandbox.toGuestPath(targetFileForEdit, conversationId)
+                } else {
+                    filePath
+                }
+                fun targetSignature(): String = runCatching {
+                    "${targetFileForEdit.lastModified()}_${targetFileForEdit.length()}"
+                }.getOrDefault("")
+                val initialTargetSig = targetSignature()
+                var attemptedTargetRetry = false
+                var ranFileWriteAttempt = false
                 val wsProvider = activeWebSearchProvider
                 val wsKey = wsProvider?.let { webSearchKeys[it].orEmpty() }.orEmpty()
                 val wsReady = model.supportsTools && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
@@ -912,7 +924,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             artifactEditHistory.add(ApiMessage(msg.role, expanded + toolNote))
                         }
                     }
-                    val targetFile = java.io.File(filePath)
+                    val targetFile = targetFileForEdit
                     val snapshot = withContext(Dispatchers.IO) {
                         buildString {
                             val artFiles = convArtifactDir.listFiles()?.map { it.name }?.take(12).orEmpty()
@@ -941,9 +953,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val sys = buildString {
                         appendLine("You are editing a single local artifact in an isolated, destroyable copy of this chat session.")
-                        appendLine("Target artifact: displayPath=$displayPath, hostPath=$filePath")
+                        appendLine("Target artifact: displayPath=$displayPath, path=$targetFilePath")
+                        appendLine("This target file is the ONLY file you may modify for this request. Use exactly this path in write_file/read_file and inside run_command.")
                         if (sandboxOn) {
-                            appendLine("Sandbox ON (Alpine proot): /artifacts -> ${convArtifactDir.absolutePath}, /root/home -> ${ToolDaemon.homeDir.absolutePath}.")
+                            appendLine("Sandbox ON (Alpine proot). Always use these guest paths: /artifacts for conversation artifacts, /root/home for the workspace. Never use host paths like /data/user/0/... in tool calls or commands.")
                         } else {
                             appendLine("Host shell (/system/bin/sh): Artifacts=${convArtifactDir.absolutePath}, Home=${ToolDaemon.homeDir.absolutePath}.")
                         }
@@ -956,7 +969,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         appendLine("  * Highlight on page P box (x=x1..x2, y=y1..y2): Normalized bounding box of the region the user highlighted to target or emphasize.")
                         appendLine("  * Pen stroke / Text note: Freehand markup or text note placed by the user at that location.")
                         appendLine("- [User comments on the document:]: Numbered comments attached to selected text. Apply every comment to its quoted selection in one combined revision.")
-                        append("Apply the requested edit directly in a single tool call (write_file for text/code/csv, or one run_command python script for pdf/xlsx/charts). Skip exploratory ls/read_file calls. Reply briefly when done.")
+                        append("Apply the requested edit directly to path=$targetFilePath in a single tool call (write_file for text/code/csv, or one run_command python script for pdf/xlsx/charts). Skip exploratory ls/read_file calls. Reply briefly when done.")
                     }
                     artifactEditHistory.add(ApiMessage(role = "system", content = sys))
                 }
@@ -987,11 +1000,29 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val contentStr = roundText.toString()
                     if (toolCalls.isEmpty()) {
                         artifactEditHistory.add(ApiMessage(role = "assistant", content = contentStr))
-                        artifactEditStatus = "Updated"
+                        val targetChanged = targetSignature() != initialTargetSig
+                        if (ranFileWriteAttempt && !targetChanged && !attemptedTargetRetry) {
+                            attemptedTargetRetry = true
+                            artifactEditHistory.add(
+                                ApiMessage(
+                                    role = "system",
+                                    content = "Your previous tool call did not modify the target artifact. The target is $targetFilePath. Re-apply the requested edit now using exactly that path with write_file (or run_command for binary files), and do not touch any other file."
+                                )
+                            )
+                            continue
+                        }
+                        artifactEditStatus = when {
+                            targetChanged -> "Updated"
+                            ranFileWriteAttempt -> "Target unchanged"
+                            else -> "No changes"
+                        }
                         break
                     }
                     artifactEditHistory.add(ApiMessage(role = "assistant", content = contentStr, toolCalls = toolCalls))
                     for (call in toolCalls) {
+                        if (call.name == "write_file" || call.name == "run_command") {
+                            ranFileWriteAttempt = true
+                        }
                         withContext(Dispatchers.Main) {
                             artifactEditStatus = "Running ${call.name}..."
                         }
