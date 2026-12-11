@@ -58,7 +58,7 @@ object AlpineSandbox {
         ensureInit(context)
         if (isInstalled(context)) {
             ensureRuntimeFiles(enableNetworking)
-            ensureAndroidFontsInstalled()
+            ensureAndroidFontsInstalled(onStatus)
             return Result.success(Unit)
         }
         return runCatching {
@@ -144,7 +144,7 @@ object AlpineSandbox {
             }
 
             ensureRuntimeFiles(enableNetworking)
-            ensureAndroidFontsInstalled()
+            ensureAndroidFontsInstalled(onStatus)
             File(alpineRootDir, ".installed").writeText("$fileName\n")
         }
     }
@@ -171,7 +171,7 @@ object AlpineSandbox {
      * guest, which fontconfig scans by default. Incremental: a signature marker
      * (file names + sizes) makes repeat startups a no-op unless fonts change.
      */
-    fun ensureAndroidFontsInstalled() {
+    fun ensureAndroidFontsInstalled(onStatus: ((String, Float?) -> Unit)? = null) {
         runCatching {
             val sourceDirs = listOf(
                 "/system/fonts",
@@ -224,6 +224,7 @@ object AlpineSandbox {
             val marker = File(destDir, ".copied-from-android-v1")
             if (marker.exists() && runCatching { marker.readText().trim() }.getOrNull() == signature) return
 
+            onStatus?.invoke("Copy: System fonts...", null)
             for (f in selected) {
                 val dest = File(destDir, f.name)
                 if (dest.length() != f.length()) {
@@ -449,6 +450,7 @@ object AlpineSandbox {
         ) { msg, progress ->
             onProgress(progress)
             when {
+                msg.startsWith("Copy: System fonts") -> onStage("Copy: System fonts")
                 msg.startsWith("extracting") -> onStage("Extracting")
                 msg.contains("MB)") -> {
                     onStage("Downloading")
