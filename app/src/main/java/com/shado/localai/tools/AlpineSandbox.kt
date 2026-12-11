@@ -58,6 +58,7 @@ object AlpineSandbox {
         ensureInit(context)
         if (isInstalled(context)) {
             ensureRuntimeFiles(enableNetworking)
+            ensureAndroidFontsInstalled()
             return Result.success(Unit)
         }
         return runCatching {
@@ -143,6 +144,7 @@ object AlpineSandbox {
             }
 
             ensureRuntimeFiles(enableNetworking)
+            ensureAndroidFontsInstalled()
             File(alpineRootDir, ".installed").writeText("$fileName\n")
         }
     }
@@ -159,6 +161,76 @@ object AlpineSandbox {
         } else {
             resolvConfFile.writeText("")
             etcResolv.writeText("")
+        }
+    }
+
+    /**
+     * Copies the device's system fonts into the sandbox on startup so document
+     * generation (reportlab/PIL/weasyprint/matplotlib) never has to hunt for or
+     * download fonts. Copied files land in /usr/share/fonts/android inside the
+     * guest, which fontconfig scans by default. Incremental: a signature marker
+     * (file names + sizes) makes repeat startups a no-op unless fonts change.
+     */
+    fun ensureAndroidFontsInstalled() {
+        runCatching {
+            val sourceDirs = listOf(
+                "/system/fonts",
+                "/product/fonts",
+                "/system/product/fonts",
+                "/odm/fonts"
+            ).map { File(it) }.filter { it.isDirectory }
+            if (sourceDirs.isEmpty()) return
+
+            val byName = LinkedHashMap<String, File>()
+            for (dir in sourceDirs) {
+                for (f in dir.listFiles().orEmpty()) {
+                    if (!f.isFile) continue
+                    val ext = f.extension.lowercase()
+                    if (ext != "ttf" && ext != "otf" && ext != "ttc") continue
+                    byName.putIfAbsent(f.name, f)
+                }
+            }
+            if (byName.isEmpty()) return
+
+            // Prefer core families if we ever hit the cap; largest first within
+            // a tier so broad-coverage faces win over narrow display ones.
+            fun tier(name: String): Int {
+                val n = name.lowercase()
+                return when {
+                    n.startsWith("roboto") || n.startsWith("notosans-") || n.startsWith("notosans.") ||
+                        n.startsWith("notoserif-") || n.startsWith("droidsansmono") ||
+                        n.startsWith("notomono") -> 0
+                    n.startsWith("noto") -> 1
+                    else -> 2
+                }
+            }
+            val sorted = byName.values.sortedWith(
+                compareBy<File> { tier(it.name) }.thenByDescending { it.length() }
+            )
+            val capBytes = 400L * 1024 * 1024
+            var total = 0L
+            val selected = mutableListOf<File>()
+            for (f in sorted) {
+                val len = runCatching { f.length() }.getOrDefault(0L)
+                if (len <= 0L) continue
+                if (total + len > capBytes && selected.isNotEmpty()) break
+                selected.add(f)
+                total += len
+            }
+            if (selected.isEmpty()) return
+
+            val signature = selected.joinToString("\n") { "${it.name}:${it.length()}" }.hashCode().toString()
+            val destDir = File(alpineRootDir, "usr/share/fonts/android").apply { mkdirs() }
+            val marker = File(destDir, ".copied-from-android-v1")
+            if (marker.exists() && runCatching { marker.readText().trim() }.getOrNull() == signature) return
+
+            for (f in selected) {
+                val dest = File(destDir, f.name)
+                if (dest.length() != f.length()) {
+                    runCatching { f.copyTo(dest, overwrite = true) }
+                }
+            }
+            runCatching { marker.writeText(signature) }
         }
     }
 
@@ -428,7 +500,7 @@ object AlpineSandbox {
             val uCode = runCatching {
                 runStreamingCommand(
                     context,
-                    "apk add --progress --no-cache bash curl wget git jq file coreutils grep sed unzip ca-certificates",
+                    "apk add --progress --no-cache bash curl wget git jq file coreutils grep sed unzip ca-certificates fontconfig",
                     mountAndroidDirs = false,
                     enableNetworking = true
                 ) { line ->

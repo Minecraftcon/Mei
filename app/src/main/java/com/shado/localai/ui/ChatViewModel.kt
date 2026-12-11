@@ -536,6 +536,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         appendLine("Android storage is NOT mounted (Mount Android Dirs is OFF).")
                     }
                     appendLine("If a package is missing, prefer apk add over pip3 install, and never kill apk add or pip install early.")
+                    appendLine("Fonts are PREINSTALLED: Android system fonts are auto-copied to /usr/share/fonts/android and fontconfig is available (run fc-list to see families). For reportlab/PIL/fpdf, register a TTF from there (e.g. /usr/share/fonts/android/Roboto-Regular.ttf or NotoSans) — never search for or download fonts. ReportLab built-ins (Helvetica/Times/Courier) also work without files.")
                 } else {
                     appendLine("Host paths (/system/bin/sh): Home=${ToolDaemon.homeDir.absolutePath}, Artifacts=${convArtifactDir.absolutePath}, Storage=${Environment.getExternalStorageDirectory().absolutePath}.")
                 }
