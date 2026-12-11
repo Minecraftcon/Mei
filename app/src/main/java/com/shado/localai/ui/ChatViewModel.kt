@@ -165,6 +165,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         finishedTaskOutputs = emptyList()
     }
 
+    /** Live formatted output per running task, for the inline task panel. */
+    var runningTaskOutputs by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    /** Whether the inline 4-line task output panel above the input is open. */
+    var taskPanelExpanded by mutableStateOf(false)
+
     fun setSandboxEnabled(enabled: Boolean) {
         enableSandbox = enabled
         storage.setBoolPref("enable_sandbox", enabled)
@@ -314,21 +321,29 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching {
                     val ids = toolExecutor.activeTaskIdsSnapshot()
                     runningTaskIds = ids
+                    val liveOutputs = runningTaskOutputs.toMutableMap()
                     for (id in ids) {
                         val jsonStr = ToolDaemon.inspect(id)
                         val parsed = org.json.JSONObject(jsonStr)
                         val status = parsed.optString("status", "unknown")
+                        val formatted = toolExecutor.formatTtyOutput(parsed.optString("output", "").orEmpty())
                         if (status in terminalStates) {
                             toolExecutor.removeActiveTask(id)
-                            val out = toolExecutor.formatTtyOutput(parsed.optString("output", "").orEmpty())
-                            val entry = FinishedTaskOutput(id = id, output = out.take(6000))
+                            liveOutputs.remove(id)
+                            val entry = FinishedTaskOutput(id = id, output = formatted.take(6000))
                             finishedTaskOutputs = (listOf(entry) + finishedTaskOutputs.filter { it.id != id })
                                 .take(10)
                             runningTaskIds = toolExecutor.activeTaskIdsSnapshot()
+                        } else {
+                            liveOutputs[id] = formatted
                         }
                     }
+                    // Drop outputs for tasks no longer tracked.
+                    val currentIds = toolExecutor.activeTaskIdsSnapshot().toSet()
+                    liveOutputs.keys.retainAll(currentIds)
+                    runningTaskOutputs = liveOutputs
                 }
-                kotlinx.coroutines.delay(2500L)
+                kotlinx.coroutines.delay(if (taskPanelExpanded) 1200L else 2500L)
             }
         }
     }
@@ -600,6 +615,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     appendLine("If a package is missing, prefer apk add over pip3 install, and never kill apk add or pip install early.")
                     appendLine("Fonts are PREINSTALLED: Android system fonts are auto-copied to /usr/share/fonts/android and fontconfig is available (run fc-list to see families). For reportlab/PIL/fpdf, register a TTF from there (e.g. /usr/share/fonts/android/Roboto-Regular.ttf or NotoSans) — never search for or download fonts. ReportLab built-ins (Helvetica/Times/Courier) also work without files.")
+                    appendLine("Python document/data libraries are PREINSTALLED: reportlab, pypdf, python-docx, openpyxl, numpy, Pillow, matplotlib. Do not pip install them; just import and use. (If an import fails in an older sandbox, pip3 install it then.)")
                 } else {
                     appendLine("Host paths (/system/bin/sh): Home=${ToolDaemon.homeDir.absolutePath}, Artifacts=${convArtifactDir.absolutePath}, Storage=${Environment.getExternalStorageDirectory().absolutePath}.")
                 }

@@ -553,6 +553,37 @@ object AlpineSandbox {
             }.getOrElse { -1 to "" }
             pythonOk = pCode == 0 && pCheck == 0 && pOut.contains("PY_OK")
             log("Python check: ${if (pythonOk == true) "OK" else "BAD"}")
+
+            // Document libraries models reach for constantly (PDF/DOCX/XLSX
+            // generation and manipulation). Preinstall so they never burn
+            // turns pip-installing — or failing to — mid-task. Non-fatal:
+            // a pip/network failure here must not fail the whole setup.
+            onStage("Downloading Doc Libraries")
+            onProgress(null)
+            runCatching {
+                runStreamingCommand(
+                    context,
+                    "pip3 install --quiet --no-cache-dir reportlab pypdf python-docx openpyxl",
+                    mountAndroidDirs = false,
+                    enableNetworking = true
+                ) { line ->
+                    onStepLine("python", line)
+                    log("[python] $line")
+                }
+            }.onFailure {
+                val err = it.message ?: "doc libraries install failed"
+                onStepLine("python", err)
+                log("[python] $err (continuing without doc libraries)")
+            }
+            val (dCheck, dOut) = runCatching {
+                runDirectCommand(
+                    context,
+                    "python3 -c 'import reportlab, pypdf, docx, openpyxl; print(\"DOC_OK\")' >/dev/null 2>&1 && echo DOC_OK",
+                    false,
+                    true
+                )
+            }.getOrElse { -1 to "" }
+            log("Doc libs check: ${if (dCheck == 0 && dOut.contains("DOC_OK")) "OK" else "BAD (model can pip install on demand)"}")
         }
 
         onStage("Setting up")

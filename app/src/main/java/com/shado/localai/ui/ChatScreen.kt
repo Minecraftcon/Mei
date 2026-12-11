@@ -176,7 +176,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
     var expandedMessageId by remember { mutableStateOf<Long?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var openArtifact by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
-    var showTaskOutputsDialog by remember { mutableStateOf(false) }
     var menuForConvId by remember { mutableStateOf<Long?>(null) }
     var renamingConv by remember { mutableStateOf<Conversation?>(null) }
     var tutorialStep by remember { mutableStateOf(0) }
@@ -996,6 +995,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 val runningCount = viewModel.runningTaskIds.size
                 val finishedCount = viewModel.finishedTaskOutputs.size
                 if (runningCount > 0 || finishedCount > 0) {
+                    fun togglePanel() {
+                        viewModel.taskPanelExpanded = !viewModel.taskPanelExpanded
+                        // Closing the panel after viewing finished output marks it seen
+                        // (only when finished output was what the panel could show).
+                        if (!viewModel.taskPanelExpanded && runningCount == 0) {
+                            viewModel.clearFinishedTaskOutputs()
+                        }
+                    }
                     Column(modifier = Modifier.padding(start = 10.dp, bottom = 6.dp)) {
                         if (finishedCount > 0) {
                             Text(
@@ -1003,20 +1010,45 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFF81C995),
                                 modifier = Modifier
-                                    .clickable { showTaskOutputsDialog = true }
+                                    .clickable { togglePanel() }
                                     .padding(vertical = 2.dp)
                             )
                         }
                         if (runningCount > 0) {
                             Box(
                                 modifier = Modifier
-                                    .clickable { showTaskOutputsDialog = true }
+                                    .clickable { togglePanel() }
                                     .padding(vertical = 2.dp)
                             ) {
                                 ShimmerThinkingText(
                                     text = "$runningCount task${if (runningCount == 1) "" else "s"} running"
                                 )
                             }
+                        }
+                        // Inline 4-line live buffer in the gradient zone: expands
+                        // when the status text is tapped, collapses on re-tap.
+                        AnimatedVisibility(visible = viewModel.taskPanelExpanded) {
+                            val panelOutput = if (viewModel.runningTaskIds.isNotEmpty()) {
+                                viewModel.runningTaskOutputs[viewModel.runningTaskIds.lastOrNull()]
+                            } else {
+                                viewModel.finishedTaskOutputs.firstOrNull()?.output
+                            }
+                            val tail = remember(panelOutput) {
+                                if (panelOutput.isNullOrBlank()) "(no output yet)"
+                                else panelOutput.lines().takeLast(4).joinToString("\n")
+                            }
+                            Text(
+                                text = tail,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
+                                    lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
+                                ),
+                                color = Color(0xFFC4C7C5),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(top = 2.dp)
+                            )
                         }
                     }
                 }
@@ -1387,86 +1419,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             )
                         }
                         pendingAttachments.add(att)
-                    }
-                }
-            )
-        }
-        if (showTaskOutputsDialog) {
-            AlertDialog(
-                onDismissRequest = { showTaskOutputsDialog = false },
-                containerColor = Color(0xFF1E1F20),
-                title = { Text("Background tasks", color = Color(0xFFE3E3E3)) },
-                text = {
-                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
-                        if (viewModel.runningTaskIds.isNotEmpty()) {
-                            item {
-                                Text(
-                                    "Running",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Color(0xFFA8C7FA),
-                                    modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
-                                )
-                            }
-                            items(viewModel.runningTaskIds) { id ->
-                                Text(
-                                    id,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFC4C7C5),
-                                    modifier = Modifier.padding(vertical = 3.dp)
-                                )
-                            }
-                        }
-                        if (viewModel.finishedTaskOutputs.isNotEmpty()) {
-                            item {
-                                Text(
-                                    "Output finished",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = Color(0xFF81C995),
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                                )
-                            }
-                            items(viewModel.finishedTaskOutputs, key = { it.id }) { finished ->
-                                Column(modifier = Modifier.padding(vertical = 5.dp)) {
-                                    Text(
-                                        finished.id,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFA8C7FA)
-                                    )
-                                    androidx.compose.foundation.text.selection.SelectionContainer {
-                                        Text(
-                                            text = finished.output.ifBlank { "(no output)" },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFFC4C7C5),
-                                            modifier = Modifier.padding(top = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (viewModel.runningTaskIds.isEmpty() && viewModel.finishedTaskOutputs.isEmpty()) {
-                            item {
-                                Text(
-                                    "No background tasks.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF8E918F)
-                                )
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            viewModel.clearFinishedTaskOutputs()
-                            showTaskOutputsDialog = false
-                        }
-                    ) {
-                        Text("Mark seen", color = Color(0xFFA8C7FA))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showTaskOutputsDialog = false }) {
-                        Text("Close", color = Color(0xFFA8C7FA))
                     }
                 }
             )
@@ -2352,9 +2304,12 @@ private fun ReasoningBuffer(
                                 }
                                 Text(
                                     text = tailLines,
-                                    // Outputs at half the reasoning text size so
+                                    // Outputs at 0.8x the reasoning text size so
                                     // long-running output fits without crowding.
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 6.sp, lineHeight = 8.sp),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
+                                        lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
+                                    ),
                                     color = Color(0xFF8E918F),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2378,7 +2333,10 @@ private fun ReasoningBuffer(
                                     if (entry.output.isNotBlank()) {
                                         Text(
                                             text = entry.output,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 6.sp, lineHeight = 8.sp),
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
+                                                lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
+                                            ),
                                             color = Color(0xFF8E918F)
                                         )
                                     }
