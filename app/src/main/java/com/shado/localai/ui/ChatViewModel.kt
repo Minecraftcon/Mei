@@ -518,7 +518,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     appendLine("Host paths (/system/bin/sh): Home=${ToolDaemon.homeDir.absolutePath}, Artifacts=${convArtifactDir.absolutePath}, Storage=${Environment.getExternalStorageDirectory().absolutePath}.")
                 }
                 val artExample = if (sandboxOn) "/artifacts/chart.png" else "${convArtifactDir.absolutePath}/chart.png"
-                appendLine("Save or copy any local artifact (images, charts, PDFs, spreadsheets, code, or other files) into the Artifacts directory before referencing it in Markdown with ![name](path) (e.g. ![Chart]($artExample)).")
+                val artDirHint = if (sandboxOn) "/artifacts" else convArtifactDir.absolutePath
+                appendLine("Save or copy any local artifact (images, charts, PDFs, spreadsheets, code, or other files) into the Artifacts directory before referencing it.")
+                appendLine("ARTIFACT LINKS (always): point to every created or mentioned artifact with a Markdown link [filename]($artDirHint/filename). The filename goes in the square brackets and the path in the parentheses, e.g. [report.pdf]($artDirHint/report.pdf) or [chart.png]($artExample). For images use ![description]($artDirHint/image.png). Never use the reverse form [path](filename), never put the only reference in backticks, and never paste a bare path by itself. Prefer a short summary plus the link instead of dumping the full file contents into chat.")
                 val wsNote = if (wsReady) " Use web_search only when live web lookup is needed." else ""
                 appendLine("Tools available: read_file, write_file, run_command (5s wait, then background), manage, wait.$wsNote IMPORTANT: Only call tools when the request genuinely requires shell execution, file access, computation, or web lookup—for greetings, general knowledge, or normal chat, answer directly without calling any tool (never run dummy commands like echo). While calling tools, do not output user-facing text alongside tool calls; give your final answer only after tool calls finish.")
             }
