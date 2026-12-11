@@ -12,7 +12,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,7 +66,6 @@ import com.shado.localai.ui.theme.ErrorRed
 import com.shado.localai.ui.theme.ObsidianBackground
 import com.shado.localai.ui.theme.OnAccentPrimary
 import com.shado.localai.ui.theme.OutlineSubtle
-import com.shado.localai.ui.theme.SlateSurface
 import com.shado.localai.ui.theme.SlateSurfaceVariant
 import com.shado.localai.ui.theme.TextPrimary
 import com.shado.localai.ui.theme.TextSecondary
@@ -423,21 +421,27 @@ fun SandboxSetupScreen(
                     }
 
                     if (!succeeded && !res?.logs.isNullOrBlank()) {
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(180.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(SlateSurface)
-                                .border(1.dp, OutlineSubtle, RoundedCornerShape(12.dp))
-                                .padding(12.dp)
-                                .verticalScroll(rememberScrollState())
+                                .height(180.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .fillMaxHeight()
+                                    .background(OutlineSubtle)
+                            )
                             Text(
                                 text = res?.logs.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
                             )
                         }
                     }
@@ -470,7 +474,11 @@ fun SandboxSetupScreen(
                                 contentColor = OnAccentPrimary
                             )
                         ) {
-                            Text(if (succeeded) "Continue" else "Continue anyway", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Continue",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
