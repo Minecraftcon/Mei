@@ -295,6 +295,7 @@ fun ArtifactViewerDialog(
     val kind = remember(file.absolutePath) { detectArtifactKind(file) }
 
     var showMenu by remember { mutableStateOf(false) }
+    var showCloseConfirm by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var isDirty by remember { mutableStateOf(false) }
     var isInputCollapsed by remember { mutableStateOf(false) }
@@ -443,7 +444,7 @@ fun ArtifactViewerDialog(
         }
     }
 
-    fun saveToDisk() {
+    fun saveToDisk(onSaved: (() -> Unit)? = null) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
@@ -536,14 +537,23 @@ fun ArtifactViewerDialog(
                 isDirty = false
                 if (kind == ArtifactKind.PDF) reloadNonce++
                 statusBanner = "Saved"
+                onSaved?.invoke()
             } else {
                 statusBanner = "Save failed"
             }
         }
     }
 
+    fun requestClose() {
+        if (isDirty) {
+            showCloseConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestClose() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Box(
@@ -562,7 +572,7 @@ fun ArtifactViewerDialog(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = { requestClose() }) {
                         Icon(Lucide.ArrowLeft, contentDescription = "Close", tint = Color(0xFFE3E3E3))
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -1984,6 +1994,46 @@ fun ArtifactViewerDialog(
                 }
             }
         }
+    }
+
+    // Ask before closing when there are unsaved local changes (typing, undo/redo, annotations)
+    if (showCloseConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCloseConfirm = false },
+            containerColor = Color(0xFF1E1F20),
+            title = { Text("Save changes?", color = Color(0xFFE3E3E3)) },
+            text = {
+                Text(
+                    "You have unsaved changes. Save them before closing?",
+                    color = Color(0xFFC4C7C5)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCloseConfirm = false
+                        saveToDisk { onDismiss() }
+                    }
+                ) {
+                    Text("Save", color = Color(0xFFA8C7FA))
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { showCloseConfirm = false }) {
+                        Text("Cancel", color = Color(0xFF8E918F))
+                    }
+                    TextButton(
+                        onClick = {
+                            showCloseConfirm = false
+                            onDismiss()
+                        }
+                    ) {
+                        Text("Discard", color = Color(0xFFF28B82))
+                    }
+                }
+            }
+        )
     }
 
     // Custom Ink Color Dialog
