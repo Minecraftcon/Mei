@@ -883,8 +883,11 @@ private fun ApiEditorView(
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(vertical = 8.dp)
         )
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(BuiltInProvider.entries) { p ->
+        // Plain Column (not LazyColumn): this whole page already lives inside
+        // the outer verticalScroll Column, so a nested lazy/scrolling container
+        // gets infinite height constraints and crashes on measure.
+        Column(modifier = Modifier.fillMaxSize()) {
+            BuiltInProvider.entries.forEach { p ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -912,10 +915,10 @@ private fun ApiEditorView(
             }
         }
     } else {
+        // No nested verticalScroll here: the outer page Column already scrolls
+        // (nested same-axis scrollables crash with infinite height constraints).
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
