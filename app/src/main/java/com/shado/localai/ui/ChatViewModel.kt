@@ -461,14 +461,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: CancellationException) {
                 // Stopped by user; keep partial response
             } catch (e: Exception) {
+                // Preserve whatever streamed before the failure (partial answer,
+                // reasoning, tool logs) instead of replacing the message wholesale.
+                // The message stays isError=true, so it is kept out of API history
+                // but remains visible/persisted for the user.
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
-                val errMsg = ChatMessage(
-                    id = assistantId,
-                    role = "assistant",
-                    content = "Error: ${e.message ?: "Request failed"}",
-                    isError = true
-                )
-                if (idx >= 0) conv.messages[idx] = errMsg else conv.messages.add(errMsg)
+                val errText = "Error: ${e.message ?: "Request failed"}"
+                if (idx >= 0) {
+                    val prev = conv.messages[idx]
+                    conv.messages[idx] = prev.copy(
+                        content = if (prev.content.isBlank()) errText else "${prev.content}\n\n$errText",
+                        isError = true
+                    )
+                } else {
+                    conv.messages.add(
+                        ChatMessage(id = assistantId, role = "assistant", content = errText, isError = true)
+                    )
+                }
             } finally {
                 streamingMessageId = null
                 val currentTitle = conversations.firstOrNull { it.id == conv.id }?.title ?: conv.title
@@ -1125,14 +1134,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: CancellationException) {
                 // Stopped by user; keep partial response
             } catch (e: Exception) {
+                // Preserve whatever streamed before the failure (partial answer,
+                // reasoning, tool logs) instead of replacing the message wholesale.
+                // The message stays isError=true, so it is kept out of API history
+                // but remains visible/persisted for the user.
                 val idx = conv.messages.indexOfFirst { it.id == assistantId }
-                val errMsg = ChatMessage(
-                    id = assistantId,
-                    role = "assistant",
-                    content = "Error: ${e.message ?: "Request failed"}",
-                    isError = true
-                )
-                if (idx >= 0) conv.messages[idx] = errMsg else conv.messages.add(errMsg)
+                val errText = "Error: ${e.message ?: "Request failed"}"
+                if (idx >= 0) {
+                    val prev = conv.messages[idx]
+                    conv.messages[idx] = prev.copy(
+                        content = if (prev.content.isBlank()) errText else "${prev.content}\n\n$errText",
+                        isError = true
+                    )
+                } else {
+                    conv.messages.add(
+                        ChatMessage(id = assistantId, role = "assistant", content = errText, isError = true)
+                    )
+                }
             } finally {
                 streamingMessageId = null
                 storage.upsertConversation(conv.id, conv.title)
