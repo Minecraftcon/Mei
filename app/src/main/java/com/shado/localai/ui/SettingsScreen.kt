@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -213,7 +215,25 @@ internal fun SettingsScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
         ) { (currentPage, _, _) ->
-            Column(modifier = Modifier.fillMaxSize()) {
+            // Pages built from plain columns need explicit scrolling, otherwise
+            // the last rows are unreachable in short (landscape) windows.
+            val scrollablePage = currentPage in setOf(
+                SettingsPage.MAIN,
+                SettingsPage.APPEARANCES,
+                SettingsPage.STYLES,
+                SettingsPage.API_EDITOR,
+                SettingsPage.SERVICES,
+                SettingsPage.NEURAL_VOICE,
+                SettingsPage.TEXT_TO_SPEECH
+            )
+            val pageScroll = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (scrollablePage) Modifier.verticalScroll(pageScroll) else Modifier
+                    )
+            ) {
             when (currentPage) {
                 SettingsPage.MAIN -> {
                     val apiCount = viewModel.apis.size
@@ -893,7 +913,9 @@ private fun ApiEditorView(
         }
     } else {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(

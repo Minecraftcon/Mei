@@ -88,4 +88,10 @@ dependencies {
     implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // PDF text layer / outline / vector annotation (pinned: >=2.0.26 pulls a
+    // much larger BouncyCastle and roughly doubles this dependency's size).
+    implementation("com.tom-roush:pdfbox-android:2.0.25.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

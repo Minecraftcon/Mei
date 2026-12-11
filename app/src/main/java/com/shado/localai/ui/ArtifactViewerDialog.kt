@@ -1,6 +1,7 @@
 package com.shado.localai.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
@@ -90,6 +91,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -105,10 +107,19 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -137,7 +148,18 @@ import com.composables.icons.lucide.Undo2
 import com.composables.icons.lucide.X
 import com.shado.localai.tools.ArtifactFileUtils
 import com.shado.localai.tools.CsvCodec
+import com.shado.localai.tools.DocxBlock
+import com.shado.localai.tools.DocxCodec
+import com.shado.localai.tools.DocxDocument
+import com.shado.localai.tools.DocxParagraph
+import com.shado.localai.tools.DocxRun
+import com.shado.localai.tools.PdfCodec
+import com.shado.localai.tools.PdfDrawPin
+import com.shado.localai.tools.PdfDrawStroke
+import com.shado.localai.tools.PdfDrawText
+import com.shado.localai.tools.PdfInfo
 import com.shado.localai.tools.XlsxCodec
+import com.shado.localai.tools.XlsxSheetData
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.ScrollEvent
 import io.github.rosemoe.sora.event.SelectionChangeEvent
@@ -179,7 +201,7 @@ private data class PdfTextOverlay(
 )
 
 private enum class ArtifactKind {
-    PDF, XLSX, CSV, TEXT, BINARY
+    PDF, XLSX, CSV, TEXT, DOCX, BINARY
 }
 
 private enum class TextTabMode {
@@ -263,6 +285,7 @@ private fun detectArtifactKind(file: File): ArtifactKind {
         "pdf" -> ArtifactKind.PDF
         "xlsx" -> ArtifactKind.XLSX
         "csv" -> ArtifactKind.CSV
+        "docx" -> ArtifactKind.DOCX
         "txt", "md", "json", "py", "kt", "kts", "java", "js", "ts", "tsx", "jsx",
         "html", "htm", "xml", "css", "sh", "yaml", "yml", "toml", "ini", "log",
         "c", "cpp", "h", "hpp", "rs", "go", "sql" -> ArtifactKind.TEXT
@@ -307,7 +330,8 @@ fun ArtifactViewerDialog(
     // Text / HTML / Markdown editor state
     val isHtml = remember(file.absolutePath) { file.extension.lowercase() in setOf("html", "htm") }
     val isMarkdown = remember(file.absolutePath) { file.extension.lowercase() in setOf("md", "markdown") }
-    val hasPreview = isHtml || isMarkdown
+    val isDocx = kind == ArtifactKind.DOCX
+    val hasPreview = isHtml || isMarkdown || isDocx
     var textContent by remember(file.absolutePath) { mutableStateOf("") }
     var diffBaselineText by remember(file.absolutePath) { mutableStateOf<String?>(null) }
     var textLoadedOnce by remember(file.absolutePath) { mutableStateOf(false) }
@@ -323,7 +347,12 @@ fun ArtifactViewerDialog(
     var pendingCommentSnippet by remember { mutableStateOf<String?>(null) }
     var commentDraft by remember { mutableStateOf("") }
 
+    // DOCX state: textContent holds the markdown serialization that EDIT/DIFF operate on.
+    var docxDoc by remember(file.absolutePath) { mutableStateOf<DocxDocument?>(null) }
+
     // Spreadsheet state
+    var xlsxSheets by remember(file.absolutePath) { mutableStateOf<List<XlsxSheetData>>(listOf(XlsxSheetData("Sheet1", listOf(listOf(""))))) }
+    var activeSheetIdx by remember(file.absolutePath) { mutableIntStateOf(0) }
     var gridRows by remember(file.absolutePath) { mutableStateOf<List<List<String>>>(listOf(listOf(""))) }
     var selectedCell by remember { mutableStateOf(0 to 0) }
     var cellInput by remember { mutableStateOf("") }
@@ -336,6 +365,11 @@ fun ArtifactViewerDialog(
     var showCustomColorDialog by remember { mutableStateOf(false) }
     var customHexInput by remember { mutableStateOf("#1A73E8") }
     var pdfPageAspects by remember(file.absolutePath) { mutableStateOf<List<Float>>(emptyList()) }
+    var pdfInfo by remember(file.absolutePath) { mutableStateOf(PdfInfo()) }
+    var pdfPageTexts by remember(file.absolutePath) { mutableStateOf<List<String>>(emptyList()) }
+    var showPdfTextDialog by remember { mutableStateOf(false) }
+    var showPdfOutlineDialog by remember { mutableStateOf(false) }
+    val pdfListState = rememberLazyListState()
     val pdfPageCache = remember(file.absolutePath) { android.util.LruCache<String, ImageBitmap>(5) }
     val pdfStrokes = remember { mutableStateListOf<PdfStroke>() }
     val pdfTexts = remember { mutableStateListOf<PdfTextOverlay>() }
@@ -353,9 +387,17 @@ fun ArtifactViewerDialog(
         scope.launch {
             withContext(Dispatchers.IO) {
                 when (kind) {
-                    ArtifactKind.TEXT -> {
-                        val txt = runCatching { file.readText() }.getOrDefault("")
+                    ArtifactKind.TEXT, ArtifactKind.DOCX -> {
+                        var loadedDocx: DocxDocument? = null
+                        val txt = if (kind == ArtifactKind.DOCX) {
+                            runCatching { DocxCodec.readDocument(file) }
+                                .onSuccess { loadedDocx = it }
+                                .fold({ DocxCodec.toMarkdown(it) }, { "" })
+                        } else {
+                            runCatching { file.readText() }.getOrDefault("")
+                        }
                         withContext(Dispatchers.Main) {
+                            if (loadedDocx != null) docxDoc = loadedDocx
                             if (!textLoadedOnce) {
                                 textContent = txt
                                 diffBaselineText = txt
@@ -381,8 +423,13 @@ fun ArtifactViewerDialog(
                         }
                     }
                     ArtifactKind.XLSX -> {
-                        val grid = runCatching { XlsxCodec.readGrid(file) }.getOrElse { listOf(listOf("")) }
+                        val sheets = runCatching { XlsxCodec.readWorkbook(file) }
+                            .getOrElse { listOf(XlsxSheetData("Sheet1", listOf(listOf("")))) }
+                            .ifEmpty { listOf(XlsxSheetData("Sheet1", listOf(listOf("")))) }
                         withContext(Dispatchers.Main) {
+                            xlsxSheets = sheets
+                            activeSheetIdx = 0
+                            val grid = sheets.first().grid
                             gridRows = grid
                             selectedCell = 0 to 0
                             cellInput = grid.firstOrNull()?.firstOrNull().orEmpty()
@@ -402,9 +449,19 @@ fun ArtifactViewerDialog(
                                 }
                             }
                         }
+                        // Text layer + outline + metadata (best effort; display does not depend on it)
+                        var info = PdfInfo()
+                        var pageTexts = emptyList<String>()
+                        runCatching {
+                            PdfCodec.init(context)
+                            info = PdfCodec.loadInfo(file)
+                            pageTexts = PdfCodec.extractTextByPage(file)
+                        }
                         withContext(Dispatchers.Main) {
                             pdfPageCache.evictAll()
                             pdfPageAspects = aspects
+                            pdfInfo = info
+                            pdfPageTexts = pageTexts
                             pdfStrokes.clear()
                             pdfTexts.clear()
                             pdfPins.clear()
@@ -446,13 +503,54 @@ fun ArtifactViewerDialog(
 
     fun saveToDisk(onSaved: (() -> Unit)? = null) {
         scope.launch {
+            var savedDocx: DocxDocument? = null
+            var savedSheets: List<XlsxSheetData>? = null
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     when (kind) {
                         ArtifactKind.TEXT -> file.writeText(textContent)
+                        ArtifactKind.DOCX -> {
+                            val parsed = DocxCodec.docFromMarkdown(textContent, docxDoc)
+                            DocxCodec.writeDocument(file, parsed)
+                            savedDocx = parsed
+                        }
                         ArtifactKind.CSV -> CsvCodec.writeGrid(file, gridRows)
-                        ArtifactKind.XLSX -> XlsxCodec.writeGrid(file, gridRows)
+                        ArtifactKind.XLSX -> {
+                            val sheets = xlsxSheets.mapIndexed { idx, s ->
+                                if (idx == activeSheetIdx) s.copy(grid = gridRows) else s
+                            }
+                            XlsxCodec.writeWorkbook(file, sheets)
+                            savedSheets = sheets
+                        }
                         ArtifactKind.PDF -> {
+                            val hasMarks = pdfStrokes.isNotEmpty() || pdfTexts.isNotEmpty() || pdfPins.isNotEmpty()
+                            val vectorSaved = hasMarks && runCatching {
+                                PdfCodec.init(context)
+                                val tmp = File(file.parentFile, "${file.name}.vec.tmp")
+                                val wrote = PdfCodec.appendAnnotations(
+                                    source = file,
+                                    outFile = tmp,
+                                    strokes = pdfStrokes.map {
+                                        PdfDrawStroke(it.pageIndex, it.points.map { p -> p.x to p.y }, it.isHighlight, it.colorArgb)
+                                    },
+                                    texts = pdfTexts.map {
+                                        PdfDrawText(it.pageIndex, it.xFrac, it.yFrac, it.text, it.colorArgb)
+                                    },
+                                    pins = pdfPins.mapIndexed { gi, pin ->
+                                        PdfDrawPin(pin.pageIndex, pin.xFrac, pin.yFrac, "${gi + 1}")
+                                    }
+                                )
+                                if (wrote && tmp.exists() && tmp.length() > 0) {
+                                    tmp.copyTo(file, overwrite = true)
+                                    tmp.delete()
+                                    true
+                                } else {
+                                    tmp.delete()
+                                    false
+                                }
+                            }.onFailure { android.util.Log.e("ArtifactViewer", "Vector PDF save failed, trying raster fallback", it) }
+                                .getOrDefault(false)
+                            if (!vectorSaved && hasMarks) {
                             val tempFile = File(file.parentFile, "${file.name}.tmp")
                             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                                 PdfRenderer(pfd).use { renderer ->
@@ -514,6 +612,31 @@ fun ArtifactViewerDialog(
                                                     canvas.drawText(line, x, y + lineIdx * 17f, textPaint)
                                                 }
                                             }
+
+                                            // Draw pins (numbered markers)
+                                            pdfPins.withIndex().filter { it.value.pageIndex == i }.forEach { (pinIdx, pin) ->
+                                                val cx = pin.xFrac * page.width
+                                                val cy = pin.yFrac * page.height
+                                                val radius = 11f
+                                                val fillP = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                                                    color = android.graphics.Color.rgb(251, 188, 4)
+                                                    style = AndroidPaint.Style.FILL
+                                                }
+                                                val ringP = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                                                    color = android.graphics.Color.rgb(20, 20, 20)
+                                                    style = AndroidPaint.Style.STROKE
+                                                    strokeWidth = 1.5f
+                                                }
+                                                val numP = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                                                    color = android.graphics.Color.rgb(20, 20, 20)
+                                                    textSize = 11f
+                                                    textAlign = AndroidPaint.Align.CENTER
+                                                    isFakeBoldText = true
+                                                }
+                                                canvas.drawCircle(cx, cy, radius, fillP)
+                                                canvas.drawCircle(cx, cy, radius, ringP)
+                                                canvas.drawText("${pinIdx + 1}", cx, cy + 4f, numP)
+                                            }
                                             doc.finishPage(outPage)
                                         }
                                     }
@@ -525,13 +648,17 @@ fun ArtifactViewerDialog(
                                 tempFile.copyTo(file, overwrite = true)
                                 tempFile.delete()
                             }
+                            } // end raster fallback (only when vector save unavailable)
                         }
                         ArtifactKind.BINARY -> Unit
                     }
                     true
-                }.getOrDefault(false)
+                }.onFailure { android.util.Log.e("ArtifactViewer", "saveToDisk failed for ${file.name}", it) }
+                    .getOrDefault(false)
             }
             if (ok) {
+                savedDocx?.let { docxDoc = it }
+                savedSheets?.let { xlsxSheets = it }
                 lastSelfSaveMs = System.currentTimeMillis()
                 lastObservedSig = "${file.lastModified()}_${file.length()}"
                 isDirty = false
@@ -651,7 +778,7 @@ fun ArtifactViewerDialog(
                 ) {
                     when (kind) {
                         ArtifactKind.PDF -> {
-                            val listState = rememberLazyListState()
+                            val listState = pdfListState
                             LaunchedEffect(listState.isScrollInProgress) {
                                 if (listState.isScrollInProgress) {
                                     isInputCollapsed = true
@@ -915,14 +1042,101 @@ fun ArtifactViewerDialog(
                                         }
                                     }
                                 }
+
+                                // Outline / text-layer chips (top-start overlay)
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(start = 10.dp, top = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (pdfInfo.outline.isNotEmpty()) {
+                                        TextModeChip(
+                                            label = "Outline (${pdfInfo.outline.size})",
+                                            selected = false,
+                                            onClick = { showPdfOutlineDialog = true }
+                                        )
+                                    }
+                                    if (pdfPageTexts.any { it.isNotBlank() }) {
+                                        TextModeChip(
+                                            label = "Text",
+                                            selected = false,
+                                            onClick = { showPdfTextDialog = true }
+                                        )
+                                    }
+                                    if (pdfInfo.pageCount > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xB31A1C21)
+                                        ) {
+                                            Text(
+                                                text = "${pdfInfo.pageCount} ${if (pdfInfo.pageCount == 1) "page" else "pages"}",
+                                                color = Color(0xFFC4C7C5),
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 
                         ArtifactKind.XLSX, ArtifactKind.CSV -> {
                             val expandedRows = remember(file.absolutePath) { mutableStateMapOf<Int, Boolean>() }
                             val colWidths = remember(file.absolutePath) { mutableStateMapOf<Int, Float>() }
+                            val mergeAnchors = remember(xlsxSheets, activeSheetIdx, kind) {
+                                if (kind != ArtifactKind.XLSX) emptySet()
+                                else xlsxSheets.getOrNull(activeSheetIdx)?.mergedRanges?.mapNotNull { ref ->
+                                    val topLeft = ref.substringBefore(':')
+                                    val colLetters = topLeft.takeWhile { it.isLetter() }
+                                    val rowNum = topLeft.drop(colLetters.length).toIntOrNull() ?: return@mapNotNull null
+                                    var col = 0
+                                    for (ch in colLetters) col = col * 26 + (ch.uppercaseChar() - 'A' + 1)
+                                    (rowNum - 1) to (col - 1)
+                                }?.toSet().orEmpty()
+                            }
 
                             Column(modifier = Modifier.fillMaxSize()) {
+                                if (kind == ArtifactKind.XLSX && xlsxSheets.size > 1) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF101114))
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        xlsxSheets.forEachIndexed { sheetIdx, sheet ->
+                                            val selected = sheetIdx == activeSheetIdx
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (selected) Color(0xFF1B3A6B) else Color(0xFF1A1C21),
+                                                modifier = Modifier.clickable {
+                                                    isInputCollapsed = true
+                                                    val updated = xlsxSheets.mapIndexed { idx, s ->
+                                                        if (idx == activeSheetIdx) s.copy(grid = gridRows) else s
+                                                    }
+                                                    xlsxSheets = updated
+                                                    activeSheetIdx = sheetIdx
+                                                    val newGrid = updated[sheetIdx].grid
+                                                    gridRows = newGrid
+                                                    selectedCell = 0 to 0
+                                                    cellInput = newGrid.firstOrNull()?.firstOrNull().orEmpty()
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = sheet.name,
+                                                    color = if (selected) Color(0xFFA8C7FA) else Color(0xFFC4C7C5),
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1138,7 +1352,7 @@ fun ArtifactViewerDialog(
                                                         contentAlignment = if (isRowExpanded) Alignment.TopStart else Alignment.CenterStart
                                                     ) {
                                                         Text(
-                                                            text = valStr,
+                                                            text = if ((rIdx to cIdx) in mergeAnchors) "$valStr ⧉" else valStr,
                                                             color = Color(0xFFE3E3E3),
                                                             fontSize = 13.sp,
                                                             maxLines = if (isRowExpanded) Int.MAX_VALUE else 1,
@@ -1153,7 +1367,7 @@ fun ArtifactViewerDialog(
                             }
                         }
 
-                        ArtifactKind.TEXT -> {
+                        ArtifactKind.TEXT, ArtifactKind.DOCX -> {
                             when (textTabMode) {
                                 TextTabMode.EDIT -> {
                                     var soraSyncing by remember { mutableStateOf(false) }
@@ -1314,7 +1528,35 @@ fun ArtifactViewerDialog(
                                 }
 
                                 TextTabMode.PREVIEW -> {
-                                    if (isHtml) {
+                                    if (isDocx) {
+                                        val previewDoc = remember(textContent, docxDoc, diffBaselineText) {
+                                            // Unedited: render the originally parsed document
+                                            // (exact alignment/colors/media). After edits,
+                                            // reparse the markdown the user typed.
+                                            if (textContent == diffBaselineText && docxDoc != null) docxDoc
+                                            else runCatching { DocxCodec.docFromMarkdown(textContent, docxDoc) }
+                                                .getOrElse { docxDoc }
+                                        }
+                                        val docScroll = rememberScrollState()
+                                        LaunchedEffect(docScroll.isScrollInProgress) {
+                                            if (docScroll.isScrollInProgress) {
+                                                isInputCollapsed = true
+                                                textMenuExpanded = false
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(docScroll)
+                                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 110.dp)
+                                        ) {
+                                            if (previewDoc != null) {
+                                                DocxPreview(doc = previewDoc)
+                                            } else {
+                                                Text("Could not render document.", color = Color(0xFF8E918F))
+                                            }
+                                        }
+                                    } else if (isHtml) {
                                         val baseUrl = remember(file.absolutePath) {
                                             "file://${file.parentFile?.absolutePath ?: ""}/"
                                         }
@@ -1422,7 +1664,7 @@ fun ArtifactViewerDialog(
                     }
 
                     // Bottom-Right Expanding Floating Ball for Text / HTML / Markdown
-                    if (kind == ArtifactKind.TEXT) {
+                    if (kind == ArtifactKind.TEXT || kind == ArtifactKind.DOCX) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -1802,7 +2044,7 @@ fun ArtifactViewerDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (kind == ArtifactKind.TEXT) {
+                    if (kind == ArtifactKind.TEXT || kind == ArtifactKind.DOCX) {
                         val selectedForComment = soraSelectionText
                         if (textTabMode == TextTabMode.EDIT && !selectedForComment.isNullOrBlank()) {
                             Surface(
@@ -1954,7 +2196,13 @@ fun ArtifactViewerDialog(
                                                             pdfStrokes = pdfStrokes.toList(),
                                                             pdfTexts = pdfTexts.toList(),
                                                             pdfPins = pdfPins.toList(),
-                                                            textComments = commentsSnapshot
+                                                            textComments = commentsSnapshot,
+                                                            xlsxSheetName = xlsxSheets.getOrNull(activeSheetIdx)?.name,
+                                                            pdfPageTexts = pdfPageTexts,
+                                                            docxExcerpt = docxDoc?.blocks
+                                                                ?.filterIsInstance<DocxBlock.ParagraphBlock>()
+                                                                ?.joinToString("\n") { it.paragraph.plainText }
+                                                                ?.take(6000)
                                                         )
                                                     }
                                                     onSendAiEdit(instruction, focusSummary, focusImages)
@@ -2141,6 +2389,76 @@ fun ArtifactViewerDialog(
         )
     }
 
+    // PDF Outline Dialog
+    if (showPdfOutlineDialog) {
+        AlertDialog(
+            onDismissRequest = { showPdfOutlineDialog = false },
+            containerColor = Color(0xFF1E1F20),
+            title = { Text("Outline", color = Color(0xFFE3E3E3)) },
+            text = {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                    itemsIndexed(pdfInfo.outline) { _, entry ->
+                        Text(
+                            text = entry.title.ifBlank { "Untitled" },
+                            color = Color(0xFFE3E3E3),
+                            fontSize = 14.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = (8 + entry.depth * 16).dp, top = 6.dp, bottom = 6.dp, end = 8.dp)
+                                .clickable {
+                                    showPdfOutlineDialog = false
+                                    entry.pageIndex?.let { pg ->
+                                        scope.launch { runCatching { pdfListState.animateScrollToItem(pg) } }
+                                    }
+                                }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPdfOutlineDialog = false }) {
+                    Text("Close", color = Color(0xFFA8C7FA))
+                }
+            }
+        )
+    }
+
+    // PDF Text Layer Dialog
+    if (showPdfTextDialog) {
+        AlertDialog(
+            onDismissRequest = { showPdfTextDialog = false },
+            containerColor = Color(0xFF1E1F20),
+            title = { Text("Text layer", color = Color(0xFFE3E3E3)) },
+            text = {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+                    itemsIndexed(pdfPageTexts) { pageIdx, txt ->
+                        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                            Text(
+                                "Page ${pageIdx + 1}",
+                                color = Color(0xFFA8C7FA),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(
+                                    text = txt.ifBlank { "(no extractable text)" },
+                                    color = Color(0xFFC4C7C5),
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(top = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPdfTextDialog = false }) {
+                    Text("Close", color = Color(0xFFA8C7FA))
+                }
+            }
+        )
+    }
+
     // PDF Text Overlay Input Dialog
     if (pendingTextTarget != null || editingTextOverlay != null) {
         AlertDialog(
@@ -2210,6 +2528,241 @@ fun ArtifactViewerDialog(
 }
 
 @Composable
+private fun DocxPreview(doc: DocxDocument) {
+    val uriHandler = LocalUriHandler.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        doc.headers.filter { it.isNotBlank() }.forEach { h ->
+            Text(h, color = Color(0xFF8E918F), fontSize = 12.sp, fontStyle = FontStyle.Italic)
+            HorizontalDivider(color = Color(0xFF2B2E36))
+        }
+        for (block in doc.blocks) {
+            when (block) {
+                is DocxBlock.ParagraphBlock -> DocxParagraphView(block.paragraph, doc, uriHandler)
+                is DocxBlock.TableBlock -> {
+                    val colCount = block.table.maxOfOrNull { it.cells.sumOf { c -> c.gridSpan.coerceAtLeast(1) } } ?: 1
+                    Box(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                        Column {
+                            block.table.forEachIndexed { rowIdx, row ->
+                                val isHeader = row.isHeader || rowIdx == 0
+                                Row {
+                                    val expanded = mutableListOf<DocxRunText>()
+                                    for (cell in row.cells) {
+                                        expanded.add(DocxRunText(cell.plainText, isHeader))
+                                        repeat(cell.gridSpan.coerceAtLeast(1) - 1) { expanded.add(DocxRunText("", isHeader)) }
+                                    }
+                                    while (expanded.size < colCount) expanded.add(DocxRunText("", isHeader))
+                                    expanded.forEach { cell ->
+                                        Box(
+                                            modifier = Modifier
+                                                .width(170.dp)
+                                                .background(if (isHeader) Color(0xFF1B3A6B) else Color(0xFF141518))
+                                                .border(0.5.dp, Color(0xFF2B2E36))
+                                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(
+                                                text = cell.text,
+                                                color = Color(0xFFE3E3E3),
+                                                fontSize = 13.sp,
+                                                fontWeight = if (cell.bold) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (doc.footnotes.isNotEmpty()) {
+            HorizontalDivider(color = Color(0xFF2B2E36))
+            doc.footnotes.entries.forEach { (id, text) ->
+                Text(
+                    "[^$id] $text",
+                    color = Color(0xFF8E918F),
+                    fontSize = 12.sp
+                )
+            }
+        }
+        doc.footers.filter { it.isNotBlank() }.forEach { f ->
+            HorizontalDivider(color = Color(0xFF2B2E36))
+            Text(f, color = Color(0xFF8E918F), fontSize = 12.sp, fontStyle = FontStyle.Italic)
+        }
+    }
+}
+
+private data class DocxRunText(val text: String, val bold: Boolean)
+
+@Composable
+private fun DocxParagraphView(
+    p: DocxParagraph,
+    doc: DocxDocument,
+    uriHandler: androidx.compose.ui.platform.UriHandler
+) {
+    // Page break only
+    if (p.runs.size == 1 && p.runs[0].breakType == "page") {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            HorizontalDivider(color = Color(0xFF2B2E36))
+            Text(
+                "— page break —",
+                color = Color(0xFF8E918F),
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)
+            )
+        }
+        return
+    }
+    // Image-only paragraph
+    if (p.runs.size == 1 && p.runs[0].imageTarget != null) {
+        DocxImageView(run = p.runs[0], doc = doc)
+        return
+    }
+
+    // Split runs around any embedded image so text still renders in order.
+    val segments = mutableListOf<List<DocxRun>>()
+    var current = mutableListOf<DocxRun>()
+    for (r in p.runs) {
+        if (r.imageTarget != null) {
+            segments.add(current); current = mutableListOf()
+            segments.add(listOf(r))
+        } else current.add(r)
+    }
+    segments.add(current)
+
+    val heading = p.headingLevel()
+    val headingSize = when (heading) {
+        1 -> 26.sp; 2 -> 22.sp; 3 -> 19.sp; 4 -> 17.sp; 5 -> 16.sp; 6 -> 15.sp; else -> 15.sp
+    }
+    val align = when (p.align) {
+        "center" -> TextAlign.Center
+        "right", "end" -> TextAlign.End
+        "both", "justify" -> TextAlign.Justify
+        else -> TextAlign.Start
+    }
+    val prefix: String? = when {
+        p.listLevel >= 0 && p.listOrdered -> "${p.listNumber.coerceAtLeast(1)}."
+        p.listLevel >= 0 -> "•"
+        else -> null
+    }
+    val indent = if (p.listLevel > 0) (p.listLevel * 18).dp else 0.dp
+
+    segments.forEach { segment ->
+        if (segment.size == 1 && segment[0].imageTarget != null) {
+            DocxImageView(run = segment[0], doc = doc)
+        } else if (segment.isNotEmpty()) {
+            val annotated = buildAnnotatedString {
+                if (prefix != null) {
+                    withStyle(SpanStyle(color = Color(0xFF8E918F))) { append(prefix); append("  ") }
+                }
+                for (r in segment) {
+                    if (r.breakType == "page") { append("\n— page break —\n"); continue }
+                    if (r.breakType == "line") { append("\n"); continue }
+                    if (r.imageTarget != null) continue
+                    var deco: TextDecoration? = null
+                    if (r.underline || r.linkUrl != null) deco = TextDecoration.Underline
+                    if (r.strike) deco = (deco ?: TextDecoration.None) + TextDecoration.LineThrough
+                    val style = SpanStyle(
+                        fontWeight = if (r.bold || heading > 0) FontWeight.Bold else FontWeight.Normal,
+                        fontStyle = if (r.italic) FontStyle.Italic else FontStyle.Normal,
+                        textDecoration = deco,
+                        color = when {
+                            r.linkUrl != null -> Color(0xFFA8C7FA)
+                            r.colorHex != null -> runCatching {
+                                Color(android.graphics.Color.parseColor("#${r.colorHex}"))
+                            }.getOrDefault(Color(0xFFE3E3E3))
+                            else -> Color(0xFFE3E3E3)
+                        },
+                        fontSize = if (heading > 0) headingSize else 15.sp,
+                        baselineShift = when {
+                            r.superscript -> BaselineShift.Superscript
+                            r.subscript -> BaselineShift.Subscript
+                            else -> BaselineShift.None
+                        }
+                    )
+                    val start = length
+                    withStyle(style) { append(r.text) }
+                    val url = r.linkUrl
+                    if (url != null) {
+                        addStringAnnotation(tag = "docx_link", annotation = url, start = start, end = length)
+                    }
+                }
+            }
+            val textAnnotated: AnnotatedString = if (p.quote) {
+                AnnotatedString(annotated.text, annotated.spanStyles, annotated.paragraphStyles)
+            } else annotated
+            val click = androidx.compose.foundation.text.ClickableText(
+                text = textAnnotated,
+                style = TextStyle(
+                    color = Color(0xFFE3E3E3),
+                    fontSize = if (heading > 0) headingSize else 15.sp,
+                    lineHeight = 22.sp,
+                    textAlign = align
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = indent, top = if (heading > 0) 6.dp else 0.dp)
+            ) { offset ->
+                annotated.getStringAnnotations(tag = "docx_link", start = offset, end = offset)
+                    .firstOrNull()?.let { runCatching { uriHandler.openUri(it.item) } }
+            }
+            if (p.quote) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawBehind {
+                            drawLine(
+                                color = Color(0xFF3A4254),
+                                start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                                end = androidx.compose.ui.geometry.Offset(0f, size.height),
+                                strokeWidth = 3.dp.toPx()
+                            )
+                        }
+                        .padding(start = 12.dp)
+                ) { click }
+            } else click
+        }
+    }
+}
+
+@Composable
+private fun DocxImageView(run: DocxRun, doc: DocxDocument) {
+    val target = run.imageTarget ?: return
+    val bytes = doc.media[target] ?: doc.media[target.removePrefix("word/")]
+    val bitmap = remember(target) {
+        bytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            ?.asImageBitmap()
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = run.imageAlt.ifBlank { "Embedded image" },
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF141518))
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF141518))
+                .padding(12.dp)
+        ) {
+            Text(
+                text = run.imageAlt.ifBlank { "Image ($target)" },
+                color = Color(0xFF8E918F),
+                fontSize = 13.sp
+            )
+        }
+    }
+}
+
+@Composable
 private fun TextModeChip(
     label: String,
     selected: Boolean,
@@ -2255,7 +2808,10 @@ private fun buildArtifactFocusForAi(
     pdfStrokes: List<PdfStroke>,
     pdfTexts: List<PdfTextOverlay>,
     pdfPins: List<PdfPin>,
-    textComments: List<TextComment> = emptyList()
+    textComments: List<TextComment> = emptyList(),
+    xlsxSheetName: String? = null,
+    pdfPageTexts: List<String> = emptyList(),
+    docxExcerpt: String? = null
 ): Pair<String, List<String>> {
     val commentSummary = if (textComments.isNotEmpty()) {
         buildString {
@@ -2274,6 +2830,7 @@ private fun buildArtifactFocusForAi(
                 val (r, c) = selectedCell
                 val selRef = "${XlsxCodec.colIndexToName(c)}${r + 1}"
                 val selVal = gridRows.getOrNull(r)?.getOrNull(c).orEmpty()
+                if (xlsxSheetName != null) appendLine("[Workbook sheet: $xlsxSheetName]")
                 appendLine("[Selected cell: $selRef = \"$selVal\"]")
                 if (markedRowIndices.isNotEmpty()) {
                     appendLine("[User marked rows:]")
@@ -2290,7 +2847,15 @@ private fun buildArtifactFocusForAi(
         }
         ArtifactKind.PDF -> {
             val hasMarks = pdfPins.isNotEmpty() || pdfStrokes.isNotEmpty() || pdfTexts.isNotEmpty()
-            if (!hasMarks) return commentSummary to emptyList()
+            if (!hasMarks) {
+                val excerpt = pdfPageTexts.take(2).filter { it.isNotBlank() }
+                    .joinToString("\n") { it.take(2000) }
+                val withText = listOf(
+                    if (excerpt.isNotBlank()) "[PDF text layer (first pages):]\n$excerpt" else "",
+                    commentSummary
+                ).filter { it.isNotBlank() }.joinToString("\n\n")
+                return withText to emptyList()
+            }
             val summary = buildString {
                 appendLine("[User annotations/pointers on PDF:]")
                 pdfPins.forEachIndexed { idx, pin ->
@@ -2396,10 +2961,24 @@ private fun buildArtifactFocusForAi(
                     }
                 }
             }
-            val combined = listOf(summary, commentSummary)
+            val pageTextSummary = targetPages.mapNotNull { pg ->
+                pdfPageTexts.getOrNull(pg)?.takeIf { it.isNotBlank() }
+                    ?.let { "Page ${pg + 1} text:\n${it.take(2000)}" }
+            }.joinToString("\n\n")
+            val combined = listOf(summary, pageTextSummary, commentSummary)
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n")
             combined to images
+        }
+        ArtifactKind.DOCX -> {
+            val summary = buildString {
+                if (!docxExcerpt.isNullOrBlank()) {
+                    appendLine("[DOCX document text:]")
+                    appendLine(docxExcerpt)
+                }
+            }.trim()
+            listOf(summary, commentSummary).filter { it.isNotBlank() }
+                .joinToString("\n\n") to emptyList()
         }
         else -> commentSummary to emptyList()
     }

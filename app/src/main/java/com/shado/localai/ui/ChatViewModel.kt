@@ -138,6 +138,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var showTutorial by mutableStateOf(false)
         private set
 
+    /** Files handed to us via ACTION_SEND / ACTION_VIEW, awaiting import
+     *  as chat attachments by ChatScreen (same path as gallery picks). */
+    var pendingSharedUris by mutableStateOf<List<android.net.Uri>>(emptyList())
+    /** Shared plain text (e.g. a link shared to us), prefilled into the input. */
+    var pendingSharedText by mutableStateOf<String?>(null)
+
     fun setSandboxEnabled(enabled: Boolean) {
         enableSandbox = enabled
         storage.setBoolPref("enable_sandbox", enabled)

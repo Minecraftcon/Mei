@@ -14,6 +14,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -198,6 +199,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val isLandscapePanel =
         configuration.screenWidthDp >= 600 && configuration.screenWidthDp > configuration.screenHeightDp
     val panelWidthDp = 360.dp
+    val chatPushDp by animateDpAsState(
+        targetValue = if (isLandscapePanel && showSettings) panelWidthDp else 0.dp,
+        animationSpec = tween(240),
+        label = "chatPush"
+    )
 
     fun finishTutorial() {
         showSettings = false
@@ -295,6 +301,35 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     }
 
+    // Files shared into the app from other apps (ACTION_SEND / VIEW): import
+    // them exactly like gallery/file picks so they land as input attachments.
+    LaunchedEffect(viewModel.pendingSharedUris) {
+        val uris = viewModel.pendingSharedUris
+        if (uris.isNotEmpty()) {
+            viewModel.pendingSharedUris = emptyList()
+            val loaded = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    saveUriToArtifact(
+                        context = context,
+                        uri = uri,
+                        conversationId = viewModel.activeConversationId,
+                        enableSandbox = viewModel.enableSandbox,
+                        encodeImage = true
+                    )
+                }
+            }
+            pendingAttachments.addAll(loaded)
+        }
+    }
+
+    LaunchedEffect(viewModel.pendingSharedText) {
+        val text = viewModel.pendingSharedText
+        if (!text.isNullOrEmpty()) {
+            if (inputText.isBlank()) inputText = text
+            viewModel.pendingSharedText = null
+        }
+    }
+
     var stickToBottom by remember { mutableStateOf(true) }
 
     LaunchedEffect(listState) {
@@ -329,6 +364,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     Box(modifier = Modifier.fillMaxSize()) {
     ModalNavigationDrawer(
+        modifier = Modifier.padding(start = chatPushDp),
         drawerState = drawerState,
         gesturesEnabled = true,
         scrimColor = Color(0xBF000000),
@@ -1556,28 +1592,21 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     ) {
         if (isLandscapePanel) {
-            // Settings lives in the same left panel as the drawer; the chat
-            // stays visible (dimmed) on the right, tap it to close Settings.
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x99000000))
-                        .clickable { showSettings = false }
+            // Settings lives in the same left panel as the drawer. The chat is
+            // pushed to the right (via chatPushDp) and stays fully functional.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxHeight()
+                    .width(panelWidthDp)
+                    .background(Color(0xFF000000))
+            ) {
+                SettingsScreen(
+                    viewModel = viewModel,
+                    onBack = { showSettings = false },
+                    requestedPage = settingsRequestedPage,
+                    tutorialAnchors = tutorialAnchors
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxHeight()
-                        .width(panelWidthDp)
-                ) {
-                    SettingsScreen(
-                        viewModel = viewModel,
-                        onBack = { showSettings = false },
-                        requestedPage = settingsRequestedPage,
-                        tutorialAnchors = tutorialAnchors
-                    )
-                }
             }
         } else {
             SettingsScreen(
