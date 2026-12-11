@@ -557,44 +557,44 @@ class ToolExecutor(context: Context) {
         private val ANSI_OSC_REGEX = Regex("\\u001B\\][^\\u0007\\u001B]*(?:\\u0007|\\u001B\\\\)")
 
         fun openAiToolsArray(includeWebSearch: Boolean = false): JSONArray = JSONArray().apply {
-            put(tool("read_file", "Read a text file (with optional 1-based start_line/end_line) or an image file inside the workspace.", obj(
-                "path" to prop("string", "File path relative to home or absolute"),
-                "start_line" to prop("integer", "1-based start line (optional)"),
-                "end_line" to prop("integer", "1-based end line (optional)")
+            put(tool("read_file", "Read a text or image file from the workspace (optional 1-based start_line/end_line).", obj(
+                "path" to prop("string", "File path"),
+                "start_line" to prop("integer", "Start line (optional)"),
+                "end_line" to prop("integer", "End line (optional)")
             ), listOf("path")))
 
-            put(tool("write_file", "Create, overwrite, or append to a file inside the workspace.", obj(
-                "path" to prop("string", "Target file path or filename"),
-                "content" to prop("string", "File content to write"),
-                "append" to prop("boolean", "Append instead of overwriting (default false)")
+            put(tool("write_file", "Create/overwrite/append a workspace file.", obj(
+                "path" to prop("string", "Target path"),
+                "content" to prop("string", "Content"),
+                "append" to prop("boolean", "Append (default false)")
             ), listOf("path", "content")))
 
-            put(tool("run_command", "Run a shell command in /system/bin/sh inside a real PTY. Waits 5s; if still running, returns background task status and id.", obj(
-                "command" to prop("string", "Shell command to execute"),
-                "path" to prop("string", "Working directory (defaults to home)"),
+            put(tool("run_command", "Run shell command in a PTY (/system/bin/sh). Waits 5s; still running returns background id.", obj(
+                "command" to prop("string", "Command to execute"),
+                "path" to prop("string", "Working dir (default home)"),
                 "id" to prop("string", "Optional task id"),
-                "timeout_seconds" to prop("integer", "Optional timeout in seconds; notifies on timeout")
+                "timeout_seconds" to prop("integer", "Optional timeout (seconds); notifies on timeout")
             ), listOf("command")))
 
-            put(tool("manage", "Manage a background PTY task: inspect status/output, send_input (text, <enter>, <ctrl+c>, <ctrl+d>), or kill.", obj(
-                "action" to prop("string", "inspect, send_input, or kill"),
+            put(tool("manage", "Background PTY task: inspect output/status, send_input (<enter>, <ctrl+c>...), or kill.", obj(
+                "action" to prop("string", "inspect|send_input|kill"),
                 "id" to prop("string", "Task id"),
-                "input" to prop("string", "Input text or control key for send_input")
+                "input" to prop("string", "Input/control key (send_input)")
             ), listOf("action", "id")))
 
-            put(tool("wait", "Sleep for N seconds, set a timer on a background task, or wait until a background task finishes.", obj(
-                "seconds" to prop("integer", "Seconds to sleep or max timer duration (1-300; default 5 for sleep, 30 for task wait)"),
-                "id" to prop("string", "Optional background task id to wait on or inspect after timer"),
-                "wait_for_finish" to prop("boolean", "When id is set: true to return as soon as task ends (default true), false to wait full timer before inspecting")
+            put(tool("wait", "Sleep N seconds, or wait for a background task.", obj(
+                "seconds" to prop("integer", "Seconds (sleep, or max wait; task default 30)"),
+                "id" to prop("string", "Background task id"),
+                "wait_for_finish" to prop("boolean", "With id: return when task ends (default true)")
             ), emptyList()))
 
             if (includeWebSearch) {
-                put(tool("web_search", "Search the web for up-to-date information.", obj(
+                put(tool("web_search", "Search the web for current information.", obj(
                     "query" to prop("string", "Search query")
                 ), listOf("query")))
             }
 
-            put(tool("final_message", "Deliver the final response to the user and end tool execution.", obj(
+            put(tool("final_message", "Deliver final response and end tool execution.", obj(
                 "message" to prop("string", "Final response text")
             ), listOf("message")))
         }
