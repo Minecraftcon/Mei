@@ -1067,6 +1067,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
             modifier = Modifier.fillMaxSize()
         ) {
             if (viewModel.messages.isEmpty()) {
+                val auraTransition = rememberInfiniteTransition(label = "startupAura")
+                val auraX by auraTransition.animateFloat(
+                    initialValue = 0.18f,
+                    targetValue = 0.82f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 6000, easing = LinearOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "startupAuraX"
+                )
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawRect(
                         brush = Brush.verticalGradient(
@@ -1084,8 +1094,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 Color(0x2E102A6B),
                                 Color.Transparent
                             ),
-                            center = Offset(size.width * 0.5f, size.height * 0.96f),
-                            radius = size.width * 1.55f
+                            center = Offset(size.width * auraX, size.height * 0.96f),
+                            radius = size.width * 1.25f
                         )
                     )
                 }
