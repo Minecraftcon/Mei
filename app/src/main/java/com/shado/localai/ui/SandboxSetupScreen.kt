@@ -44,11 +44,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,24 +94,63 @@ fun SandboxSetupScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var phase by remember { mutableStateOf(SandboxSetupPhase.PROMPT) }
-    var networkingEnabled by remember { mutableStateOf(initialNetworking) }
-    var storageEnabled by remember { mutableStateOf(initialStorage) }
-    var installUtilities by remember { mutableStateOf(true) }
-    var installPython by remember { mutableStateOf(false) }
+    // Saveable setup state: survives rotation/recreation instead of resetting
+    // to the PROMPT screen with default toggles mid-install.
+    var phaseOrdinal by rememberSaveable { mutableIntStateOf(SandboxSetupPhase.PROMPT.ordinal) }
+    var networkingEnabled by rememberSaveable { mutableStateOf(initialNetworking) }
+    var storageEnabled by rememberSaveable { mutableStateOf(initialStorage) }
+    var installUtilities by rememberSaveable { mutableStateOf(true) }
+    var installPython by rememberSaveable { mutableStateOf(false) }
 
-    var stageText by remember { mutableStateOf("Fetching") }
-    var archiveName by remember { mutableStateOf("alpine-minirootfs-aarch64.tar.gz") }
-    var downloadSizeLabel by remember { mutableStateOf("") }
-    var downloadProgress by remember { mutableStateOf<Float?>(null) }
-    val updatingLines = remember { mutableStateListOf<String>() }
-    val utilityLines = remember { mutableStateListOf<String>() }
-    val pythonLines = remember { mutableStateListOf<String>() }
+    var stageText by rememberSaveable { mutableStateOf("Fetching") }
+    var archiveName by rememberSaveable { mutableStateOf("alpine-minirootfs-aarch64.tar.gz") }
+    var downloadSizeLabel by rememberSaveable { mutableStateOf("") }
+    var downloadProgressState by rememberSaveable { mutableFloatStateOf(-1f) }
+    val updatingLines = rememberSaveable(
+        saver = listSaver(save = { it.toList() }, restore = { mutableStateListOf<String>().apply { addAll(it) } })
+    ) { mutableStateListOf<String>() }
+    val utilityLines = rememberSaveable(
+        saver = listSaver(save = { it.toList() }, restore = { mutableStateListOf<String>().apply { addAll(it) } })
+    ) { mutableStateListOf<String>() }
+    val pythonLines = rememberSaveable(
+        saver = listSaver(save = { it.toList() }, restore = { mutableStateListOf<String>().apply { addAll(it) } })
+    ) { mutableStateListOf<String>() }
     var dotCount by remember { mutableIntStateOf(0) }
-    var testResult by remember { mutableStateOf<AlpineSandbox.SandboxTestResult?>(null) }
 
-    LaunchedEffect(phase) {
-        if (phase == SandboxSetupPhase.RUNNING) {
+    // SandboxTestResult fields encoded as: -1 unknown/null, 0 false, 1 true.
+    var resultSuccessCode by rememberSaveable { mutableIntStateOf(-1) }
+    var resultNetworkCode by rememberSaveable { mutableIntStateOf(-1) }
+    var resultStorageCode by rememberSaveable { mutableIntStateOf(-1) }
+    var resultUtilitiesCode by rememberSaveable { mutableIntStateOf(-1) }
+    var resultPythonCode by rememberSaveable { mutableIntStateOf(-1) }
+    var resultLogs by rememberSaveable { mutableStateOf("") }
+
+    fun codeToBool(code: Int): Boolean? = when (code) {
+        1 -> true
+        0 -> false
+        else -> null
+    }
+    fun boolToCode(value: Boolean?): Int = when (value) {
+        true -> 1
+        false -> 0
+        null -> -1
+    }
+
+    val testResult: AlpineSandbox.SandboxTestResult? = if (resultSuccessCode < 0) {
+        null
+    } else {
+        AlpineSandbox.SandboxTestResult(
+            success = resultSuccessCode == 1,
+            networkOk = codeToBool(resultNetworkCode),
+            storageOk = codeToBool(resultStorageCode),
+            utilitiesOk = codeToBool(resultUtilitiesCode),
+            pythonOk = codeToBool(resultPythonCode),
+            logs = resultLogs
+        )
+    }
+
+    LaunchedEffect(phaseOrdinal) {
+        if (phaseOrdinal == SandboxSetupPhase.RUNNING.ordinal) {
             while (true) {
                 delay(380)
                 dotCount = (dotCount + 1) % 4
@@ -116,17 +158,11 @@ fun SandboxSetupScreen(
         }
     }
 
-    fun startSetup() {
-        phase = SandboxSetupPhase.RUNNING
-        stageText = "Fetching"
-        archiveName = "alpine-minirootfs-aarch64.tar.gz"
-        downloadSizeLabel = ""
-        downloadProgress = null
-        updatingLines.clear()
-        utilityLines.clear()
-        pythonLines.clear()
-        testResult = null
-        scope.launch {
+    // The install job lives in LaunchedEffect(phaseOrdinal): if the composition
+    // is recreated while RUNNING (e.g. rotation), the effect restarts the job
+    // instead of dropping back to a dead prompt screen.
+    LaunchedEffect(phaseOrdinal) {
+        if (phaseOrdinal == SandboxSetupPhase.RUNNING.ordinal) {
             val res = withContext(Dispatchers.IO) {
                 AlpineSandbox.runSelfTest(
                     context = context,
@@ -136,7 +172,7 @@ fun SandboxSetupScreen(
                     installPython = installPython,
                     onArchiveName = { name -> archiveName = name },
                     onStage = { stage -> stageText = stage },
-                    onProgress = { prog -> downloadProgress = prog },
+                    onProgress = { prog -> downloadProgressState = prog ?: -1f },
                     onStepLine = { key, line ->
                         scope.launch(Dispatchers.Main) {
                             when (key) {
@@ -158,9 +194,31 @@ fun SandboxSetupScreen(
                     }
                 )
             }
-            testResult = res
-            phase = SandboxSetupPhase.RESULT
+            resultSuccessCode = boolToCode(res.success)
+            resultNetworkCode = boolToCode(res.networkOk)
+            resultStorageCode = boolToCode(res.storageOk)
+            resultUtilitiesCode = boolToCode(res.utilitiesOk)
+            resultPythonCode = boolToCode(res.pythonOk)
+            resultLogs = res.logs
+            phaseOrdinal = SandboxSetupPhase.RESULT.ordinal
         }
+    }
+
+    fun startSetup() {
+        stageText = "Fetching"
+        archiveName = "alpine-minirootfs-aarch64.tar.gz"
+        downloadSizeLabel = ""
+        downloadProgressState = -1f
+        updatingLines.clear()
+        utilityLines.clear()
+        pythonLines.clear()
+        resultSuccessCode = -1
+        resultNetworkCode = -1
+        resultStorageCode = -1
+        resultUtilitiesCode = -1
+        resultPythonCode = -1
+        resultLogs = ""
+        phaseOrdinal = SandboxSetupPhase.RUNNING.ordinal
     }
 
     Box(
@@ -171,6 +229,7 @@ fun SandboxSetupScreen(
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 20.dp)
     ) {
+        val phase = SandboxSetupPhase.entries[phaseOrdinal]
         when (phase) {
             SandboxSetupPhase.PROMPT -> {
                 Column(
@@ -372,7 +431,7 @@ fun SandboxSetupScreen(
                                 }
                             }
 
-                            val prog = if (stage == "Downloading") downloadProgress else null
+                            val prog = if (stage == "Downloading" && downloadProgressState >= 0f) downloadProgressState else null
                             if (prog != null) {
                                 LinearWavyProgressIndicator(
                                     progress = { prog },
