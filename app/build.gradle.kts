@@ -87,6 +87,10 @@ dependencies {
 
     implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
 
+    // Terminal emulator parser for faithful rendering of command output
+    // (cursor movements, \r redraws). Experiment on branch `test`.
+    implementation("com.github.termux.termux-app:terminal-emulator:v0.118.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // PDF text layer / outline / vector annotation (pinned: >=2.0.26 pulls a

@@ -53,6 +53,9 @@ class ToolExecutor(context: Context) {
 
     private fun formatTtyOutput(raw: String): String {
         if (raw.isEmpty()) return ""
+        // Experiment (branch `test`): faithful terminal-emulator rendering of
+        // cursor-addressed output; fall back to regex stripping on failure.
+        TerminalRender.render(raw)?.let { return it }
         val noAnsi = raw
             .replace(ANSI_OSC_REGEX, "")
             .replace(ANSI_CSI_REGEX, "")
