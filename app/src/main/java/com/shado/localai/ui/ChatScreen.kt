@@ -176,6 +176,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
     var openArtifact by remember { mutableStateOf<Pair<java.io.File, String>?>(null) }
     var menuForConvId by remember { mutableStateOf<Long?>(null) }
     var renamingConv by remember { mutableStateOf<Conversation?>(null) }
+    var tutorialStep by remember { mutableStateOf(0) }
+    var settingsRequestedPage by remember { mutableStateOf<SettingsPage?>(null) }
+    val tutorialAnchors = remember { TutorialAnchorRegistry() }
     val pendingAttachments = remember { mutableStateListOf<PendingAttachment>() }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -187,6 +190,52 @@ fun ChatScreen(viewModel: ChatViewModel) {
         label = "drawerProgress"
     )
     val scope = rememberCoroutineScope()
+
+    fun finishTutorial() {
+        showSettings = false
+        showModelMenu = false
+        settingsRequestedPage = null
+        scope.launch { drawerState.close() }
+        viewModel.finishTutorial()
+    }
+
+    fun advanceTutorial() {
+        if (!viewModel.showTutorial) return
+        when (tutorialStep) {
+            0 -> {
+                tutorialStep = 1
+                scope.launch { drawerState.open() }
+            }
+            1 -> {
+                tutorialStep = 2
+                settingsRequestedPage = SettingsPage.MAIN
+                scope.launch { drawerState.close() }
+                showSettings = true
+            }
+            2 -> {
+                tutorialStep = 3
+                settingsRequestedPage = SettingsPage.API_MANAGEMENT
+            }
+            3 -> {
+                tutorialStep = 4
+                settingsRequestedPage = SettingsPage.MODELS
+            }
+            4 -> {
+                tutorialStep = 5
+                settingsRequestedPage = null
+                showSettings = false
+            }
+            else -> finishTutorial()
+        }
+    }
+
+    LaunchedEffect(viewModel.showTutorial) {
+        if (viewModel.showTutorial) {
+            tutorialStep = 0
+        } else {
+            settingsRequestedPage = null
+        }
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -468,7 +517,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         },
                         shape = RoundedCornerShape(16.dp),
                         color = Color(0xFF13151A),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(tutorialAnchors.modifier("drawer_settings"))
                     ) {
                         Row(
                             modifier = Modifier
@@ -540,7 +591,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         titleContentColor = Color(0xFFE3E3E3)
                     ),
                     navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                        IconButton(
+                            onClick = { scope.launch { drawerState.open() } },
+                            modifier = tutorialAnchors.modifier("menu")
+                        ) {
                             Icon(Lucide.Menu, contentDescription = "Menu", tint = Color(0xFFE3E3E3))
                         }
                     },
@@ -556,7 +610,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
+                                modifier = tutorialAnchors.modifier("model_selector")
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { showModelMenu = !showModelMenu }
                                     .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -1483,7 +1537,19 @@ fun ChatScreen(viewModel: ChatViewModel) {
     ) {
         SettingsScreen(
             viewModel = viewModel,
-            onBack = { showSettings = false }
+            onBack = { showSettings = false },
+            requestedPage = settingsRequestedPage,
+            tutorialAnchors = tutorialAnchors
+        )
+    }
+
+    if (viewModel.showTutorial) {
+        BackHandler { finishTutorial() }
+        TutorialOverlay(
+            stepIndex = tutorialStep,
+            anchors = tutorialAnchors,
+            onNext = { advanceTutorial() },
+            onSkip = { finishTutorial() }
         )
     }
     }

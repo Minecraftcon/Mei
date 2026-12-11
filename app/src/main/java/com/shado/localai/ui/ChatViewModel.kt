@@ -135,6 +135,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var showSandboxSetup by mutableStateOf(false)
         private set
+    var showTutorial by mutableStateOf(false)
+        private set
 
     fun setSandboxEnabled(enabled: Boolean) {
         enableSandbox = enabled
@@ -160,6 +162,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         storage.setBoolPref("sandbox_setup_shown", true)
         setSandboxEnabled(false)
         showSandboxSetup = false
+        maybeStartTutorial()
     }
 
     fun completeSandboxSetup(networking: Boolean, storageAccess: Boolean, success: Boolean) {
@@ -168,6 +171,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         setMountAndroidDirsEnabled(storageAccess)
         setSandboxEnabled(success)
         showSandboxSetup = false
+        maybeStartTutorial()
+    }
+
+    private fun maybeStartTutorial() {
+        if (!storage.getBoolPref("tutorial_shown", false)) {
+            showTutorial = true
+        }
+    }
+
+    fun finishTutorial() {
+        storage.setBoolPref("tutorial_shown", true)
+        showTutorial = false
     }
 
     var activeWebSearchProvider by mutableStateOf<WebSearchProvider?>(null)
@@ -232,6 +247,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         mountAndroidDirs = storage.getBoolPref("mount_android_dirs", false)
         sandboxNetworking = storage.getBoolPref("sandbox_networking", true)
         showSandboxSetup = !storage.getBoolPref("sandbox_setup_shown", false)
+        showTutorial = !showSandboxSetup && !storage.getBoolPref("tutorial_shown", false)
         ttsAutoSpeak = storage.getBoolPref("tts_auto_speak", false)
         ttsRate = storage.getStringPref("tts_rate", "1.0").toFloatOrNull()?.coerceIn(0.5f, 2.0f) ?: 1.0f
         ttsPitch = storage.getStringPref("tts_pitch", "1.0").toFloatOrNull()?.coerceIn(0.5f, 1.5f) ?: 1.0f

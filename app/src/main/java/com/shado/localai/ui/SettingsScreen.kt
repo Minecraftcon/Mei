@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +74,7 @@ import com.shado.localai.data.BuiltInProvider
 import com.shado.localai.data.ModelConfig
 import com.shado.localai.data.WebSearchProvider
 
-private enum class SettingsPage {
+internal enum class SettingsPage {
     MAIN,
     API_MANAGEMENT,
     MODELS,
@@ -88,9 +90,11 @@ private enum class SettingsPage {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     viewModel: ChatViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    requestedPage: SettingsPage? = null,
+    tutorialAnchors: TutorialAnchorRegistry? = null
 ) {
     var page by remember { mutableStateOf(SettingsPage.MAIN) }
     var editingApi by remember { mutableStateOf<ApiConfig?>(null) }
@@ -99,6 +103,15 @@ fun SettingsScreen(
     var editingModel by remember { mutableStateOf<ModelConfig?>(null) }
     var modelSearch by remember { mutableStateOf("") }
     var editingWebSearchProvider by remember { mutableStateOf<WebSearchProvider?>(null) }
+
+    LaunchedEffect(requestedPage) {
+        if (requestedPage != null) {
+            editingApi = null
+            selectedApiForModels = null
+            modelSearch = ""
+            page = requestedPage
+        }
+    }
 
     fun handleBack() {
         when (page) {
@@ -211,7 +224,8 @@ fun SettingsScreen(
                         icon = Lucide.Key,
                         title = "API Management",
                         subtitle = if (apiCount == 0) "Manage your API keys" else "$apiCount API${if (apiCount == 1) "" else "s"} configured",
-                        onClick = { page = SettingsPage.API_MANAGEMENT }
+                        onClick = { page = SettingsPage.API_MANAGEMENT },
+                        modifier = tutorialAnchors?.modifier("api_management") ?: Modifier
                     )
                     SettingsRow(
                         icon = Lucide.Cpu,
@@ -280,6 +294,7 @@ fun SettingsScreen(
                 SettingsPage.API_MANAGEMENT -> {
                     Row(
                         modifier = Modifier
+                            .then(tutorialAnchors?.modifier("add_api") ?: Modifier)
                             .fillMaxWidth()
                             .clickable {
                                 editingApi = null
@@ -355,7 +370,9 @@ fun SettingsScreen(
                                 text = "Add an API in API Management first.",
                                 color = Color(0xFF8E918F),
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(vertical = 16.dp)
+                                modifier = Modifier
+                                    .then(tutorialAnchors?.modifier("models_first_api") ?: Modifier)
+                                    .padding(vertical = 16.dp)
                             )
                         } else {
                             Text(
@@ -365,10 +382,17 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(vertical = 8.dp)
                             )
                             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                                items(viewModel.apis, key = { it.id }) { api ->
+                                itemsIndexed(viewModel.apis, key = { _, api -> api.id }) { apiIndex, api ->
                                     val count = viewModel.models.count { it.apiId == api.id }
                                     Row(
                                         modifier = Modifier
+                                            .then(
+                                                if (apiIndex == 0) {
+                                                    tutorialAnchors?.modifier("models_first_api") ?: Modifier
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                             .fillMaxWidth()
                                             .clickable {
                                                 selectedApiForModels = api
@@ -801,10 +825,11 @@ private fun SettingsRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(vertical = 18.dp),
