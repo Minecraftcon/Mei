@@ -955,6 +955,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         appendLine("  * Pin #N on page P at (x=..., y=...): Normalized 0.0..1.0 coordinates from top-left (0,0) to bottom-right (1,1) pointing directly at the target element/region (also shown as numbered yellow circle N on attached page image if multimodal).")
                         appendLine("  * Highlight on page P box (x=x1..x2, y=y1..y2): Normalized bounding box of the region the user highlighted to target or emphasize.")
                         appendLine("  * Pen stroke / Text note: Freehand markup or text note placed by the user at that location.")
+                        appendLine("- [User comments on the document:]: Numbered comments attached to selected text. Apply every comment to its quoted selection in one combined revision.")
                         append("Apply the requested edit directly in a single tool call (write_file for text/code/csv, or one run_command python script for pdf/xlsx/charts). Skip exploratory ls/read_file calls. Reply briefly when done.")
                     }
                     artifactEditHistory.add(ApiMessage(role = "system", content = sys))

@@ -9,12 +9,16 @@ import android.graphics.Typeface
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.text.style.ReplacementSpan
 import android.text.style.URLSpan
 import android.util.LruCache
 import android.util.TypedValue
+import android.view.ActionMode
 import android.view.GestureDetector
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.TextView
@@ -412,6 +416,8 @@ private object MarkwonCache {
     }
 }
 
+private const val COMMENT_ACTION_ID = 0x00C0FFEE
+
 @Composable
 fun MarkdownLatexText(
     markdown: String,
@@ -421,11 +427,13 @@ fun MarkdownLatexText(
     textColor: Int = Color.parseColor("#E3E3E3"),
     conversationId: Long = 0L,
     onOpenArtifact: ((File, String) -> Unit)? = null,
-    onTap: (() -> Unit)? = null
+    onTap: (() -> Unit)? = null,
+    onAddComment: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val currentOnTap = rememberUpdatedState(onTap)
     val currentOnOpenArtifact = rememberUpdatedState(onOpenArtifact)
+    val currentOnAddComment = rememberUpdatedState(onAddComment)
     val density = context.resources.displayMetrics.density
     val markwon = remember(context, isStreaming, useGeminiStyle) {
         MarkwonCache.get(context, textColor, enableLatex = !isStreaming, useGeminiStyle = useGeminiStyle)
@@ -453,30 +461,59 @@ fun MarkdownLatexText(
                                 typeface = if (useGeminiStyle) Typeface.SANS_SERIF else Typeface.MONOSPACE
                                 setLineSpacing(0f, 1.25f)
                                 val tv = this
-                                val detector = GestureDetector(
-                                    ctx,
-                                    object : GestureDetector.SimpleOnGestureListener() {
-                                        override fun onDown(e: MotionEvent): Boolean = true
-                                        override fun onSingleTapUp(e: MotionEvent): Boolean {
-                                            val spanned = tv.text as? Spanned
-                                            val layout = tv.layout
-                                            if (spanned != null && layout != null) {
-                                                val x = (e.x - tv.totalPaddingLeft + tv.scrollX).toInt()
-                                                val y = (e.y - tv.totalPaddingTop + tv.scrollY).toInt()
-                                                val line = layout.getLineForVertical(y)
-                                                val off = layout.getOffsetForHorizontal(line, x.toFloat())
-                                                val links = spanned.getSpans(off, off, ClickableSpan::class.java)
-                                                if (links.isNotEmpty()) {
-                                                    links[0].onClick(tv)
-                                                    return true
-                                                }
-                                            }
-                                            currentOnTap.value?.invoke()
+                                if (onAddComment != null) {
+                                    // Selection mode: let the platform provide normal text
+                                    // selection handles and allow commenting on the selection.
+                                    setTextIsSelectable(true)
+                                    movementMethod = LinkMovementMethod.getInstance()
+                                    setCustomSelectionActionModeCallback(object : ActionMode.Callback {
+                                        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                                            menu.add(Menu.NONE, COMMENT_ACTION_ID, Menu.NONE, "Comment")
                                             return true
                                         }
-                                    }
-                                )
-                                setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+
+                                        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = true
+
+                                        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                                            if (item.itemId != COMMENT_ACTION_ID) return false
+                                            val a = minOf(selectionStart, selectionEnd).coerceAtLeast(0)
+                                            val b = maxOf(selectionStart, selectionEnd).coerceAtLeast(0)
+                                            val selected = if (b > a) text.subSequence(a, b).toString() else ""
+                                            if (selected.isNotBlank()) {
+                                                currentOnAddComment.value?.invoke(selected)
+                                            }
+                                            mode.finish()
+                                            return true
+                                        }
+
+                                        override fun onDestroyActionMode(mode: ActionMode) = Unit
+                                    })
+                                } else {
+                                    val detector = GestureDetector(
+                                        ctx,
+                                        object : GestureDetector.SimpleOnGestureListener() {
+                                            override fun onDown(e: MotionEvent): Boolean = true
+                                            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                                                val spanned = tv.text as? Spanned
+                                                val layout = tv.layout
+                                                if (spanned != null && layout != null) {
+                                                    val x = (e.x - tv.totalPaddingLeft + tv.scrollX).toInt()
+                                                    val y = (e.y - tv.totalPaddingTop + tv.scrollY).toInt()
+                                                    val line = layout.getLineForVertical(y)
+                                                    val off = layout.getOffsetForHorizontal(line, x.toFloat())
+                                                    val links = spanned.getSpans(off, off, ClickableSpan::class.java)
+                                                    if (links.isNotEmpty()) {
+                                                        links[0].onClick(tv)
+                                                        return true
+                                                    }
+                                                }
+                                                currentOnTap.value?.invoke()
+                                                return true
+                                            }
+                                        }
+                                    )
+                                    setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+                                }
                             }
                         },
                         update = { view ->

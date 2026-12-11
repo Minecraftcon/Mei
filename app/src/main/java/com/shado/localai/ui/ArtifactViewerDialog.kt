@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -124,6 +125,7 @@ import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.Highlighter
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MapPin
+import com.composables.icons.lucide.MessageSquare
 import com.composables.icons.lucide.Palette
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Plus
@@ -132,11 +134,13 @@ import com.composables.icons.lucide.Save
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.Type
 import com.composables.icons.lucide.Undo2
+import com.composables.icons.lucide.X
 import com.shado.localai.tools.ArtifactFileUtils
 import com.shado.localai.tools.CsvCodec
 import com.shado.localai.tools.XlsxCodec
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.ScrollEvent
+import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import kotlinx.coroutines.Dispatchers
@@ -191,6 +195,12 @@ private data class DiffLine(
     val text: String,
     val oldLine: Int?,
     val newLine: Int?
+)
+
+private data class TextComment(
+    val id: Long = System.nanoTime(),
+    val snippet: String,
+    val comment: String
 )
 
 private fun computeLineDiff(oldText: String, newText: String): List<DiffLine> {
@@ -306,6 +316,11 @@ fun ArtifactViewerDialog(
         mutableStateOf(if (hasPreview) TextTabMode.PREVIEW else TextTabMode.EDIT)
     }
     var textMenuExpanded by remember { mutableStateOf(false) }
+    val textComments = remember(file.absolutePath) { mutableStateListOf<TextComment>() }
+    var soraSelectionText by remember { mutableStateOf<String?>(null) }
+    var soraEditor by remember { mutableStateOf<CodeEditor?>(null) }
+    var pendingCommentSnippet by remember { mutableStateOf<String?>(null) }
+    var commentDraft by remember { mutableStateOf("") }
 
     // Spreadsheet state
     var gridRows by remember(file.absolutePath) { mutableStateOf<List<List<String>>>(listOf(listOf(""))) }
@@ -1136,6 +1151,7 @@ fun ArtifactViewerDialog(
                                         modifier = Modifier.fillMaxSize(),
                                         factory = { ctx ->
                                             CodeEditor(ctx).apply {
+                                                soraEditor = this
                                                 layoutParams = ViewGroup.LayoutParams(
                                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -1145,7 +1161,13 @@ fun ArtifactViewerDialog(
                                                 setTextSize(13.5f)
                                                 isWordwrap = true
                                                 setLineSpacing(2f, 1.15f)
-                                                val bottomPad = (110 * ctx.resources.displayMetrics.density).toInt()
+                                                val density = ctx.resources.displayMetrics.density
+                                                // Give the gutter a little breathing room so the
+                                                // line numbers and divider do not look cramped.
+                                                setLineNumberMarginLeft(8f * density)
+                                                setDividerMargin(8f * density, 10f * density)
+                                                setDividerWidth(1f * density)
+                                                val bottomPad = (110 * density).toInt()
                                                 setPadding(0, 0, 0, bottomPad)
                                                 colorScheme = EditorColorScheme().apply {
                                                     setColor(EditorColorScheme.WHOLE_BACKGROUND, android.graphics.Color.BLACK)
@@ -1175,6 +1197,19 @@ fun ArtifactViewerDialog(
                                                 subscribeEvent(ScrollEvent::class.java) { _, _ ->
                                                     isInputCollapsed = true
                                                     textMenuExpanded = false
+                                                }
+                                                subscribeEvent(SelectionChangeEvent::class.java) { event, _ ->
+                                                    if (!event.isSelected) {
+                                                        soraSelectionText = null
+                                                        return@subscribeEvent
+                                                    }
+                                                    val content = text
+                                                    val a = minOf(event.left.index, event.right.index).coerceAtLeast(0)
+                                                    val b = maxOf(event.left.index, event.right.index)
+                                                        .coerceAtMost(content.length)
+                                                    soraSelectionText = if (b > a) {
+                                                        runCatching { content.substring(a, b) }.getOrNull()
+                                                    } else null
                                                 }
                                             }
                                         },
@@ -1325,7 +1360,13 @@ fun ArtifactViewerDialog(
                                                 markdown = textContent,
                                                 isStreaming = false,
                                                 useGeminiStyle = true,
-                                                conversationId = conversationId
+                                                conversationId = conversationId,
+                                                onAddComment = { selected ->
+                                                    if (selected.isNotBlank()) {
+                                                        pendingCommentSnippet = selected
+                                                        commentDraft = ""
+                                                    }
+                                                }
                                             )
                                         }
                                     }
@@ -1747,135 +1788,194 @@ fun ArtifactViewerDialog(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                AnimatedContent(
-                    targetState = isInputCollapsed,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "artifact_input_pill"
-                ) { collapsed ->
-                    if (collapsed) {
-                        // Wide-but-short collapsed pill over the bottom navbar
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFF1E1F20),
-                            tonalElevation = 0.dp,
-                            shadowElevation = 6.dp,
-                            modifier = Modifier
-                                .width(148.dp)
-                                .height(28.dp)
-                                .clip(CircleShape)
-                                .clickable { isInputCollapsed = false }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                if (isGenerating) {
-                                    Text(
-                                        text = aiStatus ?: "Updating...",
-                                        color = Color(0xFFA8C7FA),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 12.dp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (kind == ArtifactKind.TEXT) {
+                        val selectedForComment = soraSelectionText
+                        if (textTabMode == TextTabMode.EDIT && !selectedForComment.isNullOrBlank()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFF1B3A6B),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val liveSelection = soraEditor?.let { ed ->
+                                            if (ed.cursor.isSelected) {
+                                                val a = minOf(ed.cursor.left, ed.cursor.right).coerceAtLeast(0)
+                                                val b = maxOf(ed.cursor.left, ed.cursor.right)
+                                                    .coerceAtMost(ed.text.length)
+                                                if (b > a) runCatching { ed.text.substring(a, b) }.getOrNull() else null
+                                            } else null
+                                        }
+                                        pendingCommentSnippet = liveSelection ?: selectedForComment
+                                        commentDraft = ""
+                                        soraSelectionText = null
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Lucide.MessageSquare,
+                                        contentDescription = null,
+                                        tint = Color(0xFFA8C7FA),
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(44.dp)
-                                            .height(4.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF6E7175))
+                                    Text(
+                                        text = "Comment selection",
+                                        color = Color(0xFFA8C7FA),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
                         }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(36.dp),
-                            color = Color(0xFF1E1F20),
-                            tonalElevation = 0.dp,
-                            modifier = Modifier
-                                .fillMaxWidth(0.94f)
-                                .heightIn(min = 64.dp, max = 260.dp)
-                        ) {
-                            Row(
+                        if (textComments.isNotEmpty()) {
+                            TextCommentTray(
+                                comments = textComments,
+                                onRemove = { textComments.remove(it) }
+                            )
+                        }
+                    }
+                    AnimatedContent(
+                        targetState = isInputCollapsed,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "artifact_input_pill"
+                    ) { collapsed ->
+                        if (collapsed) {
+                            // Wide-but-short collapsed pill over the bottom navbar
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFF1E1F20),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 6.dp,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.Bottom
+                                    .width(148.dp)
+                                    .height(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable { isInputCollapsed = false }
                             ) {
-                                TextField(
-                                    value = aiPrompt,
-                                    onValueChange = { aiPrompt = it },
-                                    placeholder = {
-                                        Text(
-                                            "Ask LocalAI...",
-                                            color = Color(0xFF8E918F)
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp, max = 164.dp),
-                                    singleLine = false,
-                                    maxLines = 6,
-                                    colors = TextFieldDefaults.colors(
-                                        focusedTextColor = Color(0xFFE3E3E3),
-                                        unfocusedTextColor = Color(0xFFE3E3E3),
-                                        focusedContainerColor = Color.Transparent,
-                                        unfocusedContainerColor = Color.Transparent,
-                                        disabledContainerColor = Color.Transparent,
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent,
-                                        disabledIndicatorColor = Color.Transparent
-                                    )
-                                )
-                                FilledIconButton(
-                                    onClick = {
-                                        if (isGenerating) {
-                                            onStopGeneration()
-                                        } else if (aiPrompt.isNotBlank()) {
-                                            val instruction = aiPrompt.trim()
-                                            aiPrompt = ""
-                                            isInputCollapsed = true
-                                            scope.launch {
-                                                val (focusSummary, focusImages) = withContext(Dispatchers.IO) {
-                                                    buildArtifactFocusForAi(
-                                                        kind = kind,
-                                                        file = file,
-                                                        gridRows = gridRows,
-                                                        selectedCell = selectedCell,
-                                                        markedRowIndices = markedRows.filterValues { it }.keys.sorted(),
-                                                        pdfStrokes = pdfStrokes.toList(),
-                                                        pdfTexts = pdfTexts.toList(),
-                                                        pdfPins = pdfPins.toList()
-                                                    )
-                                                }
-                                                onSendAiEdit(instruction, focusSummary, focusImages)
-                                            }
-                                        }
-                                    },
-                                    enabled = isGenerating || aiPrompt.isNotBlank(),
-                                    colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = Color(0xFF1B3A6B),
-                                        contentColor = Color(0xFFA8C7FA),
-                                        disabledContainerColor = Color(0xFF2B2D30),
-                                        disabledContentColor = Color(0xFF6E7175)
-                                    ),
-                                    modifier = Modifier
-                                        .padding(bottom = 6.dp)
-                                        .size(44.dp)
-                                ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     if (isGenerating) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(14.dp)
-                                                .clip(RoundedCornerShape(3.dp))
-                                                .background(Color(0xFFA8C7FA))
+                                        Text(
+                                            text = aiStatus ?: "Updating...",
+                                            color = Color(0xFFA8C7FA),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 12.dp)
                                         )
                                     } else {
-                                        Icon(
-                                            Lucide.ArrowUp,
-                                            contentDescription = "Send",
-                                            modifier = Modifier.size(18.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .width(44.dp)
+                                                .height(4.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF6E7175))
                                         )
+                                    }
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(36.dp),
+                                color = Color(0xFF1E1F20),
+                                tonalElevation = 0.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.94f)
+                                    .heightIn(min = 64.dp, max = 260.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    TextField(
+                                        value = aiPrompt,
+                                        onValueChange = { aiPrompt = it },
+                                        placeholder = {
+                                            Text(
+                                                "Ask LocalAI...",
+                                                color = Color(0xFF8E918F)
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp, max = 164.dp),
+                                        singleLine = false,
+                                        maxLines = 6,
+                                        colors = TextFieldDefaults.colors(
+                                            focusedTextColor = Color(0xFFE3E3E3),
+                                            unfocusedTextColor = Color(0xFFE3E3E3),
+                                            focusedContainerColor = Color.Transparent,
+                                            unfocusedContainerColor = Color.Transparent,
+                                            disabledContainerColor = Color.Transparent,
+                                            focusedIndicatorColor = Color.Transparent,
+                                            unfocusedIndicatorColor = Color.Transparent,
+                                            disabledIndicatorColor = Color.Transparent
+                                        )
+                                    )
+                                    FilledIconButton(
+                                        onClick = {
+                                            if (isGenerating) {
+                                                onStopGeneration()
+                                            } else if (aiPrompt.isNotBlank() || textComments.isNotEmpty()) {
+                                                val instruction = aiPrompt.trim()
+                                                    .ifBlank { "Apply my comments to the document." }
+                                                val commentsSnapshot = textComments.toList()
+                                                val markedRowsSnapshot = markedRows.filterValues { it }.keys.sorted()
+                                                aiPrompt = ""
+                                                isInputCollapsed = true
+                                                textComments.clear()
+                                                scope.launch {
+                                                    val (focusSummary, focusImages) = withContext(Dispatchers.IO) {
+                                                        buildArtifactFocusForAi(
+                                                            kind = kind,
+                                                            file = file,
+                                                            gridRows = gridRows,
+                                                            selectedCell = selectedCell,
+                                                            markedRowIndices = markedRowsSnapshot,
+                                                            pdfStrokes = pdfStrokes.toList(),
+                                                            pdfTexts = pdfTexts.toList(),
+                                                            pdfPins = pdfPins.toList(),
+                                                            textComments = commentsSnapshot
+                                                        )
+                                                    }
+                                                    onSendAiEdit(instruction, focusSummary, focusImages)
+                                                }
+                                            }
+                                        },
+                                        enabled = isGenerating || aiPrompt.isNotBlank() || textComments.isNotEmpty(),
+                                        colors = IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = Color(0xFF1B3A6B),
+                                            contentColor = Color(0xFFA8C7FA),
+                                            disabledContainerColor = Color(0xFF2B2D30),
+                                            disabledContentColor = Color(0xFF6E7175)
+                                        ),
+                                        modifier = Modifier
+                                            .padding(bottom = 6.dp)
+                                            .size(44.dp)
+                                    ) {
+                                        if (isGenerating) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(Color(0xFFA8C7FA))
+                                            )
+                                        } else {
+                                            Icon(
+                                                Lucide.ArrowUp,
+                                                contentDescription = "Send",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1916,6 +2016,75 @@ fun ArtifactViewerDialog(
             },
             dismissButton = {
                 TextButton(onClick = { showCustomColorDialog = false }) {
+                    Text("Cancel", color = Color(0xFF8E918F))
+                }
+            }
+        )
+    }
+
+    // Add text comment on the current selection
+    val commentTarget = pendingCommentSnippet
+    if (commentTarget != null) {
+        AlertDialog(
+            onDismissRequest = {
+                pendingCommentSnippet = null
+                commentDraft = ""
+            },
+            containerColor = Color(0xFF1E1F20),
+            title = { Text("Add comment", color = Color(0xFFE3E3E3)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Selected text",
+                        color = Color(0xFF8E918F),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "\u201C${commentTarget.trim()}\u201D",
+                        color = Color(0xFFC4C7C5),
+                        fontSize = 12.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    OutlinedTextField(
+                        value = commentDraft,
+                        onValueChange = { commentDraft = it },
+                        placeholder = { Text("Make this a little better...", color = Color(0xFF8E918F)) },
+                        minLines = 2,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = commentDraft.isNotBlank(),
+                    onClick = {
+                        textComments.add(
+                            TextComment(
+                                snippet = commentTarget.trim(),
+                                comment = commentDraft.trim()
+                            )
+                        )
+                        pendingCommentSnippet = null
+                        commentDraft = ""
+                        isInputCollapsed = false
+                    }
+                ) {
+                    Text(
+                        "Add comment",
+                        color = if (commentDraft.isNotBlank()) Color(0xFFA8C7FA) else Color(0xFF6E7175)
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingCommentSnippet = null
+                        commentDraft = ""
+                    }
+                ) {
                     Text("Cancel", color = Color(0xFF8E918F))
                 }
             }
@@ -2035,8 +2204,20 @@ private fun buildArtifactFocusForAi(
     markedRowIndices: List<Int>,
     pdfStrokes: List<PdfStroke>,
     pdfTexts: List<PdfTextOverlay>,
-    pdfPins: List<PdfPin>
+    pdfPins: List<PdfPin>,
+    textComments: List<TextComment> = emptyList()
 ): Pair<String, List<String>> {
+    val commentSummary = if (textComments.isNotEmpty()) {
+        buildString {
+            appendLine("[User comments on the document:]")
+            textComments.forEachIndexed { idx, c ->
+                val snippet = c.snippet.trim().replace("\n", " \u23CE ")
+                appendLine("${idx + 1}. Selected text: \"$snippet\"")
+                appendLine("   Comment: ${c.comment.trim()}")
+            }
+            appendLine("Apply each comment to the matching selected text. Treat them as one combined revision request.")
+        }.trim()
+    } else ""
     return when (kind) {
         ArtifactKind.XLSX, ArtifactKind.CSV -> {
             val summary = buildString {
@@ -2052,11 +2233,14 @@ private fun buildArtifactFocusForAi(
                     }
                 }
             }.trim()
-            summary to emptyList()
+            val combined = listOf(summary, commentSummary)
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+            combined to emptyList()
         }
         ArtifactKind.PDF -> {
             val hasMarks = pdfPins.isNotEmpty() || pdfStrokes.isNotEmpty() || pdfTexts.isNotEmpty()
-            if (!hasMarks) return "" to emptyList()
+            if (!hasMarks) return commentSummary to emptyList()
             val summary = buildString {
                 appendLine("[User annotations/pointers on PDF:]")
                 pdfPins.forEachIndexed { idx, pin ->
@@ -2162,8 +2346,76 @@ private fun buildArtifactFocusForAi(
                     }
                 }
             }
-            summary to images
+            val combined = listOf(summary, commentSummary)
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+            combined to images
         }
-        else -> "" to emptyList()
+        else -> commentSummary to emptyList()
+    }
+}
+
+@Composable
+private fun TextCommentTray(
+    comments: List<TextComment>,
+    onRemove: (TextComment) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF141518)
+    ) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (comments.size == 1) "1 comment" else "${comments.size} comments",
+                color = Color(0xFF8E918F),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+            comments.forEach { c ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF1E1F20)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.widthIn(max = 190.dp)) {
+                            Text(
+                                text = "\u201C${c.snippet.replace("\n", " ").trim()}\u201D",
+                                color = Color(0xFF8E918F),
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = c.comment,
+                                color = Color(0xFFE3E3E3),
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRemove(c) },
+                            modifier = Modifier.size(26.dp)
+                        ) {
+                            Icon(
+                                Lucide.X,
+                                contentDescription = "Remove comment",
+                                tint = Color(0xFF8E918F),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
