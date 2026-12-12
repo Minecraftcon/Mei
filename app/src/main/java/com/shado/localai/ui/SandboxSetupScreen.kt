@@ -175,19 +175,26 @@ fun SandboxSetupScreen(
                     onProgress = { prog -> downloadProgressState = prog ?: -1f },
                     onStepLine = { key, line ->
                         scope.launch(Dispatchers.Main) {
+                            if (key == "download_size") downloadSizeLabel = line
+                        }
+                    },
+                    onStepSnapshot = { key, lines ->
+                        // termEmu-rendered screen snapshot: replace (not append)
+                        // so `\r` progress redraws collapse onto their line.
+                        scope.launch(Dispatchers.Main) {
+                            val tail = lines.takeLast(7)
                             when (key) {
-                                "download_size" -> downloadSizeLabel = line
                                 "updating" -> {
-                                    updatingLines.add(line)
-                                    while (updatingLines.size > 6) updatingLines.removeAt(0)
+                                    updatingLines.clear()
+                                    updatingLines.addAll(tail)
                                 }
                                 "utilities" -> {
-                                    utilityLines.add(line)
-                                    while (utilityLines.size > 6) utilityLines.removeAt(0)
+                                    utilityLines.clear()
+                                    utilityLines.addAll(tail)
                                 }
                                 "python" -> {
-                                    pythonLines.add(line)
-                                    while (pythonLines.size > 6) pythonLines.removeAt(0)
+                                    pythonLines.clear()
+                                    pythonLines.addAll(tail)
                                 }
                             }
                         }
@@ -585,7 +592,7 @@ private fun StepStreamBuffer(
                         .animateContentSize(tween(160)),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    lines.takeLast(6).forEach { line ->
+                    lines.takeLast(7).forEach { line ->
                         Text(
                             text = line,
                             style = MaterialTheme.typography.bodySmall,

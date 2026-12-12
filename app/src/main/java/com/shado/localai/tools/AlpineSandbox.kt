@@ -394,6 +394,7 @@ object AlpineSandbox {
         rawCommand: String,
         mountAndroidDirs: Boolean,
         enableNetworking: Boolean,
+        onSnapshot: ((List<String>) -> Unit)? = null,
         onLine: (String) -> Unit
     ): Int {
         ensureInit(context)
@@ -409,19 +410,42 @@ object AlpineSandbox {
             .start()
         val reader = proc.inputStream.bufferedReader()
         val sb = StringBuilder()
+        // Optional termEmu rendering for the UI: raw chunks feed a persistent
+        // emulator so `\r` progress redraws collapse onto their line instead
+        // of flooding the setup screen line-by-line. Snapshots are throttled;
+        // onLine keeps the legacy split for the diagnostic log.
+        val renderer = onSnapshot?.let { TerminalRender.StreamingRenderer() }
+        val chunk = StringBuilder()
+        var lastSnapshotMs = 0L
+        fun flushSnapshot(force: Boolean) {
+            if (renderer == null || onSnapshot == null) return
+            if (chunk.isNotEmpty()) {
+                renderer.append(chunk.toString())
+                chunk.setLength(0)
+            }
+            val now = System.currentTimeMillis()
+            if (force || now - lastSnapshotMs >= 250L) {
+                lastSnapshotMs = now
+                onSnapshot(renderer.snapshotLines())
+            }
+        }
         while (true) {
             val ch = reader.read()
             if (ch == -1) break
+            if (renderer != null) chunk.append(ch.toChar())
             if (ch == '\n'.code || ch == '\r'.code) {
                 val line = sb.toString().trim()
                 sb.setLength(0)
                 if (line.isNotEmpty()) onLine(line)
+                flushSnapshot(force = false)
             } else {
                 sb.append(ch.toChar())
+                if (chunk.length >= 1024) flushSnapshot(force = false)
             }
         }
         val tail = sb.toString().trim()
         if (tail.isNotEmpty()) onLine(tail)
+        flushSnapshot(force = true)
         return proc.waitFor()
     }
 
@@ -434,7 +458,8 @@ object AlpineSandbox {
         onArchiveName: (String) -> Unit = {},
         onStage: (String) -> Unit = {},
         onProgress: (Float?) -> Unit = {},
-        onStepLine: (String, String) -> Unit = { _, _ -> }
+        onStepLine: (String, String) -> Unit = { _, _ -> },
+        onStepSnapshot: (String, List<String>) -> Unit = { _, _ -> }
     ): SandboxTestResult {
         val logBuf = StringBuilder()
         fun log(msg: String) {
@@ -482,14 +507,13 @@ object AlpineSandbox {
                     context,
                     "apk update --progress",
                     mountAndroidDirs = false,
-                    enableNetworking = true
-                ) { line ->
-                    onStepLine("updating", line)
-                    log("[updating] $line")
-                }
+                    enableNetworking = true,
+                    onSnapshot = { lines -> onStepSnapshot("updating", lines) },
+                    onLine = { line -> log("[updating] $line") }
+                )
             }.onFailure {
                 val err = it.message ?: "apk update failed"
-                onStepLine("updating", err)
+                onStepSnapshot("updating", listOf(err))
                 log("[updating] $err")
             }
         }
@@ -504,14 +528,13 @@ object AlpineSandbox {
                     context,
                     "apk add --progress --no-cache bash curl wget git jq file coreutils grep sed unzip ca-certificates fontconfig",
                     mountAndroidDirs = false,
-                    enableNetworking = true
-                ) { line ->
-                    onStepLine("utilities", line)
-                    log("[utilities] $line")
-                }
+                    enableNetworking = true,
+                    onSnapshot = { lines -> onStepSnapshot("utilities", lines) },
+                    onLine = { line -> log("[utilities] $line") }
+                )
             }.getOrElse {
                 val err = it.message ?: "utilities install failed"
-                onStepLine("utilities", err)
+                onStepSnapshot("utilities", listOf(err))
                 log("[utilities] $err")
                 -1
             }
@@ -532,14 +555,13 @@ object AlpineSandbox {
                     context,
                     "apk add --progress --no-cache python3 py3-pip py3-numpy py3-pillow py3-matplotlib && rm -f /usr/lib/python*/EXTERNALLY-MANAGED",
                     mountAndroidDirs = false,
-                    enableNetworking = true
-                ) { line ->
-                    onStepLine("python", line)
-                    log("[python] $line")
-                }
+                    enableNetworking = true,
+                    onSnapshot = { lines -> onStepSnapshot("python", lines) },
+                    onLine = { line -> log("[python] $line") }
+                )
             }.getOrElse {
                 val err = it.message ?: "python install failed"
-                onStepLine("python", err)
+                onStepSnapshot("python", listOf(err))
                 log("[python] $err")
                 -1
             }

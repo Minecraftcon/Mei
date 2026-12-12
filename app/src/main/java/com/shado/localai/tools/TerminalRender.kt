@@ -57,16 +57,47 @@ object TerminalRender {
     fun render(raw: String): String? {
         if (raw.isEmpty()) return ""
         return runCatching {
-            val emulator = TerminalEmulator(
-                NOOP_OUTPUT,
-                COLUMNS,
-                ROWS,
-                0xFF000000.toInt(),
-                NOOP_CLIENT
-            )
+            val emulator = newEmulator()
             val bytes = raw.toByteArray(Charsets.UTF_8)
             emulator.append(bytes, bytes.size)
             emulator.screen.getTranscriptTextWithoutJoinedLines().trimEnd()
         }.getOrNull()
+    }
+
+    private fun newEmulator(): TerminalEmulator = TerminalEmulator(
+        NOOP_OUTPUT,
+        COLUMNS,
+        ROWS,
+        0xFF000000.toInt(),
+        NOOP_CLIENT
+    )
+
+    /**
+     * Streaming counterpart to [render] for the sandbox installer: feed raw
+     * pipe chunks in as they arrive (one emulator per stage command) and
+     * snapshot the current screen lines. `\r` progress redraws collapse onto
+     * the line they rewrite instead of flooding the UI line-by-line.
+     */
+    class StreamingRenderer {
+        private val emulator: TerminalEmulator? = runCatching { newEmulator() }.getOrNull()
+
+        fun append(raw: String) {
+            if (raw.isEmpty()) return
+            val emu = emulator ?: return
+            runCatching {
+                val bytes = raw.toByteArray(Charsets.UTF_8)
+                emu.append(bytes, bytes.size)
+            }
+        }
+
+        /** Current visible transcript lines (trailing blanks dropped). */
+        fun snapshotLines(): List<String> {
+            val emu = emulator ?: return emptyList()
+            return runCatching {
+                emu.screen.getTranscriptTextWithoutJoinedLines()
+                    .trimEnd('\n', '\r', ' ')
+                    .lines()
+            }.getOrDefault(emptyList())
+        }
     }
 }
