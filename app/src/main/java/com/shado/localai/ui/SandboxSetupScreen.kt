@@ -428,6 +428,12 @@ fun SandboxSetupScreen(
                                         lines = pythonLines
                                     )
                                 }
+                                "Downloading Doc Libraries" -> {
+                                    StepStreamBuffer(
+                                        title = "> Downloading Doc Libraries",
+                                        lines = pythonLines
+                                    )
+                                }
                                 else -> {
                                     Text(
                                         text = "> $stage",

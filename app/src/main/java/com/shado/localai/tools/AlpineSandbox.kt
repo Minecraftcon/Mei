@@ -587,14 +587,13 @@ object AlpineSandbox {
                     context,
                     "pip3 install --quiet --no-cache-dir reportlab pypdf python-docx openpyxl",
                     mountAndroidDirs = false,
-                    enableNetworking = true
-                ) { line ->
-                    onStepLine("python", line)
-                    log("[python] $line")
-                }
+                    enableNetworking = true,
+                    onSnapshot = { lines -> onStepSnapshot("python", lines) },
+                    onLine = { line -> log("[python] $line") }
+                )
             }.onFailure {
                 val err = it.message ?: "doc libraries install failed"
-                onStepLine("python", err)
+                onStepSnapshot("python", listOf(err))
                 log("[python] $err (continuing without doc libraries)")
             }
             val (dCheck, dOut) = runCatching {
