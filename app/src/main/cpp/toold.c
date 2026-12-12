@@ -489,6 +489,27 @@ Java_com_shado_localai_tools_ToolDaemon_nativePollNotifications(JNIEnv *env, job
 }
 
 JNIEXPORT jstring JNICALL
+Java_com_shado_localai_tools_ToolDaemon_nativePeekTask(JNIEnv *env, jobject thiz, jstring jId) {
+    (void)thiz;
+    // Like inspect, but does NOT mark the task notified. Used by the UI
+    // watcher so completions stay in the notification queue for the model.
+    const char *id = (*env)->GetStringUTFChars(env, jId, NULL);
+    char *json_buf = (char *)malloc(OUT_BUF_SIZE * 2 + 512);
+    pthread_mutex_lock(&g_lock);
+    Task *t = find_task(id);
+    if (t) {
+        format_task_json(t, json_buf, OUT_BUF_SIZE * 2 + 512);
+    } else {
+        snprintf(json_buf, 256, "{\"error\":\"Task not found\"}");
+    }
+    pthread_mutex_unlock(&g_lock);
+    jstring res = (*env)->NewStringUTF(env, json_buf);
+    free(json_buf);
+    if (id) (*env)->ReleaseStringUTFChars(env, jId, id);
+    return res;
+}
+
+JNIEXPORT jstring JNICALL
 Java_com_shado_localai_tools_ToolDaemon_nativeListTasks(JNIEnv *env, jobject thiz) {
     (void)thiz;
     // Lightweight listing of every spawned task (id/status/pid/command/
