@@ -118,6 +118,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import com.composables.icons.lucide.ArrowDown
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Camera
@@ -145,6 +146,7 @@ import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.X
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -183,6 +185,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
     val tutorialAnchors = remember { TutorialAnchorRegistry() }
     val pendingAttachments = remember { mutableStateListOf<PendingAttachment>() }
     val context = LocalContext.current
+
+    // ModalBottomSheet anchors to the window height at show time; opening it
+    // while the keyboard is up and then dismissing the IME leaves the sheet
+    // stretched over the freed space (content pinned at the sheet top, big
+    // empty void below). On attach tap we clear focus (keyboard dismisses)
+    // and show the sheet after a short delay so the IME hide animation has
+    // settled and the sheet anchors against the full-height window.
+    val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -1146,7 +1156,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             verticalAlignment = Alignment.Bottom
                         ) {
                             IconButton(
-                                onClick = { showAttachSheet = true },
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    scope.launch {
+                                        delay(450)
+                                        showAttachSheet = true
+                                    }
+                                },
                                 modifier = Modifier
                                     .padding(bottom = 8.dp)
                                     .size(40.dp)
@@ -1451,6 +1467,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     if (showAttachSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        // Re-anchor against the current window height in case the IME
+        // changed size between measure and show.
+        LaunchedEffect(sheetState) { sheetState.expand() }
         ModalBottomSheet(
             onDismissRequest = { showAttachSheet = false },
             sheetState = sheetState,
