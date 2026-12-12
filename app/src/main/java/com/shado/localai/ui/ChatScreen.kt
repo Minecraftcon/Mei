@@ -166,6 +166,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shado.localai.data.ChatMessage
 import com.shado.localai.data.ToolLogEntry
+import com.shado.localai.ui.theme.AccentPrimary
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -174,6 +175,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     var showSettings by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
+    var selectedTaskIndex by remember { mutableStateOf(0) }
     var showCameraOverlay by remember { mutableStateOf(false) }
     var expandedMessageId by remember { mutableStateOf<Long?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -1041,22 +1043,66 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     .padding(vertical = 2.dp)
                             )
                         }
+                        val selIndex = if (runningCount > 0)
+                            selectedTaskIndex.coerceIn(0, runningCount - 1) else 0
                         if (runningCount > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .clickable { togglePanel() }
-                                    .padding(vertical = 2.dp)
+                            // Follow the newest task whenever the running set
+                            // changes size (spawn/finish); manual pager taps
+                            // stick until the next change.
+                            LaunchedEffect(runningCount) {
+                                selectedTaskIndex = (runningCount - 1).coerceAtLeast(0)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ShimmerThinkingText(
-                                    text = "$runningCount task${if (runningCount == 1) "" else "s"} running"
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clickable { togglePanel() }
+                                        .padding(vertical = 2.dp)
+                                ) {
+                                    ShimmerThinkingText(
+                                        text = "$runningCount task${if (runningCount == 1) "" else "s"} running"
+                                    )
+                                }
+                                if (runningCount > 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Text(
+                                        text = "<",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = AccentPrimary,
+                                        modifier = Modifier
+                                            .clickable {
+                                                selectedTaskIndex =
+                                                    (selIndex - 1 + runningCount) % runningCount
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = "${selIndex + 1}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = AccentPrimary,
+                                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                                    )
+                                    Text(
+                                        text = ">",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = AccentPrimary,
+                                        modifier = Modifier
+                                            .clickable {
+                                                selectedTaskIndex =
+                                                    (selIndex + 1) % runningCount
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                         // Inline 4-line live buffer in the gradient zone: expands
                         // when the status text is tapped, collapses on re-tap.
                         AnimatedVisibility(visible = viewModel.taskPanelExpanded) {
                             val panelOutput = if (viewModel.runningTaskIds.isNotEmpty()) {
-                                viewModel.runningTaskOutputs[viewModel.runningTaskIds.lastOrNull()]
+                                viewModel.runningTaskOutputs[viewModel.runningTaskIds.getOrNull(selIndex)]
                             } else {
                                 viewModel.finishedTaskOutputs.firstOrNull()?.output
                             }
