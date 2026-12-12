@@ -42,6 +42,10 @@ class ToolExecutor(context: Context) {
 
     private val taskCounter = AtomicInteger(1)
     private val activeTaskIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    // Original (unwrapped) command per task id, so `manage list` can show
+    // what the model actually spawned instead of the raw proot wrapper
+    // string the daemon stores.
+    private val taskCommands = java.util.Collections.synchronizedMap(mutableMapOf<String, String>())
 
     fun killActiveTasks() {
         val ids = synchronized(activeTaskIds) { activeTaskIds.toList() }
@@ -265,6 +269,7 @@ class ToolExecutor(context: Context) {
         }
 
         activeTaskIds.add(id)
+        taskCommands[id] = cmd.trim().take(512)
         onProgress?.invoke("Running $shortCmd", cmd.trim(), "", "terminal")
         var jsonStr = ToolDaemon.runCommand(id = id, command = actualCmd, path = hostPath, waitMs = 1000, timeoutSec = timeoutSec)
         var parsed = runCatching { JSONObject(jsonStr) }.getOrNull()
@@ -309,6 +314,30 @@ class ToolExecutor(context: Context) {
 
     private fun execManage(args: JSONObject): ToolExecutionResult {
         val action = args.optString("action").lowercase()
+        if (action == "list" || action == "ls") {
+            val jsonStr = runCatching { ToolDaemon.listTasks() }.getOrDefault("[]")
+            val arr = runCatching { JSONArray(jsonStr) }.getOrNull() ?: JSONArray()
+            var running = 0
+            val summary = StringBuilder()
+            val seenIds = mutableSetOf<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val tid = o.optString("id")
+                seenIds.add(tid)
+                val st = o.optString("status")
+                if (st == "running" || st == "waiting_for_input") running++
+                val cleanCmd = taskCommands[tid].orEmpty().ifBlank { o.optString("command") }
+                o.put("command", cleanCmd)
+                summary.append("$tid [$st] pid=${o.optInt("pid")} ${o.optInt("running_sec")}s $cleanCmd\n")
+            }
+            synchronized(taskCommands) { taskCommands.keys.retainAll(seenIds) }
+            return ToolExecutionResult(
+                arr.toString(),
+                "Listed ${arr.length()} tasks ($running running)",
+                "manage list",
+                summary.toString().trim()
+            )
+        }
         val id = args.optString("id")
         if (id.isBlank()) {
             return ToolExecutionResult("{\"error\":\"Missing task id\"}", "Manage failed")
@@ -579,11 +608,11 @@ class ToolExecutor(context: Context) {
                 "timeout_seconds" to prop("integer", "Optional timeout (seconds); notifies on timeout")
             ), listOf("command")))
 
-            put(tool("manage", "Background PTY task: inspect output/status, send_input (<enter>, <ctrl+c>...), or kill.", obj(
-                "action" to prop("string", "inspect|send_input|kill"),
-                "id" to prop("string", "Task id"),
+            put(tool("manage", "Background PTY tasks: list spawned processes, inspect output/status, send_input (<enter>, <ctrl+c>...), or kill.", obj(
+                "action" to prop("string", "list|inspect|send_input|kill"),
+                "id" to prop("string", "Task id (not needed for list)"),
                 "input" to prop("string", "Input/control key (send_input)")
-            ), listOf("action", "id")))
+            ), listOf("action")))
 
             put(tool("wait", "Sleep N seconds, or wait for a background task.", obj(
                 "seconds" to prop("integer", "Seconds (sleep, or max wait; task default 30)"),

@@ -38,6 +38,8 @@ object ToolDaemon {
 
     fun inspect(id: String): String = nativeInspect(id)
 
+    fun listTasks(): String = nativeListTasks()
+
     fun pollNotifications(): String = nativePollNotifications()
 
     private fun decodeControlSequences(input: String): String {
@@ -62,5 +64,6 @@ object ToolDaemon {
     private external fun nativeSendInput(id: String, input: String): String
     private external fun nativeKill(id: String): String
     private external fun nativeInspect(id: String): String
+    private external fun nativeListTasks(): String
     private external fun nativePollNotifications(): String
 }

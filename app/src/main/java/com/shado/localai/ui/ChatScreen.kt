@@ -977,6 +977,12 @@ fun ChatScreen(viewModel: ChatViewModel) {
             }
         },
         bottomBar = {
+            // Gradient intensity tiers with background-task state: bumped up
+            // (near-opaque) while tasks run so the status text and live
+            // panel stay readable over chat content, bumped back down once
+            // finished, normal gradient otherwise.
+            val runningCount = viewModel.runningTaskIds.size
+            val finishedCount = viewModel.finishedTaskOutputs.size
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -984,12 +990,25 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         if (viewModel.messages.isEmpty()) Modifier
                         else Modifier.background(
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color(0x66000000),
-                                    Color(0xD9000000),
-                                    Color(0xFF000000)
-                                )
+                                colors = when {
+                                    runningCount > 0 -> listOf(
+                                        Color(0xD9000000),
+                                        Color(0xF2000000),
+                                        Color(0xFF000000)
+                                    )
+                                    finishedCount > 0 -> listOf(
+                                        Color(0x4D000000),
+                                        Color(0x99000000),
+                                        Color(0xD9000000),
+                                        Color(0xFF000000)
+                                    )
+                                    else -> listOf(
+                                        Color.Transparent,
+                                        Color(0x66000000),
+                                        Color(0xD9000000),
+                                        Color(0xFF000000)
+                                    )
+                                }
                             )
                         )
                     )
@@ -1002,8 +1021,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 // Background-task status as plain text above the input (same
                 // shimmer treatment as Thinking, no pill/background). Stays
                 // anchored here across responses until outputs are viewed.
-                val runningCount = viewModel.runningTaskIds.size
-                val finishedCount = viewModel.finishedTaskOutputs.size
                 if (runningCount > 0 || finishedCount > 0) {
                     fun togglePanel() {
                         viewModel.taskPanelExpanded = !viewModel.taskPanelExpanded

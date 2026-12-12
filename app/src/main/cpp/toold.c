@@ -487,3 +487,43 @@ Java_com_shado_localai_tools_ToolDaemon_nativePollNotifications(JNIEnv *env, job
     free(buf);
     return res;
 }
+
+JNIEXPORT jstring JNICALL
+Java_com_shado_localai_tools_ToolDaemon_nativeListTasks(JNIEnv *env, jobject thiz) {
+    (void)thiz;
+    // Lightweight listing of every spawned task (id/status/pid/command/
+    // elapsed/output size) for `manage list`. Observational only: unlike
+    // inspect it does not mark tasks notified, so the completion queue
+    // reserved for the model is untouched. Use inspect for output.
+    int cap = 32768;
+    char *buf = (char *)malloc(cap);
+    int pos = 0;
+    pos += snprintf(buf + pos, 4, "[");
+    int first = 1;
+    pthread_mutex_lock(&g_lock);
+    long long now = now_ms();
+    for (int i = 0; i < MAX_TASKS; i++) {
+        Task *t = &g_tasks[i];
+        if (!t->used) continue;
+        char esc_id[192], esc_cmd[1024];
+        json_escape(t->id, esc_id, sizeof(esc_id));
+        json_escape(t->command, esc_cmd, sizeof(esc_cmd));
+        long long elapsed = (now - t->start_ms) / 1000;
+        if (elapsed < 0) elapsed = 0;
+        char item[2048];
+        int len = snprintf(item, sizeof(item),
+            "%s{\"id\":\"%s\",\"status\":\"%s\",\"pid\":%d,\"command\":\"%s\",\"exit_code\":%d,\"running_sec\":%lld,\"output_len\":%d}",
+            first ? "" : ",", esc_id, state_str(t->state), (int)t->pid,
+            esc_cmd, t->exit_code, elapsed, t->out_len);
+        if (len < 0 || len >= (int)sizeof(item)) continue;
+        if (pos + len + 2 >= cap) break;
+        memcpy(buf + pos, item, len);
+        pos += len;
+        first = 0;
+    }
+    pthread_mutex_unlock(&g_lock);
+    snprintf(buf + pos, 4, "]");
+    jstring res = (*env)->NewStringUTF(env, buf);
+    free(buf);
+    return res;
+}
