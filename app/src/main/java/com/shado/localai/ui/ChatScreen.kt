@@ -988,12 +988,76 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
+                Column(modifier = Modifier.fillMaxWidth(0.94f)) {
+                // Background-task status as plain text above the input (same
+                // shimmer treatment as Thinking, no pill/background). Stays
+                // anchored here across responses until outputs are viewed.
+                val runningCount = viewModel.runningTaskIds.size
+                val finishedCount = viewModel.finishedTaskOutputs.size
+                if (runningCount > 0 || finishedCount > 0) {
+                    fun togglePanel() {
+                        viewModel.taskPanelExpanded = !viewModel.taskPanelExpanded
+                        // Closing the panel after viewing finished output marks it seen
+                        // (only when finished output was what the panel could show).
+                        if (!viewModel.taskPanelExpanded && runningCount == 0) {
+                            viewModel.clearFinishedTaskOutputs()
+                        }
+                    }
+                    Column(modifier = Modifier.padding(start = 10.dp, bottom = 6.dp)) {
+                        if (finishedCount > 0) {
+                            Text(
+                                text = "Output finished",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF81C995),
+                                modifier = Modifier
+                                    .clickable { togglePanel() }
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                        if (runningCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clickable { togglePanel() }
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                ShimmerThinkingText(
+                                    text = "$runningCount task${if (runningCount == 1) "" else "s"} running"
+                                )
+                            }
+                        }
+                        // Inline 4-line live buffer in the gradient zone: expands
+                        // when the status text is tapped, collapses on re-tap.
+                        AnimatedVisibility(visible = viewModel.taskPanelExpanded) {
+                            val panelOutput = if (viewModel.runningTaskIds.isNotEmpty()) {
+                                viewModel.runningTaskOutputs[viewModel.runningTaskIds.lastOrNull()]
+                            } else {
+                                viewModel.finishedTaskOutputs.firstOrNull()?.output
+                            }
+                            val tail = remember(panelOutput) {
+                                if (panelOutput.isNullOrBlank()) "(no output yet)"
+                                else panelOutput.lines().takeLast(4).joinToString("\n")
+                            }
+                            Text(
+                                text = tail,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
+                                    lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
+                                ),
+                                color = Color(0xFFC4C7C5),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(top = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(36.dp),
                     color = Color(0xFF1E1F20),
                     tonalElevation = 0.dp,
                     modifier = Modifier
-                        .fillMaxWidth(0.94f)
+                        .fillMaxWidth()
                         .heightIn(min = 64.dp, max = 260.dp)
                 ) {
                     Column(
@@ -1161,6 +1225,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -2057,7 +2122,7 @@ private fun ThinkingIndicator(
 }
 
 @Composable
-private fun ShimmerThinkingText() {
+private fun ShimmerThinkingText(text: String = "Thinking") {
     val transition = rememberInfiniteTransition(label = "thinkingShimmer")
     val shimmerXState = transition.animateFloat(
         initialValue = -180f,
@@ -2070,7 +2135,7 @@ private fun ShimmerThinkingText() {
     )
 
     Text(
-        text = "Thinking",
+        text = text,
         style = MaterialTheme.typography.titleSmall,
         color = Color(0xFF6E7175),
         modifier = Modifier
@@ -2239,7 +2304,12 @@ private fun ReasoningBuffer(
                                 }
                                 Text(
                                     text = tailLines,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    // Outputs at 0.8x the reasoning text size so
+                                    // long-running output fits without crowding.
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
+                                        lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
+                                    ),
                                     color = Color(0xFF8E918F),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2263,7 +2333,10 @@ private fun ReasoningBuffer(
                                     if (entry.output.isNotBlank()) {
                                         Text(
                                             text = entry.output,
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
+                                                lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
+                                            ),
                                             color = Color(0xFF8E918F)
                                         )
                                     }

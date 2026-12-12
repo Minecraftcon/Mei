@@ -42,6 +42,13 @@ data class Conversation(
     val messagesLoaded: Boolean = true
 )
 
+/** A background command that finished after its tool call returned; its
+ *  output is surfaced in the UI until the user views/dismisses it. */
+data class FinishedTaskOutput(
+    val id: String,
+    val output: String
+)
+
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = ChatStorage(application)
     private val typingHaptics = TypingHaptics(application)
@@ -143,6 +150,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var pendingSharedUris by mutableStateOf<List<android.net.Uri>>(emptyList())
     /** Shared plain text (e.g. a link shared to us), prefilled into the input. */
     var pendingSharedText by mutableStateOf<String?>(null)
+
+    /** Background tasks still running in the daemon (for the status line). */
+    var runningTaskIds by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** Background tasks that finished but whose output the user has not
+     *  viewed yet. Independent of the daemon notification queue that feeds
+     *  the model — this is purely for UI surfacing. */
+    var finishedTaskOutputs by mutableStateOf<List<FinishedTaskOutput>>(emptyList())
+        private set
+
+    fun clearFinishedTaskOutputs() {
+        finishedTaskOutputs = emptyList()
+    }
+
+    /** Live formatted output per running task, for the inline task panel. */
+    var runningTaskOutputs by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    /** Whether the inline 4-line task output panel above the input is open. */
+    var taskPanelExpanded by mutableStateOf(false)
 
     fun setSandboxEnabled(enabled: Boolean) {
         enableSandbox = enabled
@@ -263,6 +291,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AlpineSandbox.ensureInstalled(getApplication(), sandboxNetworking)
             }
         }
+        startBackgroundTaskWatcher()
 
         val storedConvs = storage.loadConversations()
         if (storedConvs.isEmpty()) {
@@ -276,6 +305,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val fresh = Conversation()
             conversations.add(0, fresh)
             activeConversationId = fresh.id
+        }
+    }
+
+    /**
+     * Watches daemon background tasks so completions are surfaced in the UI
+     * even when they happen after the response finished (or while the user
+     * is idle/offline-ish). Polls inspect() — which does not consume the
+     * daemon notification queue that feeds the model on the next prompt.
+     */
+    private fun startBackgroundTaskWatcher() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val terminalStates = setOf("ended", "timed_out", "error")
+            while (true) {
+                runCatching {
+                    val ids = toolExecutor.activeTaskIdsSnapshot()
+                    runningTaskIds = ids
+                    val liveOutputs = runningTaskOutputs.toMutableMap()
+                    for (id in ids) {
+                        val jsonStr = ToolDaemon.inspect(id)
+                        val parsed = org.json.JSONObject(jsonStr)
+                        val status = parsed.optString("status", "unknown")
+                        val formatted = toolExecutor.formatTtyOutput(parsed.optString("output", "").orEmpty())
+                        if (status in terminalStates) {
+                            toolExecutor.removeActiveTask(id)
+                            liveOutputs.remove(id)
+                            val entry = FinishedTaskOutput(id = id, output = formatted.take(6000))
+                            finishedTaskOutputs = (listOf(entry) + finishedTaskOutputs.filter { it.id != id })
+                                .take(10)
+                            runningTaskIds = toolExecutor.activeTaskIdsSnapshot()
+                        } else {
+                            liveOutputs[id] = formatted
+                        }
+                    }
+                    // Drop outputs for tasks no longer tracked.
+                    val currentIds = toolExecutor.activeTaskIdsSnapshot().toSet()
+                    liveOutputs.keys.retainAll(currentIds)
+                    runningTaskOutputs = liveOutputs
+                }
+                kotlinx.coroutines.delay(if (taskPanelExpanded) 1200L else 2500L)
+            }
         }
     }
 
@@ -535,26 +604,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val convArtifactDir = AlpineSandbox.artifactDir(getApplication(), conv.id)
 
         val basePrompt = buildString {
-            appendLine("Running on Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). Standard Markdown is supported (plus <u>, <sup>, <sub>, <br> if needed). Display images with ![description](url_or_path).")
+            appendLine("Android ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL}, ${Build.SUPPORTED_ABIS.firstOrNull() ?: "aarch64"}). Markdown OK (plus <u>, <sup>, <sub>, <br>). Images: ![desc](url_or_path).")
             if (useTools) {
                 if (sandboxOn) {
-                    appendLine("Sandbox ON: Alpine Linux (proot, aarch64), uid=0, cwd /root (~). Paths: /root/home (workspace), /artifacts (conversation artifacts). Use these guest paths in every tool call and command; never use host paths like /data/user/0/... .")
+                    appendLine("Sandbox ON: Alpine (proot), uid=0, cwd /root. Guest paths only: /root/home, /artifacts. Never host paths (/data/user/0/...) in tool calls.")
                     if (mountOn) {
-                        appendLine("Android storage mounts: /storage/emulated/0 (also /sdcard, /mnt/sdcard), /mnt/downloads, /mnt/pictures.")
+                        appendLine("Mounts: /storage/emulated/0 (=/sdcard=/mnt/sdcard), /mnt/downloads, /mnt/pictures.")
                     } else {
                         appendLine("Android storage is NOT mounted (Mount Android Dirs is OFF).")
                     }
-                    appendLine("If a package is missing, prefer apk add over pip3 install, and never kill apk add or pip install early.")
-                    appendLine("Fonts are PREINSTALLED: Android system fonts are auto-copied to /usr/share/fonts/android and fontconfig is available (run fc-list to see families). For reportlab/PIL/fpdf, register a TTF from there (e.g. /usr/share/fonts/android/Roboto-Regular.ttf or NotoSans) — never search for or download fonts. ReportLab built-ins (Helvetica/Times/Courier) also work without files.")
+                    appendLine("Missing package: prefer apk add over pip; never kill apk/pip installs early.")
+                    appendLine("Fonts: /usr/share/fonts/android (device fonts copied; fc-list to list). Register a TTF path from there for reportlab/PIL; never download fonts. ReportLab built-ins need no files.")
+                    appendLine("Python libs preinstalled: reportlab, pypdf, python-docx, openpyxl, numpy, Pillow, matplotlib — import directly; pip install only if import fails (old sandbox).")
                 } else {
                     appendLine("Host paths (/system/bin/sh): Home=${ToolDaemon.homeDir.absolutePath}, Artifacts=${convArtifactDir.absolutePath}, Storage=${Environment.getExternalStorageDirectory().absolutePath}.")
                 }
                 val artDirHint = if (sandboxOn) "/artifacts" else convArtifactDir.absolutePath
-                appendLine("Artifacts (always): save files under $artDirHint, then reference them as Markdown links [filename]($artDirHint/filename) (images: ![description]($artDirHint/image.png)). Never use [path](filename), backticks, or bare paths. Summarize and link instead of dumping the full contents.")
+                appendLine("Artifacts: save under $artDirHint; reference as [name]($artDirHint/name) (images: ![desc]($artDirHint/img.png)). No bare paths/backticks. Summarize, don't dump contents.")
                 val wsNote = if (wsReady) " Use web_search only when live web lookup is needed." else ""
-                appendLine("Tools available: read_file, write_file, run_command (5s wait, then background), manage, wait.$wsNote IMPORTANT: Only call tools when the request genuinely requires shell execution, file access, computation, or web lookup—for greetings, general knowledge, or normal chat, answer directly without calling any tool (never run dummy commands like echo). While calling tools, do not output user-facing text alongside tool calls; give your final answer only after tool calls finish.")
+                appendLine("Tools: read_file, write_file, run_command (5s, then background), manage, wait.$wsNote Use tools ONLY when shell/file/compute/web is genuinely needed; otherwise answer directly (no dummy echo). No text alongside tool calls; final answer only after tools finish.")
             }
-            append("At the very end of your final response, suggest 2 to 4 very short follow-up prompts (2-4 words each, e.g. 'Explain more', 'Show an example') inside XML tags: <followups><followup>...</followup></followups>.")
+            append("End final response with <followups><followup>..</followup></followups> (2-4 prompts, 2-4 words each).")
         }.trim()
 
         val sysIdx = apiHistory.indexOfFirst { it.role == "system" }
