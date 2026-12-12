@@ -20,7 +20,9 @@ import com.shado.localai.data.ToolLogEntry
 import com.shado.localai.data.WebSearchProvider
 import com.shado.localai.tools.AlpineSandbox
 import com.shado.localai.tools.ToolDaemon
+import com.shado.localai.tools.ToolCallRequest
 import com.shado.localai.tools.ToolExecutor
+import java.net.SocketTimeoutException
 import com.shado.localai.tools.TtsManager
 import com.shado.localai.tools.TypingHaptics
 import kotlinx.coroutines.CancellationException
@@ -678,45 +680,59 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            val toolCalls = client.streamWithTools(
-                api = api,
-                modelId = model.modelId,
-                history = apiHistory,
-                reasoningEffort = effort,
-                enableTools = useTools && round < 49,
-                includeWebSearch = wsReady
-            ) { textChunk, thinkChunk ->
-                if (thinkChunk.isNotEmpty() && thoughtStartMs == 0L) {
-                    thoughtStartMs = android.os.SystemClock.uptimeMillis()
-                }
-                if (textChunk.isNotEmpty() && thoughtStartMs > 0L) {
-                    totalThoughtMs += android.os.SystemClock.uptimeMillis() - thoughtStartMs
-                    thoughtStartMs = 0L
-                }
-                if (textChunk.isNotEmpty()) rawContentSb.append(textChunk)
-                if (thinkChunk.isNotEmpty()) explicitThinkSb.append(thinkChunk)
-                val now = android.os.SystemClock.uptimeMillis()
-                if (now - lastFlush >= 80L) {
-                    lastFlush = now
-                    val (cSnap, tSnap) = splitThinkTags()
-                    val combinedC = if (prefixContent.isNotEmpty() && cSnap.isNotEmpty()) "$prefixContent\n\n$cSnap" else (prefixContent + cSnap)
-                    val combinedT = if (prefixThink.isNotEmpty() && tSnap.isNotEmpty()) "$prefixThink\n\n$tSnap" else (prefixThink + tSnap)
-                    val (cleanC, parsedFollowups) = parseFollowups(combinedC)
-                    if (cleanC.length > lastHapticContentLen && conv.id == activeConversationId) {
-                        val delta = cleanC.substring(lastHapticContentLen)
-                        lastHapticContentLen = cleanC.length
-                        typingHaptics.onStreamDelta(delta)
-                    }
-                    withContext(Dispatchers.Main) {
-                        val idx = conv.messages.indexOfFirst { it.id == assistantId }
-                        if (idx >= 0) {
-                            conv.messages[idx] = conv.messages[idx].copy(
-                                content = cleanC,
-                                thinking = combinedT,
-                                followups = parsedFollowups
-                            )
+            var toolCalls: List<ToolCallRequest>
+            var streamAttempt = 0
+            while (true) {
+                try {
+                    toolCalls = client.streamWithTools(
+                        api = api,
+                        modelId = model.modelId,
+                        history = apiHistory,
+                        reasoningEffort = effort,
+                        enableTools = useTools && round < 49,
+                        includeWebSearch = wsReady
+                    ) { textChunk, thinkChunk ->
+                        if (thinkChunk.isNotEmpty() && thoughtStartMs == 0L) {
+                            thoughtStartMs = android.os.SystemClock.uptimeMillis()
+                        }
+                        if (textChunk.isNotEmpty() && thoughtStartMs > 0L) {
+                            totalThoughtMs += android.os.SystemClock.uptimeMillis() - thoughtStartMs
+                            thoughtStartMs = 0L
+                        }
+                        if (textChunk.isNotEmpty()) rawContentSb.append(textChunk)
+                        if (thinkChunk.isNotEmpty()) explicitThinkSb.append(thinkChunk)
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (now - lastFlush >= 80L) {
+                            lastFlush = now
+                            val (cSnap, tSnap) = splitThinkTags()
+                            val combinedC = if (prefixContent.isNotEmpty() && cSnap.isNotEmpty()) "$prefixContent\n\n$cSnap" else (prefixContent + cSnap)
+                            val combinedT = if (prefixThink.isNotEmpty() && tSnap.isNotEmpty()) "$prefixThink\n\n$tSnap" else (prefixThink + tSnap)
+                            val (cleanC, parsedFollowups) = parseFollowups(combinedC)
+                            if (cleanC.length > lastHapticContentLen && conv.id == activeConversationId) {
+                                val delta = cleanC.substring(lastHapticContentLen)
+                                lastHapticContentLen = cleanC.length
+                                typingHaptics.onStreamDelta(delta)
+                            }
+                            withContext(Dispatchers.Main) {
+                                val idx = conv.messages.indexOfFirst { it.id == assistantId }
+                                if (idx >= 0) {
+                                    conv.messages[idx] = conv.messages[idx].copy(
+                                        content = cleanC,
+                                        thinking = combinedT,
+                                        followups = parsedFollowups
+                                    )
+                                }
+                            }
                         }
                     }
+                    break
+                } catch (e: SocketTimeoutException) {
+                    // Provider produced nothing within the read timeout
+                    // (queued/slow first token): retry once, but only when
+                    // this round streamed zero chunks so partial content
+                    // is never duplicated.
+                    if (streamAttempt++ == 0 && rawContentSb.isEmpty() && explicitThinkSb.isEmpty()) continue
+                    throw e
                 }
             }
 

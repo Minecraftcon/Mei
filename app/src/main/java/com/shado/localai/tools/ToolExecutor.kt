@@ -377,8 +377,8 @@ class ToolExecutor(context: Context) {
     ): ToolExecutionResult {
         val taskId = args.optString("id").trim()
         val waitForFinish = args.optBoolean("wait_for_finish", taskId.isNotBlank())
-        val defaultSec = if (taskId.isBlank()) 5 else 15
-        val seconds = args.optInt("seconds", defaultSec).coerceIn(1, 60)
+        val defaultSec = if (taskId.isBlank()) 5 else 30
+        val seconds = args.optInt("seconds", defaultSec).coerceIn(1, 300)
         val deadlineMs = android.os.SystemClock.uptimeMillis() + seconds * 1000L
         val startMs = android.os.SystemClock.uptimeMillis()
 

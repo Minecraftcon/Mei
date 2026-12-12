@@ -545,7 +545,7 @@ class LocalAiClient {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10_000
-            readTimeout = 20_000
+            readTimeout = 60_000
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
         return readResponse(conn)
@@ -555,7 +555,7 @@ class LocalAiClient {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
-            readTimeout = 90_000
+            readTimeout = 180_000
             doOutput = true
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
@@ -575,7 +575,10 @@ class LocalAiClient {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
-            readTimeout = 90_000
+            // Socket read timeout = max gap between chunks. Slow/queued
+            // providers (free tiers) can sit silent well past 90s before
+            // the first token; 300s avoids spurious timeout errors there.
+            readTimeout = 300_000
             doOutput = true
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
