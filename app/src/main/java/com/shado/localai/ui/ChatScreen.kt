@@ -979,10 +979,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
             }
         },
         bottomBar = {
-            // Gradient intensity tiers with background-task state: bumped up
-            // (near-opaque) while tasks run so the status text and live
-            // panel stay readable over chat content, bumped back down once
-            // finished, normal gradient otherwise.
+            // Gradient tiers with background-task state: while tasks run the
+            // gradient is bumped UP — extra ramp space above the status row
+            // (Spacer in the Column below) plus stops that reach near-opaque
+            // before the status/panel, so chat text doesn't bleed through.
+            // Bumped back down when finished, normal gradient otherwise.
             val runningCount = viewModel.runningTaskIds.size
             val finishedCount = viewModel.finishedTaskOutputs.size
             Box(
@@ -991,27 +992,30 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     .then(
                         if (viewModel.messages.isEmpty()) Modifier
                         else Modifier.background(
-                            Brush.verticalGradient(
-                                colors = when {
-                                    runningCount > 0 -> listOf(
-                                        Color(0xD9000000),
-                                        Color(0xF2000000),
-                                        Color(0xFF000000)
+                            when {
+                                runningCount > 0 -> Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0f to Color.Transparent,
+                                        0.45f to Color(0xE6000000),
+                                        1f to Color(0xFF000000)
                                     )
-                                    finishedCount > 0 -> listOf(
-                                        Color(0x4D000000),
-                                        Color(0x99000000),
-                                        Color(0xD9000000),
-                                        Color(0xFF000000)
+                                )
+                                finishedCount > 0 -> Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0f to Color.Transparent,
+                                        0.55f to Color(0x99000000),
+                                        1f to Color(0xFF000000)
                                     )
-                                    else -> listOf(
+                                )
+                                else -> Brush.verticalGradient(
+                                    colors = listOf(
                                         Color.Transparent,
                                         Color(0x66000000),
                                         Color(0xD9000000),
                                         Color(0xFF000000)
                                     )
-                                }
-                            )
+                                )
+                            }
                         )
                     )
                     .navigationBarsPadding()
@@ -1020,6 +1024,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 contentAlignment = Alignment.Center
             ) {
                 Column(modifier = Modifier.fillMaxWidth(0.94f)) {
+                // Gradient ramp space: raises the fade zone above the status
+                // row while tasks run (40dp), halfway when finished (16dp).
+                if (runningCount > 0) {
+                    Spacer(modifier = Modifier.height(40.dp))
+                } else if (finishedCount > 0) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
                 // Background-task status as plain text above the input (same
                 // shimmer treatment as Thinking, no pill/background). Stays
                 // anchored here across responses until outputs are viewed.
