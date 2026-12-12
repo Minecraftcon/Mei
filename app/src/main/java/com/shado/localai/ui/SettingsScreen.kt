@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -216,8 +217,15 @@ internal fun SettingsScreen(
                     else -> false
                 }
                 val dir = if (forward) 1 else -1
-                (slideInHorizontally(tween(220)) { it / 4 * dir } + fadeIn(tween(200)))
-                    .togetherWith(slideOutHorizontally(tween(200)) { -it / 4 * dir } + fadeOut(tween(160)))
+                // sizeTransform = null: snap container size instead of the
+                // default height spring between pages of very different
+                // heights, which reads as a kick/jitter on every switch
+                // (and avoids clipping during the slide).
+                ContentTransform(
+                    targetContentEnter = slideInHorizontally(tween(220)) { it / 4 * dir } + fadeIn(tween(200)),
+                    initialContentExit = slideOutHorizontally(tween(200)) { -it / 4 * dir } + fadeOut(tween(160)),
+                    sizeTransform = null
+                )
             },
             label = "settingsNav",
             modifier = Modifier
