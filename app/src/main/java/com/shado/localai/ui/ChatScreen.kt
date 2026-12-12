@@ -1098,30 +1098,39 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 }
                             }
                         }
-                        // Inline 4-line live buffer in the gradient zone: expands
-                        // when the status text is tapped, collapses on re-tap.
+                        // Inline live buffer in the gradient zone: expands when
+                        // the status text is tapped, collapses on re-tap.
+                        // Vertically scrollable (bounded to ~4 lines tall,
+                        // pinned to the bottom as output grows) so earlier
+                        // lines stay reachable; horizontal scroll retained.
                         AnimatedVisibility(visible = viewModel.taskPanelExpanded) {
                             val panelOutput = if (viewModel.runningTaskIds.isNotEmpty()) {
                                 viewModel.runningTaskOutputs[viewModel.runningTaskIds.getOrNull(selIndex)]
                             } else {
                                 viewModel.finishedTaskOutputs.firstOrNull()?.output
                             }
-                            val tail = remember(panelOutput) {
-                                if (panelOutput.isNullOrBlank()) "(no output yet)"
-                                else panelOutput.lines().takeLast(4).joinToString("\n")
+                            val panelScroll = rememberScrollState()
+                            LaunchedEffect(panelOutput) {
+                                panelScroll.animateScrollTo(Int.MAX_VALUE)
                             }
-                            Text(
-                                text = tail,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
-                                    lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
-                                ),
-                                color = Color(0xFFC4C7C5),
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(top = 2.dp)
-                            )
+                                    .heightIn(max = 60.dp)
+                                    .verticalScroll(panelScroll)
+                            ) {
+                                Text(
+                                    text = if (panelOutput.isNullOrBlank()) "(no output yet)" else panelOutput,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
+                                        lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
+                                    ),
+                                    color = Color(0xFFC4C7C5),
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(top = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
