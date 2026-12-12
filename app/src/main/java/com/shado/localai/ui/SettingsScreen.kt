@@ -106,6 +106,17 @@ internal fun SettingsScreen(
     var modelSearch by remember { mutableStateOf("") }
     var editingWebSearchProvider by remember { mutableStateOf<WebSearchProvider?>(null) }
 
+    // Live view of the selected API: selectedApiForModels is a snapshot copy
+    // that goes stale when the API is deleted in API Management. Derive from
+    // viewModel.apis (by id) so a deleted API immediately drops out of the
+    // Models section, and self-heal the stored selection.
+    val liveSelectedApi = viewModel.apis.firstOrNull { it.id == selectedApiForModels?.id }
+    LaunchedEffect(selectedApiForModels, viewModel.apis.size) {
+        if (selectedApiForModels != null && liveSelectedApi == null) {
+            selectedApiForModels = null
+        }
+    }
+
     LaunchedEffect(requestedPage) {
         if (requestedPage != null) {
             editingApi = null
@@ -162,7 +173,7 @@ internal fun SettingsScreen(
                             SettingsPage.MAIN -> "Settings"
                             SettingsPage.API_MANAGEMENT -> "API Management"
                             SettingsPage.API_EDITOR -> if (editingApi == null) "Add API" else "Edit API"
-                            SettingsPage.MODELS -> selectedApiForModels?.name ?: "Models"
+                            SettingsPage.MODELS -> liveSelectedApi?.name ?: "Models"
                             SettingsPage.SERVICES -> "Services"
                             SettingsPage.WEB_SEARCH -> "Web Search"
                             SettingsPage.WEB_SEARCH_KEYS -> "Keys"
@@ -175,8 +186,8 @@ internal fun SettingsScreen(
                     )
                 },
                 actions = {
-                    if (page == SettingsPage.MODELS && selectedApiForModels != null) {
-                        IconButton(onClick = { selectedApiForModels?.let { viewModel.fetchModelsForApi(it) } }) {
+                    if (page == SettingsPage.MODELS && liveSelectedApi != null) {
+                        IconButton(onClick = { liveSelectedApi?.let { viewModel.fetchModelsForApi(it) } }) {
                             Icon(Lucide.RefreshCw, contentDescription = "Refresh models", tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
                         }
                     }
@@ -184,7 +195,7 @@ internal fun SettingsScreen(
             )
         }
     ) { padding ->
-        val navState = Triple(page, selectedApiForModels?.id, editingApi?.id)
+        val navState = Triple(page, liveSelectedApi?.id, editingApi?.id)
         AnimatedContent(
             targetState = navState,
             transitionSpec = {
@@ -383,7 +394,7 @@ internal fun SettingsScreen(
                 }
 
                 SettingsPage.MODELS -> {
-                    val currentApi = selectedApiForModels
+                    val currentApi = liveSelectedApi
                     if (currentApi == null) {
                         if (viewModel.apis.isEmpty()) {
                             Text(

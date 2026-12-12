@@ -452,9 +452,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         storage.deleteApi(apiId)
         apis.removeAll { it.id == apiId }
         models.removeAll { it.apiId == apiId }
+        // Remote model list was fetched for some API; never let a deleted
+        // API's fetched models linger into another API's Models section.
+        fetchedModels = emptyList()
         if (activeModelId != null && models.none { it.id == activeModelId }) {
             activeModelId = models.firstOrNull()?.id
-            activeModelId?.let { storage.setActiveModelId(it) }
+            if (activeModelId != null) {
+                storage.setActiveModelId(activeModelId!!)
+            } else {
+                storage.setStringPref("active_model_id", "")
+            }
         }
     }
 
