@@ -52,6 +52,7 @@ object TerminalRender {
     // Daemon PTYs are created at 80x24; match the emulator width so wrapping
     // and cursor math line up with what the child program produced.
     private const val COLUMNS = 80
+    private const val STREAMING_COLUMNS = 200
     private const val ROWS = 512
 
     fun render(raw: String): String? {
@@ -64,9 +65,9 @@ object TerminalRender {
         }.getOrNull()
     }
 
-    private fun newEmulator(): TerminalEmulator = TerminalEmulator(
+    private fun newEmulator(columns: Int = COLUMNS): TerminalEmulator = TerminalEmulator(
         NOOP_OUTPUT,
-        COLUMNS,
+        columns,
         ROWS,
         0xFF000000.toInt(),
         NOOP_CLIENT
@@ -79,7 +80,12 @@ object TerminalRender {
      * the line they rewrite instead of flooding the UI line-by-line.
      */
     class StreamingRenderer {
-        private val emulator: TerminalEmulator? = runCatching { newEmulator() }.getOrNull()
+        // Installer output is a pipe (no real terminal width), and apk
+        // progress/fetch lines easily exceed the daemon PTYs' 80 cols.
+        // A wider emulator avoids mid-line wraps shredding the transcript
+        // into fragment lines.
+        private val emulator: TerminalEmulator? =
+            runCatching { newEmulator(columns = STREAMING_COLUMNS) }.getOrNull()
 
         fun append(raw: String) {
             if (raw.isEmpty()) return
@@ -90,13 +96,20 @@ object TerminalRender {
             }
         }
 
-        /** Current visible transcript lines (trailing blanks dropped). */
+        /**
+         * Current visible transcript lines, cleaned for list display:
+         * joined (wrapped continuations kept on their logical line),
+         * trimmed, blank rows dropped. apk's progress redraws leave
+         * space-padded and fragment rows that otherwise waste the
+         * visible buffer and shift real lines right.
+         */
         fun snapshotLines(): List<String> {
             val emu = emulator ?: return emptyList()
             return runCatching {
-                emu.screen.getTranscriptTextWithoutJoinedLines()
-                    .trimEnd('\n', '\r', ' ')
+                emu.screen.getTranscriptText()
                     .lines()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
             }.getOrDefault(emptyList())
         }
     }
