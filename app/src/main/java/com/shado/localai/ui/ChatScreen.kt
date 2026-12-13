@@ -1797,7 +1797,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
@@ -1818,6 +1818,8 @@ private fun MessageBubble(
 ) {
     val isUser = message.role == "user"
     val interactionSource = remember { MutableInteractionSource() }
+    var showCopyMenu by remember { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
 
     Column(
         modifier = Modifier
@@ -2097,13 +2099,55 @@ private fun MessageBubble(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onCopy, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        Lucide.Copy,
-                        contentDescription = "Copy",
-                        tint = Color(0xFF8E918F),
-                        modifier = Modifier.size(16.dp)
-                    )
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .combinedClickable(
+                                onClick = onCopy,
+                                onLongClick = { showCopyMenu = true }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Lucide.Copy,
+                            contentDescription = "Copy",
+                            tint = Color(0xFF8E918F),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showCopyMenu,
+                        onDismissRequest = { showCopyMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Copy Response") },
+                            onClick = {
+                                showCopyMenu = false
+                                clipboardManager.setText(AnnotatedString(message.content))
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy Reasoning") },
+                            enabled = message.thinking.isNotBlank(),
+                            onClick = {
+                                showCopyMenu = false
+                                clipboardManager.setText(
+                                    AnnotatedString(buildReasoningExport(message, includeTools = false))
+                                )
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Copy Reasoning + Tools") },
+                            enabled = message.thinking.isNotBlank() || message.toolLogs.isNotEmpty(),
+                            onClick = {
+                                showCopyMenu = false
+                                clipboardManager.setText(
+                                    AnnotatedString(buildReasoningExport(message, includeTools = true))
+                                )
+                            }
+                        )
+                    }
                 }
                 IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
                     Icon(
@@ -2267,6 +2311,60 @@ private sealed interface ReasoningTimelineItem {
 }
 
 @Composable
+private fun xmlEscapeText(s: String): String =
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+private fun xmlEscapeAttr(s: String): String =
+    xmlEscapeText(s).replace("\"", "&quot;").replace("\n", " ").replace("\r", " ")
+
+private fun toolExportBlock(entry: ToolLogEntry): String {
+    val (name, attrName) = when (entry.icon) {
+        "globe" -> "web_search" to "query"
+        "clock" -> "wait" to "detail"
+        "terminal" -> "run_command" to "command"
+        else -> "tool" to "detail"
+    }
+    val attrs = mutableListOf("label=\"${xmlEscapeAttr(entry.label)}\"")
+    val detail = entry.detail.trim()
+    if (detail.isNotEmpty()) attrs.add("$attrName=\"${xmlEscapeAttr(detail)}\"")
+    return "<tool $name ${attrs.joinToString(" ")}>\n${xmlEscapeText(entry.output.trim())}\n</tool>"
+}
+
+/**
+ * Exports a message for copy: reasoning (optionally with interleaved tool
+ * calls/outputs as XML) followed by the markdown response.
+ * <reasoning_start> … </reasoning_stop>\n\n<response markdown>
+ */
+private fun buildReasoningExport(message: ChatMessage, includeTools: Boolean): String {
+    val thinking = message.thinking
+    val hasTools = includeTools && message.toolLogs.isNotEmpty()
+    if (thinking.isBlank() && !hasTools) return message.content
+    val sb = StringBuilder()
+    sb.append("<reasoning_start>\n")
+    if (!hasTools) {
+        sb.append(thinking.trim()).append("\n")
+    } else {
+        var cursor = 0
+        for (entry in message.toolLogs) {
+            val rel = if (entry.thinkOffset < 0) cursor
+            else entry.thinkOffset.coerceIn(cursor, thinking.length)
+            if (rel > cursor) {
+                val slice = thinking.substring(cursor, rel).trim()
+                if (slice.isNotEmpty()) sb.append(slice).append("\n")
+            }
+            sb.append(toolExportBlock(entry)).append("\n")
+            cursor = rel
+        }
+        if (cursor < thinking.length) {
+            val tail = thinking.substring(cursor).trim()
+            if (tail.isNotEmpty()) sb.append(tail).append("\n")
+        }
+    }
+    sb.append("</reasoning_stop>\n\n")
+    sb.append(message.content)
+    return sb.toString()
+}
+
 private fun ReasoningBuffer(
     thinking: String,
     toolLogs: List<ToolLogEntry>,
