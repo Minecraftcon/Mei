@@ -2310,7 +2310,6 @@ private sealed interface ReasoningTimelineItem {
     data class ToolPart(val entry: ToolLogEntry) : ReasoningTimelineItem
 }
 
-@Composable
 private fun xmlEscapeText(s: String): String =
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -2365,6 +2364,7 @@ private fun buildReasoningExport(message: ChatMessage, includeTools: Boolean): S
     return sb.toString()
 }
 
+@Composable
 private fun ReasoningBuffer(
     thinking: String,
     toolLogs: List<ToolLogEntry>,
