@@ -6,11 +6,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,8 +22,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,15 +57,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.Container
 import com.composables.icons.lucide.Cpu
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Key
@@ -88,7 +101,9 @@ internal enum class SettingsPage {
     NEURAL_VOICE,
     TEXT_TO_SPEECH,
     APPEARANCES,
-    STYLES
+    STYLES,
+    SANDBOX,
+    SANDBOX_STATS
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -133,6 +148,8 @@ internal fun SettingsScreen(
             SettingsPage.API_MANAGEMENT -> page = SettingsPage.MAIN
             SettingsPage.SERVICES -> page = SettingsPage.MAIN
             SettingsPage.APPEARANCES -> page = SettingsPage.MAIN
+            SettingsPage.SANDBOX -> page = SettingsPage.MAIN
+            SettingsPage.SANDBOX_STATS -> page = SettingsPage.SANDBOX
             SettingsPage.STYLES -> page = SettingsPage.APPEARANCES
             SettingsPage.WEB_SEARCH,
             SettingsPage.NEURAL_VOICE,
@@ -182,6 +199,8 @@ internal fun SettingsScreen(
                             SettingsPage.TEXT_TO_SPEECH -> "Text To Speech"
                             SettingsPage.APPEARANCES -> "Appearances"
                             SettingsPage.STYLES -> "Styles"
+                            SettingsPage.SANDBOX -> "Sandbox"
+                            SettingsPage.SANDBOX_STATS -> "Sandbox Stats"
                         },
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -211,6 +230,10 @@ internal fun SettingsScreen(
                     initialState.first == SettingsPage.WEB_SEARCH && targetState.first == SettingsPage.WEB_SEARCH_KEYS -> true
                     targetState.first == SettingsPage.APPEARANCES && initialState.first == SettingsPage.STYLES -> false
                     initialState.first == SettingsPage.APPEARANCES && targetState.first == SettingsPage.STYLES -> true
+                    targetState.first == SettingsPage.SANDBOX_STATS -> true
+                    initialState.first == SettingsPage.SANDBOX_STATS -> false
+                    targetState.first == SettingsPage.SANDBOX -> true
+                    initialState.first == SettingsPage.SANDBOX -> false
                     targetState.first == SettingsPage.API_EDITOR -> true
                     initialState.first == SettingsPage.API_EDITOR -> false
                     targetState.second != null && initialState.second == null -> true
@@ -243,7 +266,9 @@ internal fun SettingsScreen(
                 SettingsPage.API_EDITOR,
                 SettingsPage.SERVICES,
                 SettingsPage.NEURAL_VOICE,
-                SettingsPage.TEXT_TO_SPEECH
+                SettingsPage.TEXT_TO_SPEECH,
+                SettingsPage.SANDBOX,
+                SettingsPage.SANDBOX_STATS
             )
             val pageScroll = rememberScrollState()
             Column(
@@ -277,6 +302,12 @@ internal fun SettingsScreen(
                         title = "Services",
                         subtitle = if (activeSearchName != null) "Web Search: $activeSearchName" else "Voice, TTS & Web Search",
                         onClick = { page = SettingsPage.SERVICES }
+                    )
+                    SettingsRow(
+                        icon = Lucide.Container,
+                        title = "Sandbox",
+                        subtitle = "Environment: ${viewModel.defaultSandboxEnv}",
+                        onClick = { page = SettingsPage.SANDBOX }
                     )
                     SettingsRow(
                         icon = Lucide.Sparkles,
@@ -797,9 +828,189 @@ internal fun SettingsScreen(
                         }
                     }
                 }
-            }
+
+                SettingsPage.SANDBOX -> {
+                    var resetDone by remember { mutableStateOf(false) }
+                    var resetFailed by remember { mutableStateOf(false) }
+                    var resettingSandbox by remember { mutableStateOf(false) }
+                    var resetStatusText by remember { mutableStateOf<String?>(null) }
+                    val sandboxScope = rememberCoroutineScope()
+
+                    // Flat layout like the other subsettings pages: no card/background
+                    // highlight behind the rows, they sit directly on the page.
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.setDefaultedToolsEnabled(!viewModel.defaultedTools) }
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Defaulted tools", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                    Text("Always enables tools for supported models", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                                }
+                                Switch(
+                                    checked = viewModel.defaultedTools,
+                                    onCheckedChange = { viewModel.setDefaultedToolsEnabled(it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFFA8C7FA),
+                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                        uncheckedThumbColor = Color(0xFF8E918F),
+                                        uncheckedTrackColor = Color(0xFF232426)
+                                    )
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Default sandbox", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                    Text("Selects default sandboxing environment for device", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                                }
+                                SandboxEnvSegmentedPill(
+                                    selected = viewModel.defaultSandboxEnv,
+                                    onSelect = { viewModel.setDefaultSandboxEnvValue(it) }
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !resettingSandbox && !viewModel.isGenerating) {
+                                        resettingSandbox = true
+                                        resetDone = false
+                                        resetFailed = false
+                                        resetStatusText = "Resetting sandbox..."
+                                        sandboxScope.launch {
+                                            val result = viewModel.resetSandboxAndReextract { msg ->
+                                                resetStatusText = msg
+                                            }
+                                            resettingSandbox = false
+                                            if (result.isSuccess) {
+                                                resetDone = true
+                                                resetStatusText = "Sandbox reset and re-extracted"
+                                            } else {
+                                                resetFailed = true
+                                                resetStatusText = "Reset failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                                            }
+                                        }
+                                    }
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Reset Sandbox settings", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                    Text(
+                                        text = resetStatusText ?: "Wipes the Alpine sandbox and re-extracts it",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = when {
+                                            resetFailed -> MaterialTheme.colorScheme.error
+                                            resetDone -> Color(0xFFA8C7FA)
+                                            else -> Color(0xFF8E918F)
+                                        }
+                                    )
+                                }
+                                if (resettingSandbox) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color(0xFFA8C7FA)
+                                    )
+                                } else {
+                                    Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.setSandboxRunAsRootEnabled(!viewModel.sandboxRunAsRoot) }
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Run as root (Default)", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                    Text("Lets model run as a root user every time", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                                }
+                                Switch(
+                                    checked = viewModel.sandboxRunAsRoot,
+                                    onCheckedChange = { viewModel.setSandboxRunAsRootEnabled(it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFFA8C7FA),
+                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                        uncheckedThumbColor = Color(0xFF8E918F),
+                                        uncheckedTrackColor = Color(0xFF232426)
+                                    )
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.setPerSessionSandboxingEnabled(!viewModel.perSessionSandboxing) }
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Per session sandboxing", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                    Text("Creates new sandbox every session (uses much more storage)", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                                }
+                                Switch(
+                                    checked = viewModel.perSessionSandboxing,
+                                    onCheckedChange = { viewModel.setPerSessionSandboxingEnabled(it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFFA8C7FA),
+                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                        uncheckedThumbColor = Color(0xFF8E918F),
+                                        uncheckedTrackColor = Color(0xFF232426)
+                                    )
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { page = SettingsPage.SANDBOX_STATS }
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Sandbox stats", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                    Text(
+                                        text = "Rootfs, storage, mounts, runtime & guest info",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF8E918F)
+                                    )
+                                }
+                                Icon(
+                                    Lucide.ChevronRight,
+                                    contentDescription = null,
+                                    tint = Color(0xFF8E918F),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                    }
+                }
+
+                SettingsPage.SANDBOX_STATS -> {
+                    SandboxStatsView(viewModel)
+                }
             }
         }
+    }
     }
 
     editingWebSearchProvider?.let { provider ->
@@ -860,6 +1071,334 @@ internal fun SettingsScreen(
 }
 
 @Composable
+private fun SandboxStatsView(viewModel: ChatViewModel) {
+    var refreshKey by remember { mutableStateOf(0) }
+    var stats by remember { mutableStateOf<com.shado.localai.tools.AlpineSandbox.SandboxStats?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var guestInfo by remember { mutableStateOf<String?>(null) }
+    var guestError by remember { mutableStateOf<String?>(null) }
+    var guestLoading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(refreshKey) {
+        loading = true
+        loadError = null
+        runCatching { viewModel.loadSandboxStats() }
+            .onSuccess { stats = it }
+            .onFailure { loadError = it.message ?: "Failed to collect stats" }
+        loading = false
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (loading) "Collecting sandbox stats..." else "Host-side inventory",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF8E918F)
+            )
+            TextButton(onClick = { refreshKey++ }, enabled = !loading) {
+                Text("Refresh", color = Color(0xFFA8C7FA))
+            }
+        }
+
+        if (loading && stats == null) {
+            Row(
+                modifier = Modifier.padding(vertical = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFFA8C7FA))
+                Text("Walking the rootfs...", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+            }
+        } else if (loadError != null && stats == null) {
+            Text(
+                text = "Failed to collect stats: $loadError",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(vertical = 12.dp)
+            )
+            TextButton(onClick = { refreshKey++ }) {
+                Text("Retry", color = Color(0xFFA8C7FA))
+            }
+        }
+
+        stats?.let { s ->
+            Text(
+                text = formatBytes(s.totalSizeBytes),
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color(0xFFE3E3E3),
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            Text(
+                text = "total rootfs size • ${formatFiles(s.totalFileCount)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF8E918F),
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
+
+            StatsSectionTitle("Status")
+            StatsRow("Installed", if (s.installed) "Yes" else "No")
+            StatsPathRow("Rootfs archive", s.archiveName ?: "—")
+            StatsRow("Guest arch", s.hostArch, mono = true)
+            StatsPathRow("Rootfs path", s.rootfsPath)
+
+            StatsSectionTitle("Storage breakdown")
+            if (s.breakdown.isEmpty()) {
+                StatsHintText("No rootfs installed yet.")
+            } else {
+                s.breakdown.forEach { dir ->
+                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "/${dir.name}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFE3E3E3),
+                                modifier = Modifier.weight(1f).padding(end = 12.dp)
+                            )
+                            Text(
+                                text = "${formatBytes(dir.sizeBytes)} • ${formatFiles(dir.fileCount)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF8E918F)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                        StatsUsageBar(
+                            fraction = if (s.totalSizeBytes > 0) dir.sizeBytes.toFloat() / s.totalSizeBytes else 0f
+                        )
+                    }
+                }
+            }
+
+            StatsSectionTitle("Device storage")
+            StatsPathRow("Partition (app files)", s.storagePath)
+            StatsRow("Total", formatBytes(s.storageTotalBytes))
+            StatsRow("Free", formatBytes(s.storageFreeBytes))
+            StatsRow("Used", formatBytes(s.storageTotalBytes - s.storageFreeBytes))
+            if (s.storageTotalBytes > 0) {
+                StatsUsageBar(
+                    fraction = (s.storageTotalBytes - s.storageFreeBytes).toFloat() / s.storageTotalBytes
+                )
+            }
+
+            StatsSectionTitle("Workspace & artifacts")
+            StatsPathRow("Host home (device workspace)", s.workspacePath)
+            StatsRow("Host home size", "${formatBytes(s.workspaceSizeBytes)} • ${formatFiles(s.workspaceFileCount)}")
+            StatsPathRow("Artifacts", s.artifactsPath)
+            StatsRow("Artifacts total", formatBytes(s.artifactsSizeBytes))
+            StatsRow("Conversations with artifacts", formatCount(s.artifactsConversationCount.toLong()))
+            StatsRow("proot tmp (cache)", formatBytes(s.prootTmpSizeBytes))
+            StatsRow("Bundled Android fonts", "${formatBytes(s.fontsSizeBytes)} • ${formatFiles(s.fontsFileCount)}")
+
+            StatsSectionTitle("Runtime")
+            StatsRow("proot binary", s.prootBinaryBytes?.let { formatBytes(it) } ?: "Missing", mono = true)
+            StatsRow("proot loader", s.prootLoaderBytes?.let { formatBytes(it) } ?: "Missing", mono = true)
+            StatsRow("proot loader (32-bit)", s.prootLoader32Bytes?.let { formatBytes(it) } ?: "Missing", mono = true)
+            StatsRow(
+                "DNS servers (resolv.conf)",
+                s.resolvServers.joinToString(", ").ifEmpty { "— none" },
+                mono = true
+            )
+
+            StatsSectionTitle("Effective configuration")
+            StatsRow("Sandbox master toggle", if (viewModel.enableSandbox) "On (Alpine)" else "Off (host shell)")
+            StatsRow("Default sandbox env", viewModel.defaultSandboxEnv)
+            StatsRow("Networking (guest DNS)", if (viewModel.sandboxNetworking) "On" else "Off")
+            StatsRow("Android storage mounts", if (viewModel.mountAndroidDirs) "On" else "Off")
+            StatsRow("Defaulted tools", if (viewModel.defaultedTools) "On" else "Off")
+            StatsRow("Run as root", if (viewModel.sandboxRunAsRoot) "On" else "Off")
+            StatsRow("Per-session sandboxing", if (viewModel.perSessionSandboxing) "On" else "Off")
+
+            StatsSectionTitle("Android mounts (guest paths)")
+            if (!viewModel.mountAndroidDirs) {
+                StatsHintText("Storage mounts are currently off — these would be bound if enabled.")
+            }
+            s.mounts.forEach { mount ->
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = mount.guestPath,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFE3E3E3),
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
+                        Text(
+                            text = if (mount.exists) "Exists" else "Missing",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (mount.exists) Color(0xFF8E918F) else MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Text(
+                        text = mount.hostPath,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = Color(0xFF8E918F)
+                    )
+                }
+            }
+
+            StatsSectionTitle("Guest info (live)")
+            StatsHintText("Runs read-only commands inside Alpine: release, uname, disk, memory and package count.")
+            Button(
+                onClick = {
+                    guestLoading = true
+                    guestError = null
+                    scope.launch {
+                        val result = viewModel.loadSandboxGuestInfo()
+                        guestLoading = false
+                        result.onSuccess { guestInfo = it }
+                            .onFailure { guestError = it.message ?: "Guest info failed" }
+                    }
+                },
+                enabled = !guestLoading && s.installed && !viewModel.isGenerating,
+                modifier = Modifier.padding(top = 10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFA8C7FA),
+                    contentColor = Color(0xFF000000)
+                )
+            ) {
+                Text(if (guestInfo == null) "Load guest info" else "Refresh guest info")
+            }
+            if (!s.installed) {
+                StatsHintText("Install the sandbox first (enable it from the chat tools panel).")
+            }
+            if (guestLoading) {
+                Row(
+                    modifier = Modifier.padding(top = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFA8C7FA))
+                    Text("Running commands in guest...", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                }
+            }
+            guestError?.let { err ->
+                Text(
+                    text = "Guest info failed: $err",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+            guestInfo?.let { info ->
+                Text(
+                    text = info,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = Color(0xFFE3E3E3),
+                    modifier = Modifier.padding(top = 12.dp, bottom = 24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsSectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = Color(0xFF8E918F),
+        modifier = Modifier.padding(top = 22.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun StatsHintText(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = Color(0xFF8E918F),
+        modifier = Modifier.padding(vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun StatsRow(label: String, value: String, mono: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF8E918F),
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default
+            ),
+            color = Color(0xFFE3E3E3)
+        )
+    }
+}
+
+@Composable
+private fun StatsPathRow(label: String, path: String) {
+    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+        Text(
+            text = path,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = Color(0xFFE3E3E3),
+            modifier = Modifier.padding(top = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun StatsUsageBar(fraction: Float) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .background(Color(0xFF232426), RoundedCornerShape(999.dp))
+    ) {
+        val f = fraction.coerceIn(0f, 1f)
+        if (f > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(f)
+                    .height(6.dp)
+                    .background(Color(0xFFA8C7FA), RoundedCornerShape(999.dp))
+            )
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 0) return "—"
+    val units = listOf("B", "KiB", "MiB", "GiB", "TiB")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1024.0 && unit < units.lastIndex) {
+        value /= 1024.0
+        unit++
+    }
+    return if (unit == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", value, units[unit])
+}
+
+private fun formatCount(count: Long): String = String.format(Locale.US, "%,d", count)
+
+private fun formatFiles(count: Long): String =
+    if (count == 1L) "1 file" else "${formatCount(count)} files"
+
+@Composable
 private fun SettingsRow(
     icon: ImageVector,
     title: String,
@@ -881,6 +1420,80 @@ private fun SettingsRow(
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
         }
         Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun SandboxEnvSegmentedPill(
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    val options = listOf("Device", "Linux")
+    var optionWidths by remember { mutableStateOf(List(options.size) { 0.dp }) }
+    var trackHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+
+    // Sliding selection pill: animates width/offset to the selected segment
+    // whenever the selection changes, instead of snapping colors per segment.
+    val indicatorWidth by animateDpAsState(
+        targetValue = optionWidths.getOrElse(selectedIndex) { 0.dp },
+        animationSpec = tween(220),
+        label = "sandboxPillWidth"
+    )
+    val indicatorOffset by animateDpAsState(
+        targetValue = optionWidths.take(selectedIndex).fold(0.dp) { acc, w -> acc + w },
+        animationSpec = tween(220),
+        label = "sandboxPillOffset"
+    )
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xFF1E1F20)
+    ) {
+        Box(modifier = Modifier.padding(2.dp)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = indicatorOffset, y = 0.dp)
+                    .width(indicatorWidth)
+                    .height(trackHeight)
+                    .background(Color(0xFF1B3A6B), RoundedCornerShape(999.dp))
+            )
+            Row(
+                modifier = Modifier.onSizeChanged { size ->
+                    // The page scrolls (unbounded height), so fillMaxHeight() on the
+                    // indicator resolves to nothing; size it from the measured row.
+                    val h = with(density) { size.height.toDp() }
+                    if (trackHeight != h) trackHeight = h
+                }
+            ) {
+                options.forEachIndexed { index, option ->
+                    val isSelected = option == selected
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) Color(0xFFA8C7FA) else Color(0xFF8E918F),
+                        animationSpec = tween(180),
+                        label = "sandboxPillText"
+                    )
+                    Text(
+                        text = option,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = textColor,
+                        modifier = Modifier
+                            .onSizeChanged { size ->
+                                val w = with(density) { size.width.toDp() }
+                                if (optionWidths.getOrElse(index) { 0.dp } != w) {
+                                    optionWidths = optionWidths.mapIndexed { i, existing ->
+                                        if (i == index) w else existing
+                                    }
+                                }
+                            }
+                            .clickable { onSelect(option) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

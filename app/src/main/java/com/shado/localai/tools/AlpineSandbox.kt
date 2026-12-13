@@ -1,13 +1,23 @@
 package com.shado.localai.tools
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 object AlpineSandbox {
-    private const val ALPINE_RELEASES_BASE = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/"
+    private fun alpineArch(): String = when (Build.SUPPORTED_ABIS.firstOrNull()) {
+        "x86_64" -> "x86_64"
+        "x86" -> "x86"
+        "armeabi-v7a" -> "armv7"
+        else -> "aarch64"
+    }
+
+    private fun releasesBase(arch: String): String =
+        "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/$arch/"
 
     data class SandboxTestResult(
         val success: Boolean,
@@ -16,6 +26,47 @@ object AlpineSandbox {
         val utilitiesOk: Boolean? = null,
         val pythonOk: Boolean? = null,
         val logs: String
+    )
+
+    data class DirStat(
+        val name: String,
+        val path: String,
+        val sizeBytes: Long,
+        val fileCount: Long
+    )
+
+    data class MountStat(
+        val hostPath: String,
+        val guestPath: String,
+        val exists: Boolean
+    )
+
+    /** Host-side inventory of everything the sandbox touches on disk. */
+    data class SandboxStats(
+        val installed: Boolean,
+        val archiveName: String?,
+        val hostArch: String,
+        val rootfsPath: String,
+        val totalSizeBytes: Long,
+        val totalFileCount: Long,
+        val breakdown: List<DirStat>,
+        val workspacePath: String,
+        val workspaceSizeBytes: Long,
+        val workspaceFileCount: Long,
+        val artifactsPath: String,
+        val artifactsSizeBytes: Long,
+        val artifactsConversationCount: Int,
+        val prootTmpSizeBytes: Long,
+        val prootBinaryBytes: Long?,
+        val prootLoaderBytes: Long?,
+        val prootLoader32Bytes: Long?,
+        val resolvServers: List<String>,
+        val fontsSizeBytes: Long,
+        val fontsFileCount: Long,
+        val mounts: List<MountStat>,
+        val storagePath: String,
+        val storageTotalBytes: Long,
+        val storageFreeBytes: Long
     )
 
     lateinit var nativeLibDir: String
@@ -48,6 +99,93 @@ object AlpineSandbox {
             File(alpineRootDir, "bin/busybox").exists()
     }
 
+    private fun measureDir(dir: File): Pair<Long, Long> {
+        if (!dir.exists()) return 0L to 0L
+        var bytes = 0L
+        var count = 0L
+        runCatching {
+            dir.walkTopDown().forEach { f ->
+                if (f.isFile) {
+                    bytes += f.length()
+                    count++
+                }
+            }
+        }
+        return bytes to count
+    }
+
+    /** Walks the rootfs/workspace/artifacts and snapshots sizes for the stats screen. */
+    fun collectStats(context: Context): SandboxStats {
+        ensureInit(context)
+        val appCtx = context.applicationContext
+        runCatching { ToolDaemon.ensureInit(appCtx) }
+
+        val (totalBytes, totalFiles) = measureDir(alpineRootDir)
+        val breakdown = alpineRootDir.listFiles()
+            ?.filter { it.isDirectory }
+            ?.map { child ->
+                val (bytes, count) = measureDir(child)
+                DirStat(child.name, child.absolutePath, bytes, count)
+            }
+            ?.filter { it.sizeBytes > 0 || it.fileCount > 0 }
+            ?.sortedByDescending { it.sizeBytes }
+            .orEmpty()
+
+        val workspaceDir = runCatching { ToolDaemon.homeDir }.getOrElse { File(appCtx.filesDir, "home") }
+        val (workspaceBytes, workspaceFiles) = measureDir(workspaceDir)
+
+        val artifactsDir = File(appCtx.filesDir, "Artifact")
+        val artifactDirs = artifactsDir.listFiles()?.filter { it.isDirectory }.orEmpty()
+        var artifactsBytes = 0L
+        artifactDirs.forEach { artifactsBytes += measureDir(it).first }
+
+        fun nativeLibSize(name: String): Long? =
+            File(nativeLibDir, name).takeIf { it.exists() }?.length()
+
+        val resolvServers = runCatching {
+            resolvConfFile.readLines()
+                .filter { it.startsWith("nameserver") }
+                .map { it.removePrefix("nameserver").trim() }
+                .filter { it.isNotEmpty() }
+        }.getOrDefault(emptyList())
+
+        val fontsDir = File(alpineRootDir, "usr/share/fonts/android")
+        val (fontsBytes, fontsFiles) = measureDir(fontsDir)
+
+        val statFs = runCatching { StatFs(appCtx.filesDir.path) }.getOrNull()
+
+        return SandboxStats(
+            installed = isInstalled(appCtx),
+            archiveName = runCatching {
+                File(alpineRootDir, ".installed").readText().trim().takeIf { it.isNotEmpty() }
+            }.getOrNull(),
+            hostArch = alpineArch(),
+            rootfsPath = alpineRootDir.absolutePath,
+            totalSizeBytes = totalBytes,
+            totalFileCount = totalFiles,
+            breakdown = breakdown,
+            workspacePath = workspaceDir.absolutePath,
+            workspaceSizeBytes = workspaceBytes,
+            workspaceFileCount = workspaceFiles,
+            artifactsPath = artifactsDir.absolutePath,
+            artifactsSizeBytes = artifactsBytes,
+            artifactsConversationCount = artifactDirs.size,
+            prootTmpSizeBytes = measureDir(tmpDir).first,
+            prootBinaryBytes = nativeLibSize("libproot.so"),
+            prootLoaderBytes = nativeLibSize("libproot_loader.so"),
+            prootLoader32Bytes = nativeLibSize("libproot_loader32.so"),
+            resolvServers = resolvServers,
+            fontsSizeBytes = fontsBytes,
+            fontsFileCount = fontsFiles,
+            mounts = androidMountPoints().map { (host, guest) ->
+                MountStat(host.absolutePath, guest, host.exists())
+            },
+            storagePath = appCtx.filesDir.path,
+            storageTotalBytes = statFs?.totalBytes ?: 0L,
+            storageFreeBytes = statFs?.availableBytes ?: 0L
+        )
+    }
+
     @Synchronized
     fun ensureInstalled(
         context: Context,
@@ -65,7 +203,9 @@ object AlpineSandbox {
             val appCtx = context.applicationContext
             onStatus?.invoke("checking latest alpine release...", null)
 
-            val yamlConn = (URL("${ALPINE_RELEASES_BASE}latest-releases.yaml").openConnection() as HttpURLConnection).apply {
+            val arch = alpineArch()
+            val releasesBase = releasesBase(arch)
+            val yamlConn = (URL("${releasesBase}latest-releases.yaml").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10_000
                 readTimeout = 20_000
                 setRequestProperty("User-Agent", "LocalAI/1.0")
@@ -79,15 +219,15 @@ object AlpineSandbox {
                 yamlConn.disconnect()
             }
 
-            val fileMatch = Regex("""file:\s*(alpine-minirootfs-[^\s]+-aarch64\.tar\.gz)""").find(yaml)
-                ?: throw IllegalStateException("Could not find aarch64 minirootfs in latest-releases.yaml")
+            val fileMatch = Regex("""file:\s*(alpine-minirootfs-[^\s]+-${Regex.escape(arch)}\.tar\.gz)""").find(yaml)
+                ?: throw IllegalStateException("Could not find $arch minirootfs in latest-releases.yaml")
             val fileName = fileMatch.groupValues[1]
             onArchiveName?.invoke(fileName)
             val yamlSize = Regex("""file:\s*${Regex.escape(fileName)}[\s\S]*?size:\s*(\d+)""")
                 .find(yaml)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
 
             val tmpTar = File(appCtx.cacheDir, fileName)
-            val dlConn = (URL("$ALPINE_RELEASES_BASE$fileName").openConnection() as HttpURLConnection).apply {
+            val dlConn = (URL("$releasesBase$fileName").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
                 readTimeout = 60_000
                 setRequestProperty("User-Agent", "LocalAI/1.0")
@@ -147,6 +287,26 @@ object AlpineSandbox {
             ensureAndroidFontsInstalled(onStatus)
             File(alpineRootDir, ".installed").writeText("$fileName\n")
         }
+    }
+
+    /**
+     * Wipes the installed Alpine rootfs and re-runs installation (download +
+     * extract) from scratch. Used by Settings > Sandbox > Reset Sandbox settings.
+     * Callers should kill running sandbox tasks first.
+     */
+    @Synchronized
+    fun resetAndReinstall(
+        context: Context,
+        enableNetworking: Boolean = true,
+        onArchiveName: ((String) -> Unit)? = null,
+        onStatus: ((String, Float?) -> Unit)? = null
+    ): Result<Unit> {
+        ensureInit(context)
+        onStatus?.invoke("resetting sandbox...", null)
+        if (alpineRootDir.exists()) {
+            alpineRootDir.deleteRecursively()
+        }
+        return ensureInstalled(context, enableNetworking, onArchiveName, onStatus)
     }
 
     fun ensureRuntimeFiles(enableNetworking: Boolean = true) {
@@ -325,7 +485,8 @@ object AlpineSandbox {
         guestWorkDir: String = "/root",
         mountAndroidDirs: Boolean = false,
         enableNetworking: Boolean = true,
-        conversationId: Long = 0L
+        conversationId: Long = 0L,
+        interactive: Boolean = false
     ): String {
         ensureRuntimeFiles(enableNetworking)
         val prootBin = File(nativeLibDir, "libproot.so").absolutePath
@@ -355,7 +516,11 @@ object AlpineSandbox {
         }.joinToString(" ")
 
         val safeWork = guestWorkDir.trim().ifBlank { "/root" }
-        val innerScript = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=xterm-256color PIP_BREAK_SYSTEM_PACKAGES=1; $rawCommand"
+        // Interactive mode (TerminalView PTY): export the same environment, then
+        // exec an interactive guest shell inheriting the PTY instead of running
+        // a one-shot command. rawCommand is ignored in this mode.
+        val guestCommand = if (interactive) "exec /bin/sh" else rawCommand
+        val innerScript = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=xterm-256color PIP_BREAK_SYSTEM_PACKAGES=1; $guestCommand"
         return buildString {
             append("export LD_LIBRARY_PATH=${shQuote("$nativeLibDir:/system/lib64:/apex/com.android.runtime/lib64")} ")
             append("PROOT_TMP_DIR=${shQuote(tmpDir.absolutePath)} ")

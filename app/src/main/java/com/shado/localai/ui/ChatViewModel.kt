@@ -142,6 +142,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var sandboxNetworking by mutableStateOf(true)
         private set
+    var defaultedTools by mutableStateOf(true)
+        private set
+    var defaultSandboxEnv by mutableStateOf("Linux")
+        private set
+    var sandboxRunAsRoot by mutableStateOf(true)
+        private set
+    var perSessionSandboxing by mutableStateOf(false)
+        private set
     var showSandboxSetup by mutableStateOf(false)
         private set
     var showTutorial by mutableStateOf(false)
@@ -200,8 +208,102 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         storage.setBoolPref("sandbox_networking", enabled)
     }
 
+    fun setDefaultedToolsEnabled(enabled: Boolean) {
+        defaultedTools = enabled
+        enableTools = enabled
+        storage.setBoolPref("defaulted_tools", enabled)
+    }
+
+    fun setDefaultSandboxEnvValue(env: String) {
+        defaultSandboxEnv = env
+        storage.setStringPref("default_sandbox_env", env)
+    }
+
+    /**
+     * Applies the Default sandbox setting: a conversation starts in Linux
+     * (Alpine sandbox enabled) or on Device (host shell) per [defaultSandboxEnv].
+     * Called when a conversation starts (app init, new chat); the in-chat
+     * sandbox toggle can still diverge from the default mid-conversation.
+     */
+    fun applyDefaultSandboxEnv() {
+        setSandboxEnabled(defaultSandboxEnv == "Linux")
+    }
+
+    fun setSandboxRunAsRootEnabled(enabled: Boolean) {
+        sandboxRunAsRoot = enabled
+        storage.setBoolPref("sandbox_run_as_root", enabled)
+    }
+
+    fun setPerSessionSandboxingEnabled(enabled: Boolean) {
+        perSessionSandboxing = enabled
+        storage.setBoolPref("per_session_sandboxing", enabled)
+    }
+
+    fun resetSandboxSettings() {
+        setDefaultedToolsEnabled(true)
+        setDefaultSandboxEnvValue("Linux")
+        setSandboxRunAsRootEnabled(true)
+        setPerSessionSandboxingEnabled(false)
+        setSandboxNetworkingEnabled(true)
+        setMountAndroidDirsEnabled(false)
+    }
+
+    /**
+     * Full sandbox reset (Settings > Sandbox > Reset Sandbox settings): kills
+     * running sandbox tasks, restores sandbox prefs to defaults, wipes the
+     * Alpine rootfs and re-downloads/re-extracts it. Conversation artifacts
+     * (files/Artifact/<id>) live outside the rootfs and are kept.
+     */
+    suspend fun resetSandboxAndReextract(onStatus: (String) -> Unit = {}): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            toolExecutor.killActiveTasks()
+            resetSandboxSettings()
+            AlpineSandbox.resetAndReinstall(
+                context = getApplication(),
+                enableNetworking = sandboxNetworking,
+                onStatus = { msg, _ -> onStatus(msg) }
+            )
+        }
+
+    fun getSandboxSizeMib(): Long {
+        AlpineSandbox.ensureInit(getApplication())
+        val root = AlpineSandbox.alpineRootDir
+        if (!root.exists()) return 0L
+        val bytes = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return bytes / (1024L * 1024L)
+    }
+
+    /** Full host-side sandbox inventory for the Sandbox Stats screen. */
+    suspend fun loadSandboxStats(): AlpineSandbox.SandboxStats =
+        withContext(Dispatchers.IO) {
+            AlpineSandbox.collectStats(getApplication())
+        }
+
+    /** Runs a few read-only commands inside the guest for the stats screen. */
+    suspend fun loadSandboxGuestInfo(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val script = """
+                echo '--- alpine-release ---'; cat /etc/alpine-release 2>/dev/null
+                echo '--- uname ---'; uname -a
+                echo '--- disk ---'; df -h /root /tmp 2>/dev/null
+                echo '--- memory ---'; free -m 2>/dev/null
+                echo '--- packages (apk info | wc -l) ---'; apk info 2>/dev/null | wc -l
+                echo '--- shell ---'; ls -l /bin/sh
+            """.trimIndent()
+            val (code, out) = AlpineSandbox.runDirectCommand(
+                getApplication(), script, mountAndroidDirs, sandboxNetworking
+            )
+            val trimmed = out.trim()
+            if (trimmed.isEmpty()) {
+                throw IllegalStateException("guest returned no output (exit $code)")
+            }
+            trimmed
+        }
+    }
+
     fun skipSandboxSetup() {
         storage.setBoolPref("sandbox_setup_shown", true)
+        setDefaultSandboxEnvValue("Device")
         setSandboxEnabled(false)
         showSandboxSetup = false
         maybeStartTutorial()
@@ -211,6 +313,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         storage.setBoolPref("sandbox_setup_shown", true)
         setSandboxNetworkingEnabled(networking)
         setMountAndroidDirsEnabled(storageAccess)
+        setDefaultSandboxEnvValue(if (success) "Linux" else "Device")
         setSandboxEnabled(success)
         showSandboxSetup = false
         maybeStartTutorial()
@@ -288,8 +391,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         enableSandbox = storage.getBoolPref("enable_sandbox", false)
         mountAndroidDirs = storage.getBoolPref("mount_android_dirs", false)
         sandboxNetworking = storage.getBoolPref("sandbox_networking", true)
+        defaultedTools = storage.getBoolPref("defaulted_tools", true)
+        enableTools = defaultedTools
+        defaultSandboxEnv = storage.getStringPref("default_sandbox_env", "Linux")
+        sandboxRunAsRoot = storage.getBoolPref("sandbox_run_as_root", true)
+        perSessionSandboxing = storage.getBoolPref("per_session_sandboxing", false)
         showSandboxSetup = !storage.getBoolPref("sandbox_setup_shown", false)
         showTutorial = !showSandboxSetup && !storage.getBoolPref("tutorial_shown", false)
+        // Default sandbox env decides which sandbox the conversation starts with
+        // (Linux = Alpine, Device = host shell), unless first-run setup is still
+        // pending — complete/skipSandboxSetup() syncs the default env to its outcome.
+        if (!showSandboxSetup) {
+            applyDefaultSandboxEnv()
+        }
         ttsAutoSpeak = storage.getBoolPref("tts_auto_speak", false)
         ttsRate = storage.getStringPref("tts_rate", "1.0").toFloatOrNull()?.coerceIn(0.5f, 2.0f) ?: 1.0f
         ttsPitch = storage.getStringPref("tts_pitch", "1.0").toFloatOrNull()?.coerceIn(0.5f, 1.5f) ?: 1.0f
@@ -381,6 +495,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun newChat() {
         if (isGenerating) return
         if (activeConversation.messages.isEmpty()) return
+        // A new conversation starts with the Default sandbox env (Device/Linux).
+        applyDefaultSandboxEnv()
         val conv = Conversation()
         conversations.add(0, conv)
         activeConversationId = conv.id
@@ -408,6 +524,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val fresh = Conversation()
             conversations.add(fresh)
             activeConversationId = fresh.id
+            applyDefaultSandboxEnv()
         } else if (activeConversationId == id) {
             activeConversationId = conversations.first().id
         }

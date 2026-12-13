@@ -4,7 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import android.util.LruCache
+import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -96,6 +99,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
@@ -119,7 +124,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.viewinterop.AndroidView
 import com.composables.icons.lucide.ArrowDown
+import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Camera
 import com.composables.icons.lucide.Check
@@ -166,13 +173,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shado.localai.data.ChatMessage
 import com.shado.localai.data.ToolLogEntry
+import com.shado.localai.tools.AlpineSandbox
+import com.shado.localai.tools.ToolDaemon
 import com.shado.localai.ui.theme.AccentPrimary
+import com.termux.terminal.TextStyle
+import com.termux.terminal.TerminalSession
+import com.termux.terminal.TerminalSessionClient
+import com.termux.view.TerminalView
+import com.termux.view.TerminalViewClient
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(viewModel: ChatViewModel) {
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    var showTerminal by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var selectedTaskIndex by remember { mutableStateOf(0) }
@@ -387,8 +402,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 } else {
                     Modifier.fillMaxWidth(0.84f)
                 },
-                drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                drawerContainerColor = Color(0xFF0A0B0E),
+                drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                drawerContainerColor = Color(0xFF000000),
                 drawerContentColor = Color(0xFFE3E3E3)
             ) {
                 Column(
@@ -403,22 +418,19 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             alpha = 0.25f + 0.75f * p
                         }
                 ) {
-                    Surface(
-                        onClick = {
-                            viewModel.newChat()
-                            scope.launch { drawerState.close() }
-                        },
-                        shape = CircleShape,
-                        color = Color(0xFF17191E),
-                        modifier = Modifier.fillMaxWidth()
+                    // Flat row, no background highlight (same for Terminal below).
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                viewModel.newChat()
+                                scope.launch { drawerState.close() }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -441,7 +453,33 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 tint = Color(0xFF8E918F),
                                 modifier = Modifier.size(16.dp)
                             )
-                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                scope.launch { drawerState.close() }
+                                showTerminal = true
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Lucide.Terminal,
+                            contentDescription = "Terminal",
+                            tint = Color(0xFFA8C7FA),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Terminal",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color(0xFFE3E3E3)
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
@@ -568,7 +606,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     Surface(
                         onClick = {
@@ -1746,6 +1784,18 @@ fun ChatScreen(viewModel: ChatViewModel) {
     }
 
     AnimatedVisibility(
+        visible = showTerminal,
+        enter = slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(220)),
+        exit = slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(180))
+    ) {
+        ProotTerminalScreen(
+            conversationId = viewModel.activeConversationId ?: 0L,
+            mountAndroidDirs = viewModel.mountAndroidDirs,
+            onDismiss = { showTerminal = false }
+        )
+    }
+
+    AnimatedVisibility(
         visible = showSettings,
         enter = if (isLandscapePanel) {
             slideInHorizontally(tween(240)) { -it / 3 } + fadeIn(tween(220))
@@ -2812,5 +2862,287 @@ private fun encodeScaledBitmapToBase64(scaled: Bitmap): String {
 
 internal fun encodeImageFileToBase64(file: java.io.File): String? =
     encodeImageFile(file, includeBase64 = true)?.first
+
+@Composable
+private fun TerminalExtraKey(
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (active) Color(0xFF1B3A6B) else Color(0xFF1E1F20)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+            ),
+            color = if (active) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun ProotTerminalScreen(
+    conversationId: Long,
+    mountAndroidDirs: Boolean,
+    onDismiss: () -> Unit
+) {
+    BackHandler { onDismiss() }
+
+    val context = LocalContext.current
+    var restartKey by remember { mutableIntStateOf(0) }
+    var sessionFinished by remember { mutableStateOf(false) }
+    var sessionError by remember { mutableStateOf<String?>(null) }
+    val terminalViewRef = remember { mutableStateOf<TerminalView?>(null) }
+
+    // Termux TerminalSessionClient: session callbacks arrive on the main thread.
+    val sessionClient = remember {
+        object : TerminalSessionClient {
+            override fun onTextChanged(session: TerminalSession?) {
+                terminalViewRef.value?.onScreenUpdated()
+            }
+
+            override fun onTitleChanged(session: TerminalSession?) = Unit
+
+            override fun onSessionFinished(session: TerminalSession?) {
+                sessionFinished = true
+            }
+
+            override fun onCopyTextToClipboard(session: TerminalSession?, text: String?) {
+                if (text.isNullOrEmpty()) return
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
+            }
+
+            override fun onPasteTextFromClipboard(session: TerminalSession?) = Unit
+            override fun onBell(session: TerminalSession?) = Unit
+            override fun onColorsChanged(session: TerminalSession?) = Unit
+            override fun onTerminalCursorStateChange(state: Boolean) = Unit
+            override fun getTerminalCursorStyle(): Int? = null
+            override fun logError(tag: String?, message: String?) { Log.e(tag ?: "Terminal", message ?: "") }
+            override fun logWarn(tag: String?, message: String?) { Log.w(tag ?: "Terminal", message ?: "") }
+            override fun logInfo(tag: String?, message: String?) { Log.i(tag ?: "Terminal", message ?: "") }
+            override fun logDebug(tag: String?, message: String?) { Log.d(tag ?: "Terminal", message ?: "") }
+            override fun logVerbose(tag: String?, message: String?) { Log.v(tag ?: "Terminal", message ?: "") }
+            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {
+                Log.e(tag ?: "Terminal", message ?: "", e)
+            }
+            override fun logStackTrace(tag: String?, e: Exception?) { Log.e(tag ?: "Terminal", "", e) }
+        }
+    }
+
+    // Sticky Ctrl for the extra-keys strip: TerminalView polls readControlKey()
+    // per code point; cleared in onCodePoint after the captured char is sent.
+    val ctrlHeld = remember { mutableStateOf(false) }
+
+    val viewClient = remember {
+        object : TerminalViewClient {
+            override fun onScale(scale: Float): Float = scale.coerceIn(0.5f, 3f)
+            override fun onSingleTapUp(e: MotionEvent?) = Unit
+            override fun shouldBackButtonBeMappedToEscape(): Boolean = false
+            override fun shouldEnforceCharBasedInput(): Boolean = false
+            override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
+            override fun isTerminalViewSelected(): Boolean = true
+            override fun copyModeChanged(copyMode: Boolean) = Unit
+            override fun onKeyDown(keyCode: Int, e: KeyEvent?, session: TerminalSession?): Boolean = false
+            override fun onKeyUp(keyCode: Int, e: KeyEvent?): Boolean = keyCode == KeyEvent.KEYCODE_BACK
+            override fun onLongPress(event: MotionEvent?): Boolean = false
+            override fun readControlKey(): Boolean = ctrlHeld.value
+            override fun readAltKey(): Boolean = false
+            override fun readShiftKey(): Boolean = false
+            override fun readFnKey(): Boolean = false
+            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?): Boolean {
+                // TerminalView already captured ctrlActive into its local before
+                // calling us, so clearing here only affects the next character.
+                if (ctrlHeld.value) ctrlHeld.value = false
+                return false
+            }
+            override fun onEmulatorSet() {
+                // Grey terminal theme. Cell styles store color indices, and the
+                // renderer resolves them through mColors at draw time, so this
+                // recolors already-written cells too.
+                terminalViewRef.value?.mEmulator?.mColors?.let { colors ->
+                    colors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND] = 0xFF424242.toInt()
+                    colors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND] = 0xFFF1F1F1.toInt()
+                    colors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] = 0xFFA8C7FA.toInt()
+                }
+            }
+            override fun logError(tag: String?, message: String?) { Log.e(tag ?: "TerminalView", message ?: "") }
+            override fun logWarn(tag: String?, message: String?) { Log.w(tag ?: "TerminalView", message ?: "") }
+            override fun logInfo(tag: String?, message: String?) { Log.i(tag ?: "TerminalView", message ?: "") }
+            override fun logDebug(tag: String?, message: String?) { Log.d(tag ?: "TerminalView", message ?: "") }
+            override fun logVerbose(tag: String?, message: String?) { Log.v(tag ?: "TerminalView", message ?: "") }
+            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {
+                Log.e(tag ?: "TerminalView", message ?: "", e)
+            }
+            override fun logStackTrace(tag: String?, e: Exception?) { Log.e(tag ?: "TerminalView", "", e) }
+        }
+    }
+
+    // One real PTY session per dialog (restartKey recreates it): the session
+    // process is the proot-wrapped interactive Alpine shell, so TerminalView
+    // renders live colored output, cursor redraws and scrollback itself.
+    val session: TerminalSession? = remember(restartKey) {
+        sessionFinished = false
+        sessionError = null
+        runCatching {
+            ToolDaemon.ensureInit(context)
+            if (!AlpineSandbox.isInstalled(context)) {
+                sessionError = "Alpine sandbox is not installed yet. Finish sandbox setup first."
+                null
+            } else {
+                val interactiveCmd = AlpineSandbox.wrapCommand(
+                    rawCommand = "",
+                    guestWorkDir = "/root",
+                    mountAndroidDirs = mountAndroidDirs,
+                    enableNetworking = true,
+                    conversationId = conversationId,
+                    interactive = true
+                )
+                TerminalSession(
+                    "/system/bin/sh",
+                    ToolDaemon.homeDir.absolutePath,
+                    // Args must include argv[0]: JNI execvp()s with this array as-is,
+                    // and a leading "-c" is parsed as a login-shell flag, which makes
+                    // the script string get treated as a filename (ENOENT).
+                    arrayOf("/system/bin/sh", "-c", interactiveCmd),
+                    arrayOf(
+                        "TERM=xterm-256color",
+                        "HOME=/root",
+                        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                    ),
+                    java.lang.Integer.valueOf(4096),
+                    sessionClient
+                )
+            }
+        }.onFailure { sessionError = "Failed to start terminal: ${it.message}" }.getOrNull()
+    }
+
+    DisposableEffect(session) {
+        onDispose { session?.finishIfRunning() }
+    }
+
+    // Type directly into the terminal (Termux-style): focus the view and bring
+    // up the keyboard as soon as the session/screen is ready.
+    LaunchedEffect(session) {
+        if (session == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(350)
+        terminalViewRef.value?.let { view ->
+            view.requestFocus()
+            val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as? android.view.inputmethod.InputMethodManager
+            imm?.showSoftInput(view, 0)
+        }
+    }
+
+    // Full-screen terminal page (not a popup dialog), mirroring the Settings
+    // overlay: black chrome with an edge-to-edge grey TerminalView.
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color(0xFF000000)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Lucide.ArrowLeft, contentDescription = "Back", tint = Color(0xFFE3E3E3))
+                }
+                Icon(Lucide.Terminal, contentDescription = null, tint = Color(0xFFA8C7FA), modifier = Modifier.size(18.dp))
+                Text(
+                    text = "Alpine Terminal",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(0xFFE3E3E3),
+                    modifier = Modifier.padding(start = 10.dp).weight(1f)
+                )
+                if (sessionFinished) {
+                    TextButton(onClick = { restartKey++ }) {
+                        Text("Restart", color = Color(0xFFA8C7FA))
+                    }
+                }
+            }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Color(0xFF424242))
+                        .navigationBarsPadding()
+                        .padding(8.dp)
+                ) {
+                    if (session != null) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { ctx ->
+                                TerminalView(ctx, null).apply {
+                                    // Programmatic TerminalViews are not focusable by
+                                    // default (Termux sets this in XML); without it taps
+                                    // can't focus the view and the IME never targets it.
+                                    isFocusable = true
+                                    isFocusableInTouchMode = true
+                                    setTerminalViewClient(viewClient)
+                                    // Renderer must exist before attachSession/updateSize reads font metrics.
+                                    setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 13f, ctx.resources.displayMetrics).toInt().coerceAtLeast(8))
+                                    setBackgroundColor(android.graphics.Color.parseColor("#424242"))
+                                    attachSession(session)
+                                    terminalViewRef.value = this
+                                }
+                            },
+                            update = { view ->
+                                terminalViewRef.value = view
+                                if (view.getCurrentSession() !== session) view.attachSession(session)
+                            }
+                        )
+                    } else {
+                        Text(
+                            text = sessionError ?: "Terminal unavailable.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                            color = Color(0xFFE3E3E3),
+                            modifier = Modifier.verticalScroll(rememberScrollState())
+                        )
+                    }
+                }
+                // Termux-style extra keys: no separate command line — typing goes
+                // straight into TerminalView. This strip only sends the keys a
+                // soft keyboard can't: Esc/Tab/sticky Ctrl/arrows/Home/End/PgUp/PgDn/^C.
+                if (session != null && !sessionFinished) {
+                    fun arrowKey(normal: String, app: String): String =
+                        if (terminalViewRef.value?.mEmulator?.isCursorKeysApplicationMode() == true) app else normal
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF000000))
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TerminalExtraKey("ESC") { session.write("\u001B") }
+                        TerminalExtraKey("TAB") { session.write("\t") }
+                        TerminalExtraKey("CTRL", active = ctrlHeld.value) { ctrlHeld.value = !ctrlHeld.value }
+                        TerminalExtraKey("↑") { session.write(arrowKey("\u001B[A", "\u001BOA")) }
+                        TerminalExtraKey("↓") { session.write(arrowKey("\u001B[B", "\u001BOB")) }
+                        TerminalExtraKey("←") { session.write(arrowKey("\u001B[D", "\u001BOD")) }
+                        TerminalExtraKey("→") { session.write(arrowKey("\u001B[C", "\u001BOC")) }
+                        TerminalExtraKey("HOME") { session.write(arrowKey("\u001B[H", "\u001BOH")) }
+                        TerminalExtraKey("END") { session.write(arrowKey("\u001B[F", "\u001BOF")) }
+                        TerminalExtraKey("PGUP") { session.write("\u001B[5~") }
+                        TerminalExtraKey("PGDN") { session.write("\u001B[6~") }
+                        TerminalExtraKey("^C") { session.write("\u0003") }
+                    }
+                }
+        }
+    }
+}
 
 

@@ -47,6 +47,18 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    // Per-ABI APKs (no universal APK): each release asset carries only that
+    // arch's native libs (proot/toold/termux/...). gradle install<Variant>
+    // still picks the right split for the connected device.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
+        }
+    }
 }
 
 composeCompiler {
@@ -90,6 +102,8 @@ dependencies {
     // Terminal emulator parser for faithful rendering of command output
     // (cursor movements, \r redraws). Experiment on branch `test`.
     implementation("com.github.termux.termux-app:terminal-emulator:v0.118.0")
+    // TerminalView widget used by the Alpine terminal dialog (real PTY session).
+    implementation("com.github.termux.termux-app:terminal-view:v0.118.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
