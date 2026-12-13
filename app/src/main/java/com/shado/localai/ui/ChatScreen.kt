@@ -2146,7 +2146,7 @@ private fun MessageBubble(
         AnimatedVisibility(visible = isExpanded) {
             Row(
                 modifier = Modifier.padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {

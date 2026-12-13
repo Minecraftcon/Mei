@@ -180,7 +180,7 @@ private class InlineArtifactPillSpan(
 ) : ReplacementSpan() {
     private val padH = 7f * density
     private val iconSize = 13.5f * density
-    private val iconGap = 5f * density
+    private val iconGap = 7f * density
     private val radius = 7f * density
 
     override fun getSize(
@@ -367,7 +367,7 @@ private object MarkwonCache {
         val appCtx = context.applicationContext
         val textSizePx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
-            16f,
+            if (useGeminiStyle) 17f else 16f,
             appCtx.resources.displayMetrics
         )
         val builder = Markwon.builder(appCtx)
@@ -403,13 +403,13 @@ private object MarkwonCache {
                         .codeTypeface(Typeface.MONOSPACE)
                         .blockQuoteColor(Color.parseColor("#3A4254"))
                         .linkColor(Color.parseColor("#A8C7FA"))
-                        .bulletWidth((4 * density).toInt())
-                        .bulletListItemStrokeWidth((1.2f * density).toInt())
-                        .listItemColor(Color.parseColor("#8E918F"))
+                        .bulletWidth((7 * density).toInt())
+                        .bulletListItemStrokeWidth((1.5f * density).toInt())
+                        .listItemColor(Color.parseColor("#FFFFFF"))
                         .headingBreakHeight(0)
                         .thematicBreakHeight((1 * density).toInt())
                         .thematicBreakColor(Color.parseColor("#26282D"))
-                        .blockMargin((20 * density).toInt())
+                        .blockMargin((24 * density).toInt())
                 }
             })
             .build()
@@ -457,7 +457,10 @@ fun MarkdownLatexText(
                                     ViewGroup.LayoutParams.WRAP_CONTENT
                                 )
                                 setTextColor(textColor)
-                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                                setTextSize(
+                                    TypedValue.COMPLEX_UNIT_SP,
+                                    if (useGeminiStyle) 17f else 16f
+                                )
                                 typeface = if (useGeminiStyle) Typeface.SANS_SERIF else Typeface.MONOSPACE
                                 setLineSpacing(0f, 1.25f)
                                 val tv = this
@@ -522,6 +525,10 @@ fun MarkdownLatexText(
                                 view.tag = tagKey
                                 view.setTextColor(textColor)
                                 view.typeface = if (useGeminiStyle) Typeface.SANS_SERIF else Typeface.MONOSPACE
+                                view.setTextSize(
+                                    TypedValue.COMPLEX_UNIT_SP,
+                                    if (useGeminiStyle) 17f else 16f
+                                )
                                 val spanned = MarkwonCache.getOrParse(
                                     markwon,
                                     seg.text,
