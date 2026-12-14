@@ -147,7 +147,7 @@ import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Square
-import com.composables.icons.lucide.SquarePen
+import com.composables.icons.lucide.MessageCircleDashed
 import com.composables.icons.lucide.Terminal
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Volume2
@@ -436,7 +436,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    Lucide.SquarePen,
+                                    Lucide.MessageCircleDashed,
                                     contentDescription = "New chat",
                                     tint = Color(0xFFA8C7FA),
                                     modifier = Modifier.size(18.dp)
@@ -1005,7 +1005,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         if (viewModel.uiStyle == UiStyle.GEMINI) {
                             IconButton(onClick = { viewModel.newChat() }) {
                                 Icon(
-                                    Lucide.SquarePen,
+                                    Lucide.MessageCircleDashed,
                                     contentDescription = "New chat",
                                     tint = Color(0xFFE3E3E3),
                                     modifier = Modifier.size(19.dp)
