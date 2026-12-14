@@ -121,6 +121,12 @@ internal fun SettingsScreen(
     var editingModel by remember { mutableStateOf<ModelConfig?>(null) }
     var modelSearch by remember { mutableStateOf("") }
     var editingWebSearchProvider by remember { mutableStateOf<WebSearchProvider?>(null) }
+    // Reset-sandbox confirmation dialog state (rendered outside the page switch).
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var resetNetworking by remember { mutableStateOf(viewModel.sandboxNetworking) }
+    var resetStorage by remember { mutableStateOf(viewModel.mountAndroidDirs) }
+    var resetUtilities by remember { mutableStateOf(true) }
+    var resetPython by remember { mutableStateOf(true) }
 
     // Live view of the selected API: selectedApiForModels is a snapshot copy
     // that goes stale when the API is deleted in API Management. Derive from
@@ -834,11 +840,6 @@ internal fun SettingsScreen(
                     var resetFailed by remember { mutableStateOf(false) }
                     var resettingSandbox by remember { mutableStateOf(false) }
                     var resetStatusText by remember { mutableStateOf<String?>(null) }
-                    var showResetConfirm by remember { mutableStateOf(false) }
-                    var resetNetworking by remember { mutableStateOf(viewModel.sandboxNetworking) }
-                    var resetStorage by remember { mutableStateOf(viewModel.mountAndroidDirs) }
-                    var resetUtilities by remember { mutableStateOf(true) }
-                    var resetPython by remember { mutableStateOf(true) }
                     val sandboxScope = rememberCoroutineScope()
 
                     // Flat layout like the other subsettings pages: no card/background
