@@ -274,7 +274,7 @@ object AlpineSandbox {
             alpineRootDir.mkdirs()
 
             val proc = ProcessBuilder(
-                "/system/bin/tar", "-xzf", tmpTar.absolutePath, "-C", alpineRootDir.absolutePath
+                "/system/bin/tar", "-xzf", tmpTar.absolutePath, "-C", alpineRootDir.absolutePath, "--no-same-owner"
             ).redirectErrorStream(true).start()
             val out = proc.inputStream.bufferedReader().readText()
             val code = proc.waitFor()
