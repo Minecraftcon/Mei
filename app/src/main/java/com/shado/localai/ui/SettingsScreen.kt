@@ -370,6 +370,13 @@ internal fun SettingsScreen(
                             }
                         }
                     }
+                    // Build identity: CI bumps these on every tool-use push.
+                    Text(
+                        text = "LocalAI v${com.shado.localai.BuildConfig.VERSION_NAME} (${com.shado.localai.BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF6E7175),
+                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+                    )
                 }
 
                 SettingsPage.API_MANAGEMENT -> {
