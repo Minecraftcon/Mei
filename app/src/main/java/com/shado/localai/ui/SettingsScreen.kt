@@ -891,6 +891,30 @@ internal fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clickable { viewModel.setMountAndroidDirsEnabled(!viewModel.mountAndroidDirs) }
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Storage access", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                    Text("Mounts Android storage (/sdcard, Downloads, Pictures) into the sandbox", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                                }
+                                Switch(
+                                    checked = viewModel.mountAndroidDirs,
+                                    onCheckedChange = { viewModel.setMountAndroidDirsEnabled(it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFFA8C7FA),
+                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                        uncheckedThumbColor = Color(0xFF8E918F),
+                                        uncheckedTrackColor = Color(0xFF232426)
+                                    )
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
                                     .clickable(enabled = !resettingSandbox && !viewModel.isGenerating) {
                                         // Ask for confirmation + which setup stages to install.
                                         resetNetworking = viewModel.sandboxNetworking
