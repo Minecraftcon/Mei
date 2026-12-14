@@ -834,6 +834,11 @@ internal fun SettingsScreen(
                     var resetFailed by remember { mutableStateOf(false) }
                     var resettingSandbox by remember { mutableStateOf(false) }
                     var resetStatusText by remember { mutableStateOf<String?>(null) }
+                    var showResetConfirm by remember { mutableStateOf(false) }
+                    var resetNetworking by remember { mutableStateOf(viewModel.sandboxNetworking) }
+                    var resetStorage by remember { mutableStateOf(viewModel.mountAndroidDirs) }
+                    var resetUtilities by remember { mutableStateOf(true) }
+                    var resetPython by remember { mutableStateOf(true) }
                     val sandboxScope = rememberCoroutineScope()
 
                     // Flat layout like the other subsettings pages: no card/background
@@ -886,23 +891,12 @@ internal fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable(enabled = !resettingSandbox && !viewModel.isGenerating) {
-                                        resettingSandbox = true
-                                        resetDone = false
-                                        resetFailed = false
-                                        resetStatusText = "Resetting sandbox..."
-                                        sandboxScope.launch {
-                                            val result = viewModel.resetSandboxAndReextract { msg ->
-                                                resetStatusText = msg
-                                            }
-                                            resettingSandbox = false
-                                            if (result.isSuccess) {
-                                                resetDone = true
-                                                resetStatusText = "Sandbox reset and re-extracted"
-                                            } else {
-                                                resetFailed = true
-                                                resetStatusText = "Reset failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
-                                            }
-                                        }
+                                        // Ask for confirmation + which setup stages to install.
+                                        resetNetworking = viewModel.sandboxNetworking
+                                        resetStorage = viewModel.mountAndroidDirs
+                                        resetUtilities = true
+                                        resetPython = true
+                                        showResetConfirm = true
                                     }
                                     .padding(vertical = 16.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -963,6 +957,82 @@ internal fun SettingsScreen(
             }
         }
     }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = Color(0xFF121315),
+            title = { Text("Reset sandbox?", color = Color(0xFFE3E3E3)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Wipes the Alpine rootfs and re-extracts it. Conversation artifacts are kept. Choose what to install after:",
+                        color = Color(0xFF8E918F),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    listOf(
+                        Triple("Networking", resetNetworking, { v: Boolean -> resetNetworking = v }),
+                        Triple("Storage access", resetStorage, { v: Boolean -> resetStorage = v }),
+                        Triple("Utilities", resetUtilities, { v: Boolean -> resetUtilities = v }),
+                        Triple("Python", resetPython, { v: Boolean -> resetPython = v })
+                    ).forEach { (label, checked, onChange) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onChange(!checked) },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(label, color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = checked,
+                                onCheckedChange = onChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color(0xFFA8C7FA),
+                                    checkedTrackColor = Color(0xFF1B3A6B),
+                                    uncheckedThumbColor = Color(0xFF8E918F),
+                                    uncheckedTrackColor = Color(0xFF232426)
+                                )
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                    resettingSandbox = true
+                    resetDone = false
+                    resetFailed = false
+                    resetStatusText = "Resetting sandbox..."
+                    sandboxScope.launch {
+                        val result = viewModel.resetSandboxAndReextract(
+                            networking = resetNetworking,
+                            storage = resetStorage,
+                            utilities = resetUtilities,
+                            python = resetPython
+                        ) { msg ->
+                            resetStatusText = msg
+                        }
+                        resettingSandbox = false
+                        if (result.isSuccess) {
+                            resetDone = true
+                            resetStatusText = "Sandbox reset and re-extracted"
+                        } else {
+                            resetFailed = true
+                            resetStatusText = "Reset failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                        }
+                    }
+                }) { Text("Reset", color = Color(0xFFA8C7FA)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Cancel", color = Color(0xFF8E918F))
+                }
+            }
+        )
     }
 
     editingWebSearchProvider?.let { provider ->

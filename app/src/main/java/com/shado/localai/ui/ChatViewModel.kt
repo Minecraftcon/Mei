@@ -234,17 +234,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Full sandbox reset (Settings > Sandbox > Reset Sandbox settings): kills
-     * running sandbox tasks, restores sandbox prefs to defaults, wipes the
-     * Alpine rootfs and re-downloads/re-extracts it. Conversation artifacts
-     * (files/Artifact/<id>) live outside the rootfs and are kept.
+     * running sandbox tasks, wipes the Alpine rootfs and re-downloads/
+     * re-extracts it, then optionally installs utilities / Python + doc libs.
+     * The chosen options become the saved networking/storage prefs (they are
+     * not blanket-reset, so unchecking a stage in the dialog sticks).
+     * Conversation artifacts (files/Artifact/<id>) live outside the rootfs
+     * and are kept.
      */
-    suspend fun resetSandboxAndReextract(onStatus: (String) -> Unit = {}): Result<Unit> =
+    suspend fun resetSandboxAndReextract(
+        networking: Boolean,
+        storage: Boolean,
+        utilities: Boolean,
+        python: Boolean,
+        onStatus: (String) -> Unit = {}
+    ): Result<Unit> =
         withContext(Dispatchers.IO) {
             toolExecutor.killActiveTasks()
-            resetSandboxSettings()
+            setDefaultedToolsEnabled(true)
+            setDefaultSandboxEnvValue("Linux")
+            setSandboxNetworkingEnabled(networking)
+            setMountAndroidDirsEnabled(storage)
             AlpineSandbox.resetAndReinstall(
                 context = getApplication(),
-                enableNetworking = sandboxNetworking,
+                enableNetworking = networking,
+                mountAndroidDirs = storage,
+                installUtilities = utilities,
+                installPython = python,
                 onStatus = { msg, _ -> onStatus(msg) }
             )
         }

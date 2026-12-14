@@ -298,6 +298,9 @@ object AlpineSandbox {
     fun resetAndReinstall(
         context: Context,
         enableNetworking: Boolean = true,
+        mountAndroidDirs: Boolean = false,
+        installUtilities: Boolean = true,
+        installPython: Boolean = true,
         onArchiveName: ((String) -> Unit)? = null,
         onStatus: ((String, Float?) -> Unit)? = null
     ): Result<Unit> {
@@ -306,7 +309,55 @@ object AlpineSandbox {
         if (alpineRootDir.exists()) {
             alpineRootDir.deleteRecursively()
         }
-        return ensureInstalled(context, enableNetworking, onArchiveName, onStatus)
+        val installed = ensureInstalled(context, enableNetworking, onArchiveName, onStatus)
+        if (installed.isFailure) return installed
+
+        if (mountAndroidDirs) {
+            for ((hostDir, guestPath) in androidMountPoints()) {
+                if (hostDir.exists()) {
+                    File(alpineRootDir, guestPath.removePrefix("/")).mkdirs()
+                }
+            }
+        }
+
+        if (installUtilities || installPython) {
+            onStatus?.invoke("Updating...", null)
+            runCatching {
+                runStreamingCommand(context, "apk update --progress", mountAndroidDirs = false, enableNetworking = true) { }
+            }
+        }
+        if (installUtilities) {
+            onStatus?.invoke("Installing utilities...", null)
+            runCatching {
+                runStreamingCommand(
+                    context,
+                    "apk add --progress --no-cache bash curl wget git jq file coreutils grep sed unzip ca-certificates fontconfig",
+                    mountAndroidDirs = false,
+                    enableNetworking = true
+                ) { }
+            }
+        }
+        if (installPython) {
+            onStatus?.invoke("Installing Python...", null)
+            runCatching {
+                runStreamingCommand(
+                    context,
+                    "apk add --progress --no-cache python3 py3-pip py3-numpy py3-pillow py3-matplotlib && rm -f /usr/lib/python*/EXTERNALLY-MANAGED",
+                    mountAndroidDirs = false,
+                    enableNetworking = true
+                ) { }
+            }
+            onStatus?.invoke("Installing doc libraries...", null)
+            runCatching {
+                runStreamingCommand(
+                    context,
+                    "pip3 install --quiet --no-cache-dir reportlab pypdf python-docx openpyxl",
+                    mountAndroidDirs = false,
+                    enableNetworking = true
+                ) { }
+            }
+        }
+        return Result.success(Unit)
     }
 
     fun ensureRuntimeFiles(enableNetworking: Boolean = true) {
