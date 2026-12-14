@@ -127,6 +127,11 @@ internal fun SettingsScreen(
     var resetStorage by remember { mutableStateOf(viewModel.mountAndroidDirs) }
     var resetUtilities by remember { mutableStateOf(true) }
     var resetPython by remember { mutableStateOf(true) }
+    var resetDone by remember { mutableStateOf(false) }
+    var resetFailed by remember { mutableStateOf(false) }
+    var resettingSandbox by remember { mutableStateOf(false) }
+    var resetStatusText by remember { mutableStateOf<String?>(null) }
+    val sandboxScope = rememberCoroutineScope()
 
     // Live view of the selected API: selectedApiForModels is a snapshot copy
     // that goes stale when the API is deleted in API Management. Derive from
@@ -836,11 +841,6 @@ internal fun SettingsScreen(
                 }
 
                 SettingsPage.SANDBOX -> {
-                    var resetDone by remember { mutableStateOf(false) }
-                    var resetFailed by remember { mutableStateOf(false) }
-                    var resettingSandbox by remember { mutableStateOf(false) }
-                    var resetStatusText by remember { mutableStateOf<String?>(null) }
-                    val sandboxScope = rememberCoroutineScope()
 
                     // Flat layout like the other subsettings pages: no card/background
                     // highlight behind the rows, they sit directly on the page.
