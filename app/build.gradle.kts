@@ -12,8 +12,10 @@ android {
         applicationId = "com.shado.localai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // CI overrides these (VERSION_CODE from the workflow run number);
+        // local builds keep the defaults.
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("VERSION_NAME") ?: "1.0"
     }
 
     buildTypes {
