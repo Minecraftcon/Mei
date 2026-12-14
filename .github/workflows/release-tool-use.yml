@@ -4,6 +4,11 @@ on:
   push:
     branches: [tool-use]
   workflow_dispatch:
+    inputs:
+      full_release:
+        description: 'Publish as a full release (not prerelease)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -58,12 +63,30 @@ jobs:
             fi
           done
 
+      # Channel decision: pushes to tool-use always publish prereleases;
+      # a manual dispatch can request a full release.
+      - name: Decide release channel
+        id: channel
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.full_release }}" = "true" ]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "make_latest=true" >> "$GITHUB_OUTPUT"
+            echo "tag=v1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+            echo "name=LocalAI v1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "make_latest=false" >> "$GITHUB_OUTPUT"
+            echo "tag=tool-use-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+            echo "name=tool-use build ${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: tool-use-${{ github.run_number }}
-          name: tool-use build ${{ github.run_number }}
-          prerelease: true
+          tag_name: ${{ steps.channel.outputs.tag }}
+          name: ${{ steps.channel.outputs.name }}
+          prerelease: ${{ steps.channel.outputs.prerelease }}
+          make_latest: ${{ steps.channel.outputs.make_latest }}
           generate_release_notes: true
           files: app/build/outputs/apk/release/*.apk
 
