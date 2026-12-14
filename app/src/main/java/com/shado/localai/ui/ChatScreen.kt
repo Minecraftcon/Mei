@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -39,6 +40,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -111,10 +113,15 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -139,6 +146,7 @@ import com.composables.icons.lucide.GitFork
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Menu
 import com.composables.icons.lucide.MessageSquare
 import com.composables.icons.lucide.Pencil
@@ -182,11 +190,255 @@ import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 
+private val AURA_BG_STOPS = arrayOf(
+    0.48f to Color.Transparent,
+    0.76f to Color(0x220D235C),
+    0.92f to Color(0x4416388C),
+    1.0f to Color(0x661C46AD)
+)
+private val AURA_PRIMARY_COLORS = listOf(Color(0x662454C9), Color(0x36143582), Color.Transparent)
+private val AURA_SECONDARY_COLORS = listOf(Color(0x484C6FFF), Color(0x285B3FD9), Color.Transparent)
+private val AURA_CORE_COLORS = listOf(Color(0x308BB2FF), Color.Transparent)
+
+private val AURA_STAR_HALO_COLORS = listOf(Color(0x555B8CFF), Color(0x2A7B5CFF), Color.Transparent)
+private val AURA_STAR_OUTER_COLORS = listOf(Color(0x668BB2FF), Color(0x336C4FFF), Color.Transparent)
+private val AURA_STAR_MAIN_COLORS = listOf(Color(0xFF9AC2FF), Color(0xFF4F7CFF), Color(0xFF5D46E8))
+private val AURA_STAR_COUNTER_COLORS = listOf(Color(0xCC6AE2FF), Color(0x557E5BFF), Color.Transparent)
+private val AURA_STAR_CORE_COLORS = listOf(Color(0xE6EAF4FF), Color(0x44A8C7FA), Color.Transparent)
+
+@Composable
+private fun DynamicAuraStar(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "auraStar")
+    val phaseState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "auraStarPhase"
+    )
+    val outerPath = remember { androidx.compose.ui.graphics.Path() }
+    val mainPath = remember { androidx.compose.ui.graphics.Path() }
+    val corePath = remember { androidx.compose.ui.graphics.Path() }
+
+    Canvas(modifier = modifier) {
+        val p = phaseState.value.toDouble()
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val pulse = (1.0 + 0.06 * kotlin.math.sin(p * 2.0)).toFloat()
+        val starR = size.minDimension * 0.34f * pulse
+
+        val haloShiftX = cx + (size.width * 0.05f * kotlin.math.cos(p)).toFloat()
+        val haloShiftY = cy + (size.height * 0.05f * kotlin.math.sin(p)).toFloat()
+        val haloRadius = size.minDimension * 0.52f * pulse
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = AURA_STAR_HALO_COLORS,
+                center = Offset(haloShiftX, haloShiftY),
+                radius = haloRadius
+            ),
+            radius = haloRadius,
+            center = Offset(haloShiftX, haloShiftY)
+        )
+
+        fun buildStar(path: androidx.compose.ui.graphics.Path, r: Float) {
+            path.reset()
+            path.moveTo(cx, cy - r)
+            path.quadraticTo(cx, cy, cx + r, cy)
+            path.quadraticTo(cx, cy, cx, cy + r)
+            path.quadraticTo(cx, cy, cx - r, cy)
+            path.quadraticTo(cx, cy, cx, cy - r)
+            path.close()
+        }
+
+        buildStar(outerPath, starR * 1.18f)
+        buildStar(mainPath, starR)
+        buildStar(corePath, starR * 0.62f)
+
+        val glowOffset = Offset(
+            cx + starR * 0.38f * kotlin.math.cos(p).toFloat(),
+            cy + starR * 0.38f * kotlin.math.sin(p).toFloat()
+        )
+        val counterOffset = Offset(
+            cx - starR * 0.38f * kotlin.math.cos(p * 0.8 + 1.2).toFloat(),
+            cy - starR * 0.38f * kotlin.math.sin(p * 0.8 + 1.2).toFloat()
+        )
+
+        drawPath(
+            path = outerPath,
+            brush = Brush.radialGradient(
+                colors = AURA_STAR_OUTER_COLORS,
+                center = Offset(cx, cy),
+                radius = starR * 1.25f
+            )
+        )
+        drawPath(
+            path = mainPath,
+            brush = Brush.radialGradient(
+                colors = AURA_STAR_MAIN_COLORS,
+                center = glowOffset,
+                radius = starR * 1.45f
+            )
+        )
+        drawPath(
+            path = mainPath,
+            brush = Brush.radialGradient(
+                colors = AURA_STAR_COUNTER_COLORS,
+                center = counterOffset,
+                radius = starR * 1.15f
+            )
+        )
+        drawPath(
+            path = corePath,
+            brush = Brush.radialGradient(
+                colors = AURA_STAR_CORE_COLORS,
+                center = Offset(cx, cy),
+                radius = starR * 0.65f
+            )
+        )
+    }
+}
+
+private enum class GhostEyeState { CENTER, LEFT, RIGHT, UP_LEFT, DOWN_RIGHT, BLINK }
+
+@Composable
+private fun GhostToggleIcon(
+    isIncognito: Boolean,
+    isConversing: Boolean,
+    isGenerating: Boolean,
+    modifier: Modifier = Modifier
+) {
+    var eyeState by remember { mutableStateOf(GhostEyeState.CENTER) }
+
+    LaunchedEffect(isIncognito, isConversing, isGenerating) {
+        if (!isIncognito || !isConversing) {
+            eyeState = GhostEyeState.CENTER
+            return@LaunchedEffect
+        }
+        val rng = java.util.Random()
+        while (true) {
+            eyeState = if (isGenerating) {
+                when (rng.nextInt(6)) {
+                    0 -> GhostEyeState.LEFT
+                    1 -> GhostEyeState.RIGHT
+                    2 -> GhostEyeState.UP_LEFT
+                    3 -> GhostEyeState.DOWN_RIGHT
+                    4 -> GhostEyeState.BLINK
+                    else -> GhostEyeState.CENTER
+                }
+            } else {
+                when (rng.nextInt(7)) {
+                    0, 1 -> GhostEyeState.LEFT
+                    2, 3 -> GhostEyeState.RIGHT
+                    4 -> GhostEyeState.BLINK
+                    else -> GhostEyeState.CENTER
+                }
+            }
+            val holdMs = when {
+                eyeState == GhostEyeState.BLINK -> 120L
+                isGenerating -> 450L + rng.nextInt(550)
+                else -> 950L + rng.nextInt(1500)
+            }
+            delay(holdMs)
+            if (eyeState == GhostEyeState.BLINK) {
+                eyeState = GhostEyeState.CENTER
+                delay(240L)
+            }
+        }
+    }
+
+    val targetX = when (eyeState) {
+        GhostEyeState.LEFT, GhostEyeState.UP_LEFT -> -1.55f
+        GhostEyeState.RIGHT, GhostEyeState.DOWN_RIGHT -> 1.55f
+        GhostEyeState.CENTER, GhostEyeState.BLINK -> 0f
+    }
+    val targetY = when (eyeState) {
+        GhostEyeState.UP_LEFT -> -0.7f
+        GhostEyeState.DOWN_RIGHT -> 0.7f
+        else -> 0f
+    }
+    val targetScaleY = if (eyeState == GhostEyeState.BLINK) 0.14f else 1f
+
+    val eyeDx by animateFloatAsState(
+        targetValue = targetX,
+        animationSpec = tween(durationMillis = 190, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "ghostEyeX"
+    )
+    val eyeDy by animateFloatAsState(
+        targetValue = targetY,
+        animationSpec = tween(durationMillis = 190, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        label = "ghostEyeY"
+    )
+    val eyeScaleY by animateFloatAsState(
+        targetValue = targetScaleY,
+        animationSpec = tween(durationMillis = 85),
+        label = "ghostEyeScaleY"
+    )
+    val tint by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isIncognito) Color(0xFFA8C7FA) else Color(0xFF8E918F),
+        animationSpec = tween(220),
+        label = "ghostTint"
+    )
+
+    val ghostOutline = remember {
+        androidx.compose.ui.graphics.vector.PathParser()
+            .parsePathString("M4 22L8 19.5L12 22L16 19.5L20 22V10A8 8 0 0 0 4 10Z")
+            .toPath()
+    }
+    val scaledOutline = remember { androidx.compose.ui.graphics.Path() }
+    val matrix = remember { android.graphics.Matrix() }
+
+    Canvas(modifier = modifier) {
+        val s = size.minDimension / 24f
+        scaledOutline.reset()
+        scaledOutline.addPath(ghostOutline)
+        matrix.reset()
+        matrix.setScale(s, s)
+        scaledOutline.asAndroidPath().transform(matrix)
+
+        if (isIncognito) {
+            drawPath(
+                path = scaledOutline,
+                color = tint.copy(alpha = 0.16f)
+            )
+        }
+        drawPath(
+            path = scaledOutline,
+            color = tint,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = 1.9.dp.toPx(),
+                join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+        )
+
+        val eyeRadius = 1.35f * s
+        val leftX = (9.2f + eyeDx) * s
+        val rightX = (14.8f + eyeDx) * s
+        val eyeY = (10.5f + eyeDy) * s
+        val rx = eyeRadius
+        val ry = (eyeRadius * 1.25f * eyeScaleY).coerceAtLeast(0.4f)
+
+        drawOval(
+            color = tint,
+            topLeft = Offset(leftX - rx, eyeY - ry),
+            size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f)
+        )
+        drawOval(
+            color = tint,
+            topLeft = Offset(rightX - rx, eyeY - ry),
+            size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f)
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(viewModel: ChatViewModel) {
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
+    val rightDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     var showTerminal by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
@@ -389,20 +641,50 @@ fun ChatScreen(viewModel: ChatViewModel) {
         scope.launch { drawerState.close() }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-    ModalNavigationDrawer(
+    // Right-side full-screen ModalNavigationDrawer (Rtl layout direction)
+    if (rightDrawerState.isOpen) {
+        BackHandler {
+            scope.launch { rightDrawerState.close() }
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
+    ) {
+        ModalNavigationDrawer(
+            drawerState = rightDrawerState,
+            gesturesEnabled = !showSettings && drawerState.isClosed,
+            drawerContent = {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                ) {
+                    ModalDrawerSheet(
+                        drawerContainerColor = Color(0xFF0A0B0E),
+                        drawerShape = RoundedCornerShape(0.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        RightWorkspaceDrawer(
+                            useAlpineSandbox = AlpineSandbox.isInstalled(context),
+                            conversationId = viewModel.activeConversationId ?: 0L,
+                            mountAndroidDirs = viewModel.mountAndroidDirs,
+                            onClose = { scope.launch { rightDrawerState.close() } }
+                        )
+                    }
+                }
+            }
+        ) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ModalNavigationDrawer(
         modifier = Modifier.padding(start = chatPushDp),
         drawerState = drawerState,
         gesturesEnabled = true,
         scrimColor = Color(0xBF000000),
         drawerContent = {
             ModalDrawerSheet(
-                modifier = if (isLandscapePanel) {
-                    Modifier.width(panelWidthDp)
-                } else {
-                    Modifier.fillMaxWidth(0.84f)
-                },
-                drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                modifier = Modifier.fillMaxWidth(),
+                drawerShape = androidx.compose.ui.graphics.RectangleShape,
                 drawerContainerColor = Color(0xFF000000),
                 drawerContentColor = Color(0xFFE3E3E3)
             ) {
@@ -436,7 +718,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    Lucide.MessageCircleDashed,
+                                    Lucide.Plus,
                                     contentDescription = "New chat",
                                     tint = Color(0xFFA8C7FA),
                                     modifier = Modifier.size(18.dp)
@@ -447,12 +729,6 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     color = Color(0xFFE3E3E3)
                                 )
                             }
-                            Icon(
-                                Lucide.Plus,
-                                contentDescription = null,
-                                tint = Color(0xFF8E918F),
-                                modifier = Modifier.size(16.dp)
-                            )
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -482,9 +758,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    val savedChats = viewModel.conversations.filter { !it.messagesLoaded || it.messages.isNotEmpty() }
+                    val savedChats = viewModel.conversations.filter { it.id >= 0L && (!it.messagesLoaded || it.messages.isNotEmpty()) }
                     if (savedChats.isNotEmpty()) {
                         Text(
                             text = "Recent",
@@ -879,6 +1155,31 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     }
                                 }
 
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.setWebSearchEnabled(!viewModel.enableWebSearch) }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Web Search",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFE3E3E3)
+                                    )
+                                    Switch(
+                                        checked = viewModel.enableWebSearch,
+                                        onCheckedChange = { viewModel.setWebSearchEnabled(it) },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color(0xFFA8C7FA),
+                                            checkedTrackColor = Color(0xFF1B3A6B),
+                                            uncheckedThumbColor = Color(0xFF8E918F),
+                                            uncheckedTrackColor = Color(0xFF232426)
+                                        )
+                                    )
+                                }
+
                                 AnimatedVisibility(
                                     visible = viewModel.activeModel?.supportsTools == true,
                                     enter = expandVertically(tween(220)) + fadeIn(tween(180)),
@@ -923,6 +1224,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 12.dp, vertical = 4.dp)
+                                                .animateContentSize(tween(240))
                                         ) {
                                             Row(
                                                 modifier = Modifier
@@ -938,7 +1240,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                         color = if (viewModel.enableSandbox) Color(0xFFA8C7FA) else Color(0xFFE3E3E3)
                                                     )
                                                     Text(
-                                                        text = if (viewModel.enableSandbox) "Alpine (proot)" else "System utils (sh, etc.)",
+                                                        text = if (viewModel.enableSandbox) "Alpine" else "System utils",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = if (viewModel.enableSandbox) Color(0xFFA8C7FA).copy(alpha = 0.8f) else Color(0xFF8E918F)
                                                     )
@@ -948,7 +1250,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                     color = if (viewModel.enableSandbox) Color(0xFFA8C7FA) else Color(0xFF232426)
                                                 ) {
                                                     Text(
-                                                        text = if (viewModel.enableSandbox) "Alpine" else "OFF",
+                                                        text = if (viewModel.enableSandbox) "Alpine" else "SYS",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = if (viewModel.enableSandbox) Color(0xFF0A1B4D) else Color(0xFF8E918F),
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -972,7 +1274,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             ) {
                                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                                     Text(
-                                                        text = "Mount Android Dirs",
+                                                        text = "Storage Access",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = Color(0xFFE3E3E3)
                                                     )
@@ -1002,7 +1304,24 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         }
                     },
                     actions = {
-                        if (viewModel.uiStyle == UiStyle.GEMINI) {
+                        if (viewModel.messages.isEmpty() || viewModel.isIncognito) {
+                            IconButton(
+                                onClick = {
+                                    if (viewModel.messages.isEmpty()) {
+                                        if (viewModel.isIncognito) viewModel.newChat()
+                                        else viewModel.newIncognitoChat()
+                                    }
+                                }
+                            ) {
+                                GhostToggleIcon(
+                                    isIncognito = viewModel.isIncognito,
+                                    isConversing = viewModel.messages.isNotEmpty(),
+                                    isGenerating = viewModel.isGenerating,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        if (viewModel.uiStyle == UiStyle.GEMINI && viewModel.messages.isNotEmpty()) {
                             IconButton(onClick = { viewModel.newChat() }) {
                                 Icon(
                                     Lucide.MessageCircleDashed,
@@ -1368,40 +1687,80 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     ) { innerPadding ->
         Box(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(drawerState.isClosed, rightDrawerState.isClosed, showSettings) {
+                    if (drawerState.isClosed && rightDrawerState.isClosed && !showSettings) {
+                        var dragTotal = 0f
+                        var triggered = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                dragTotal = 0f
+                                triggered = false
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (triggered) return@detectHorizontalDragGestures
+                                dragTotal += dragAmount
+                                if (dragTotal > 72f) {
+                                    triggered = true
+                                    scope.launch { drawerState.open() }
+                                } else if (dragTotal < -72f) {
+                                    triggered = true
+                                    scope.launch { rightDrawerState.open() }
+                                }
+                            }
+                        )
+                    }
+                }
         ) {
             if (viewModel.messages.isEmpty()) {
-                val auraTransition = rememberInfiniteTransition(label = "startupAura")
-                val auraX by auraTransition.animateFloat(
-                    initialValue = 0.18f,
-                    targetValue = 0.82f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 6000, easing = LinearOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "startupAuraX"
-                )
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.55f to Color.Transparent,
-                                0.80f to Color(0x28102A6B),
-                                1.0f to Color(0x55183C94)
+                AnimatedVisibility(
+                    visible = !viewModel.isIncognito,
+                    enter = fadeIn(tween(360)),
+                    exit = fadeOut(tween(320)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    val auraTransition = rememberInfiniteTransition(label = "startupAura")
+                    val auraPhaseState = auraTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = (2.0 * Math.PI).toFloat(),
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 14000, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "startupAuraPhase"
+                    )
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val p = auraPhaseState.value.toDouble()
+                        val primaryX = (0.50 + 0.30 * kotlin.math.sin(p)).toFloat()
+                        val primaryY = (0.94 + 0.035 * kotlin.math.cos(p * 2.0)).toFloat()
+                        val secondaryX = (0.50 - 0.32 * kotlin.math.cos(p * 0.75 + 0.8)).toFloat()
+                        val secondaryY = (0.96 - 0.03 * kotlin.math.sin(p * 1.5)).toFloat()
+                        val breath = (1.0 + 0.12 * kotlin.math.sin(p * 2.0)).toFloat()
+
+                        drawRect(brush = Brush.verticalGradient(colorStops = AURA_BG_STOPS))
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = AURA_PRIMARY_COLORS,
+                                center = Offset(size.width * primaryX, size.height * primaryY),
+                                radius = size.width * 1.15f * breath
                             )
                         )
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0x5A1E46A8),
-                                Color(0x2E102A6B),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * auraX, size.height * 0.96f),
-                            radius = size.width * 1.25f
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = AURA_SECONDARY_COLORS,
+                                center = Offset(size.width * secondaryX, size.height * secondaryY),
+                                radius = size.width * 0.95f * (2.05f - breath)
+                            )
                         )
-                    )
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = AURA_CORE_COLORS,
+                                center = Offset(size.width * primaryX, size.height * 0.99f),
+                                radius = size.width * 0.65f
+                            )
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -1413,16 +1772,74 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         .padding(horizontal = 32.dp),
                     contentAlignment = Alignment.Center
                 ) {
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = viewModel.isIncognito,
+                        transitionSpec = {
+                            fadeIn(tween(320)) togetherWith fadeOut(tween(320))
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "incognitoTransition"
+                    ) { isIncognito ->
+                    if (isIncognito) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 360.dp)
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .drawWithCache {
+                                    val s = size.width / 24f
+                                    val ghostPath = androidx.compose.ui.graphics.vector.PathParser()
+                                        .parsePathString("M4 22L8 19.5L12 22L16 19.5L20 22V10A8 8 0 0 0 4 10Z")
+                                        .toPath()
+                                    val androidPath = ghostPath.asAndroidPath().apply {
+                                        transform(android.graphics.Matrix().apply { setScale(s, s) })
+                                    }
+                                    val pm = android.graphics.PathMeasure(androidPath, false)
+                                    val totalLen = pm.length
+                                    val stepTarget = 9.dp.toPx()
+                                    val count = kotlin.math.round(totalLen / stepTarget).toInt().coerceAtLeast(1)
+                                    val step = totalLen / count
+                                    val dotSize = 3.dp.toPx()
+                                    val half = dotSize / 2f
+                                    val pos = FloatArray(2)
+                                    val dots = ArrayList<Offset>(count)
+                                    for (i in 0 until count) {
+                                        pm.getPosTan(i * step, pos, null)
+                                        dots.add(Offset(pos[0] - half, pos[1] - half))
+                                    }
+                                    val dotDim = androidx.compose.ui.geometry.Size(dotSize, dotSize)
+                                    val eyeStroke = 12.dp.toPx()
+                                    val leftStart = Offset(9f * s, 10f * s)
+                                    val leftEnd = Offset(9f * s, 11f * s)
+                                    val rightStart = Offset(15f * s, 10f * s)
+                                    val rightEnd = Offset(15f * s, 11f * s)
+                                    onDrawBehind {
+                                        for (pt in dots) {
+                                            drawRect(color = Color(0xFF9AA0A6), topLeft = pt, size = dotDim)
+                                        }
+                                        drawLine(
+                                            color = Color(0xFFE3E3E3),
+                                            start = leftStart,
+                                            end = leftEnd,
+                                            strokeWidth = eyeStroke,
+                                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                        )
+                                        drawLine(
+                                            color = Color(0xFFE3E3E3),
+                                            start = rightStart,
+                                            end = rightEnd,
+                                            strokeWidth = eyeStroke,
+                                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                        )
+                                    }
+                                }
+                        )
+                    } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Lucide.Sparkles,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
+                        DynamicAuraStar(modifier = Modifier.size(64.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "How can I help you with?",
                             style = MaterialTheme.typography.headlineSmall,
@@ -1438,6 +1855,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                         }
+                    }
+                    }
                     }
                 }
             } else {
@@ -1707,16 +2126,42 @@ fun ChatScreen(viewModel: ChatViewModel) {
         }
     }
 
-    editingMessage?.let { msg ->
-        var draft by remember(msg.id) { mutableStateOf(msg.content) }
+    var isEditExpanded by remember(editingMessage?.id) { mutableStateOf(false) }
+    var editDraft by remember(editingMessage?.id) { mutableStateOf(editingMessage?.content.orEmpty()) }
+    var lastExpandedMsg by remember { mutableStateOf<ChatMessage?>(null) }
+    if (editingMessage != null) {
+        lastExpandedMsg = editingMessage
+    }
+
+    val activePopupMsg = editingMessage
+    if (activePopupMsg != null && !isEditExpanded) {
         AlertDialog(
             containerColor = Color(0xFF121316),
             onDismissRequest = { editingMessage = null },
-            title = { Text("Edit Message", color = Color(0xFFE3E3E3)) },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Edit Message", color = Color(0xFFE3E3E3))
+                    IconButton(
+                        onClick = { isEditExpanded = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Lucide.Maximize2,
+                            contentDescription = "Expand editor",
+                            tint = Color(0xFF8E918F),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            },
             text = {
                 OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
+                    value = editDraft,
+                    onValueChange = { editDraft = it },
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 10,
                     colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
@@ -1730,7 +2175,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.editMessage(msg.id, draft)
+                        viewModel.editMessage(activePopupMsg.id, editDraft)
                         editingMessage = null
                     }
                 ) {
@@ -1743,6 +2188,219 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 }
             }
         )
+    }
+
+    val isExpandedPanelVisible = editingMessage != null && isEditExpanded
+    AnimatedVisibility(
+        visible = isExpandedPanelVisible,
+        enter = fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(
+            animationSpec = tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        ) { it / 16 },
+        exit = fadeOut(tween(200)) + androidx.compose.animation.slideOutVertically(
+            animationSpec = tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+        ) { it / 16 },
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(20f)
+    ) {
+        val msg = editingMessage ?: lastExpandedMsg
+        if (msg != null) {
+            BackHandler(enabled = isExpandedPanelVisible) {
+                isEditExpanded = false
+                editingMessage = null
+            }
+            var editorRef by remember(msg.id) { mutableStateOf<io.github.rosemoe.sora.widget.CodeEditor?>(null) }
+            Surface(
+                color = Color(0xFF0E0F12),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .statusBarsPadding()
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    isEditExpanded = false
+                                    editingMessage = null
+                                },
+                                modifier = Modifier.align(Alignment.CenterStart)
+                            ) {
+                                Text("Cancel", color = Color(0xFF8E918F))
+                            }
+                            Text(
+                                text = "Edit Message",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFFE3E3E3),
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                        androidx.compose.material3.HorizontalDivider(
+                            color = Color(0xFF232426),
+                            thickness = 1.dp
+                        )
+                        if (pendingAttachments.isNotEmpty()) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(pendingAttachments.size) { index ->
+                                    val att = pendingAttachments[index]
+                                    if (att.thumb != null) {
+                                        Box(modifier = Modifier.size(64.dp)) {
+                                            Image(
+                                                bitmap = att.thumb,
+                                                contentDescription = att.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(2.dp)
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xCC000000))
+                                                    .clickable { pendingAttachments.removeAt(index) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Lucide.X,
+                                                    contentDescription = "Remove attachment",
+                                                    tint = Color(0xFFE3E3E3),
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xFF1A1B1E)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = att.displayName,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Color(0xFFE3E3E3),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.widthIn(max = 140.dp)
+                                                )
+                                                Icon(
+                                                    Lucide.X,
+                                                    contentDescription = "Remove attachment",
+                                                    tint = Color(0xFF8E918F),
+                                                    modifier = Modifier
+                                                        .size(14.dp)
+                                                        .clickable { pendingAttachments.removeAt(index) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        AndroidView(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            factory = { ctx ->
+                                io.github.rosemoe.sora.widget.CodeEditor(ctx).apply {
+                                    editorRef = this
+                                    layoutParams = android.view.ViewGroup.LayoutParams(
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    isLineNumberEnabled = false
+                                    setDividerWidth(0f)
+                                    setLineNumberMarginLeft(0f)
+                                    setDividerMargin(0f, 0f)
+                                    isWordwrap = true
+                                    setTextSize(15f)
+                                    setLineSpacing(2f, 1.2f)
+                                    colorScheme = io.github.rosemoe.sora.widget.schemes.EditorColorScheme().apply {
+                                        setColor(
+                                            io.github.rosemoe.sora.widget.schemes.EditorColorScheme.WHOLE_BACKGROUND,
+                                            android.graphics.Color.parseColor("#0E0F12")
+                                        )
+                                        setColor(
+                                            io.github.rosemoe.sora.widget.schemes.EditorColorScheme.TEXT_NORMAL,
+                                            android.graphics.Color.parseColor("#E3E3E3")
+                                        )
+                                        setColor(
+                                            io.github.rosemoe.sora.widget.schemes.EditorColorScheme.CURRENT_LINE,
+                                            android.graphics.Color.parseColor("#0E0F12")
+                                        )
+                                        setColor(
+                                            io.github.rosemoe.sora.widget.schemes.EditorColorScheme.SELECTION_INSERT,
+                                            android.graphics.Color.parseColor("#A8C7FA")
+                                        )
+                                        setColor(
+                                            io.github.rosemoe.sora.widget.schemes.EditorColorScheme.SELECTION_HANDLE,
+                                            android.graphics.Color.parseColor("#A8C7FA")
+                                        )
+                                    }
+                                    setText(editDraft)
+                                }
+                            }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { showAttachSheet = true },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    Lucide.Plus,
+                                    contentDescription = "Attach",
+                                    tint = Color(0xFFE3E3E3),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            FilledIconButton(
+                                onClick = {
+                                    val updated = editorRef?.text?.toString() ?: editDraft
+                                    viewModel.editMessage(msg.id, updated)
+                                    isEditExpanded = false
+                                    editingMessage = null
+                                },
+                                colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = Color(0xFF1B3A6B),
+                                    contentColor = Color(0xFFA8C7FA)
+                                ),
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Icon(
+                                    Lucide.ArrowUp,
+                                    contentDescription = "Send",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     renamingConv?.let { conv ->
@@ -1843,6 +2501,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
             onNext = { advanceTutorial() },
             onSkip = { finishTutorial() }
         )
+    }
+
+    }
+    }
     }
     }
 }
@@ -2052,14 +2714,31 @@ private fun MessageBubble(
                 }
             }
         } else if (message.isError) {
-            Text(
-                text = message.content,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.error,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-            )
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF1A1B1E),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    )
+                }
+                Text(
+                    text = "This request failed",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF8E918F),
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
         } else if (isStreaming && message.content.isEmpty()) {
             if (enableReasoning) {
                 ThinkingIndicator(
@@ -2199,13 +2878,15 @@ private fun MessageBubble(
                         )
                     }
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        Lucide.Pencil,
-                        contentDescription = "Edit",
-                        tint = Color(0xFF8E918F),
-                        modifier = Modifier.size(16.dp)
-                    )
+                if (!message.isError) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Lucide.Pencil,
+                            contentDescription = "Edit",
+                            tint = Color(0xFF8E918F),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
                 IconButton(onClick = onRegen, modifier = Modifier.size(34.dp)) {
                     Icon(
@@ -2292,6 +2973,7 @@ private fun MessageBubble(
             }
         }
     }
+
 }
 
 @Composable
@@ -2309,14 +2991,28 @@ private fun ThinkingIndicator(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ThreeDotsCrossingLoader(modifier = Modifier.size(28.dp))
-            ShimmerThinkingText()
+            ShimmerThinkingText(text = extractLatestReasoningHeader(thinking))
         }
         if (thinking.isNotBlank() || toolLogs.isNotEmpty()) {
             ReasoningBuffer(thinking = thinking, toolLogs = toolLogs, autoScroll = true)
         }
     }
-}
 
+}
+private val REASONING_HEADER_REGEX =
+    Regex("""^\s*\*\*([^\n*]{2,80}?)\*\*\s*$""", RegexOption.MULTILINE)
+
+private fun extractLatestReasoningHeader(thinking: String): String {
+    if (thinking.isBlank()) return "Thinking"
+    return REASONING_HEADER_REGEX.findAll(thinking)
+        .lastOrNull()
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: "Thinking"
+
+}
 @Composable
 private fun ShimmerThinkingText(text: String = "Thinking") {
     val transition = rememberInfiniteTransition(label = "thinkingShimmer")
@@ -2330,36 +3026,101 @@ private fun ShimmerThinkingText(text: String = "Thinking") {
         label = "shimmerX"
     )
 
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = Color(0xFF6E7175),
-        modifier = Modifier
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val x = shimmerXState.value
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xFFFFFFFF),
-                            Color.Transparent
-                        ),
-                        start = Offset(x, 0f),
-                        end = Offset(x + 140f, 0f)
-                    ),
-                    blendMode = BlendMode.SrcAtop
-                )
-            }
-    )
-}
+    var currentText by remember { mutableStateOf(text) }
+    var previousText by remember { mutableStateOf<String?>(null) }
+    val sweepAnim = remember { androidx.compose.animation.core.Animatable(1f) }
 
+    LaunchedEffect(text) {
+        if (text != currentText) {
+            previousText = currentText
+            currentText = text
+            sweepAnim.snapTo(0f)
+            sweepAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 520,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing
+                )
+            )
+            previousText = null
+        }
+    }
+
+    val sweep = sweepAnim.value
+    Box(modifier = Modifier.animateContentSize(animationSpec = tween(260))) {
+        val outgoing = previousText
+        if (outgoing != null && sweep < 1f) {
+            Text(
+                text = outgoing,
+                style = MaterialTheme.typography.titleSmall,
+                color = Color(0xFF6E7175),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        val w = size.width.coerceAtLeast(1f)
+                        val feather = w * 0.25f
+                        val edge = (w + feather) * sweep - feather * 0.5f
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Transparent, Color.White),
+                                startX = edge - feather * 0.5f,
+                                endX = edge + feather * 0.5f
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+            )
+        }
+
+        Text(
+            text = currentText,
+            style = MaterialTheme.typography.titleSmall,
+            color = Color(0xFF6E7175),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val x = shimmerXState.value
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color(0xFFFFFFFF),
+                                Color.Transparent
+                            ),
+                            start = Offset(x, 0f),
+                            end = Offset(x + 140f, 0f)
+                        ),
+                        blendMode = BlendMode.SrcAtop
+                    )
+                    if (sweep < 1f) {
+                        val w = size.width.coerceAtLeast(1f)
+                        val feather = w * 0.25f
+                        val edge = (w + feather) * sweep - feather * 0.5f
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.White, Color.Transparent),
+                                startX = edge - feather * 0.5f,
+                                endX = edge + feather * 0.5f
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+                }
+        )
+    }
+
+}
 private sealed interface ReasoningTimelineItem {
     data class TextPart(val text: String) : ReasoningTimelineItem
     data class ToolPart(val entry: ToolLogEntry) : ReasoningTimelineItem
-}
 
+}
 private fun xmlEscapeText(s: String): String =
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -2377,13 +3138,13 @@ private fun toolExportBlock(entry: ToolLogEntry): String {
     val detail = entry.detail.trim()
     if (detail.isNotEmpty()) attrs.add("$attrName=\"${xmlEscapeAttr(detail)}\"")
     return "<tool $name ${attrs.joinToString(" ")}>\n${xmlEscapeText(entry.output.trim())}\n</tool>"
-}
 
 /**
  * Exports a message for copy: reasoning (optionally with interleaved tool
  * calls/outputs as XML) followed by the markdown response.
  * <reasoning_start> … </reasoning_stop>\n\n<response markdown>
  */
+}
 private fun buildReasoningExport(message: ChatMessage, includeTools: Boolean): String {
     val thinking = message.thinking
     val hasTools = includeTools && message.toolLogs.isNotEmpty()
@@ -2412,8 +3173,8 @@ private fun buildReasoningExport(message: ChatMessage, includeTools: Boolean): S
     sb.append("</reasoning_stop>\n\n")
     sb.append(message.content)
     return sb.toString()
-}
 
+}
 @Composable
 private fun ReasoningBuffer(
     thinking: String,
@@ -2628,8 +3389,8 @@ private fun ReasoningBuffer(
                 )
         )
     }
-}
 
+}
 @Composable
 private fun ThreeDotsCrossingLoader(modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "dotsLoader")
@@ -2711,8 +3472,8 @@ private fun ThreeDotsCrossingLoader(modifier: Modifier = Modifier) {
             )
         }
     }
-}
 
+}
 private object ThumbnailCache {
     private val cache = LruCache<String, ImageBitmap>(24)
 
@@ -2750,8 +3511,8 @@ private object ThumbnailCache {
             }
         }.getOrNull()
     }
-}
 
+}
 internal fun isImagePath(path: String): Boolean =
     path.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "webp", "gif")
 
@@ -2761,8 +3522,8 @@ private fun parseUserAttachments(raw: String): Pair<String, List<String>> {
     val paths = ATTACHMENT_TAG_REGEX.findAll(raw).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.toList()
     val clean = ATTACHMENT_TAG_REGEX.replace(raw, "").trim()
     return clean to paths
-}
 
+}
 private data class PendingAttachment(
     val displayName: String,
     val path: String,
@@ -2779,8 +3540,8 @@ private fun resolveUriFileName(context: android.content.Context, uri: Uri): Stri
     }
     val raw = name?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     return (raw ?: "attachment_${System.currentTimeMillis()}").replace(Regex("[/\\\\]"), "_")
-}
 
+}
 private fun saveUriToArtifact(
     context: android.content.Context,
     uri: Uri,
@@ -2809,8 +3570,8 @@ private fun saveUriToArtifact(
             thumb = encoded?.second
         )
     }.getOrNull()
-}
 
+}
 private fun saveBitmapToArtifact(
     context: android.content.Context,
     bitmap: Bitmap,
@@ -2837,8 +3598,8 @@ private fun saveBitmapToArtifact(
             thumb = encoded?.second
         )
     }.getOrNull()
-}
 
+}
 private fun encodeImageFile(file: java.io.File, includeBase64: Boolean): Pair<String?, ImageBitmap>? {
     return runCatching {
         val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return null
@@ -2852,14 +3613,14 @@ private fun encodeImageFile(file: java.io.File, includeBase64: Boolean): Pair<St
         val b64 = if (includeBase64) encodeScaledBitmapToBase64(scaled) else null
         b64 to scaled.asImageBitmap()
     }.getOrNull()
-}
 
+}
 private fun encodeScaledBitmapToBase64(scaled: Bitmap): String {
     val out = ByteArrayOutputStream()
     scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
     return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-}
 
+}
 internal fun encodeImageFileToBase64(file: java.io.File): String? =
     encodeImageFile(file, includeBase64 = true)?.first
 
@@ -2883,8 +3644,8 @@ private fun TerminalExtraKey(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
     }
-}
 
+}
 @Composable
 private fun ProotTerminalScreen(
     conversationId: Long,
@@ -3143,6 +3904,6 @@ private fun ProotTerminalScreen(
                 }
         }
     }
+
+
 }
-
-

@@ -149,8 +149,8 @@ class LocalAiClient {
             if (!reasoningEffort.isNullOrBlank()) {
                 put("reasoning_effort", reasoningEffort)
             }
-            if (enableTools) {
-                put("tools", ToolExecutor.openAiToolsArray(includeWebSearch))
+            if (enableTools || includeWebSearch) {
+                put("tools", ToolExecutor.openAiToolsArray(includeWebSearch, includeBaseTools = enableTools))
             }
         }.toString()
     }
@@ -284,8 +284,8 @@ class LocalAiClient {
             if (sys != null) {
                 put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys.content))))
             }
-            if (enableTools) {
-                put("tools", ToolExecutor.geminiToolsArray(includeWebSearch))
+            if (enableTools || includeWebSearch) {
+                put("tools", ToolExecutor.geminiToolsArray(includeWebSearch, includeBaseTools = enableTools))
             }
             if (reasoningEffort != null) {
                 val tc = JSONObject().apply {
@@ -428,7 +428,7 @@ class LocalAiClient {
             put("messages", messagesArray)
             val sys = history.firstOrNull { it.role == "system" }
             if (sys != null) put("system", sys.content)
-            if (enableTools) put("tools", ToolExecutor.anthropicToolsArray(includeWebSearch))
+            if (enableTools || includeWebSearch) put("tools", ToolExecutor.anthropicToolsArray(includeWebSearch, includeBaseTools = enableTools))
         }.toString()
     }
 
@@ -582,14 +582,16 @@ class LocalAiClient {
             doOutput = true
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
-        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-            it.write(body)
-            it.flush()
-        }
         try {
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                it.write(body)
+                it.flush()
+            }
             val code = conn.responseCode
             if (code !in 200..299) {
-                val err = BufferedReader(InputStreamReader(conn.errorStream, Charsets.UTF_8)).use { it.readText() }
+                val err = conn.errorStream?.let { stream ->
+                    BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+                }.orEmpty()
                 throw IllegalStateException("HTTP $code: $err")
             }
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
@@ -598,7 +600,12 @@ class LocalAiClient {
                     if (line.startsWith("data:")) {
                         val payload = line.removePrefix("data:").trim()
                         if (payload.isNotEmpty()) {
-                            runCatching { onData(payload) }
+                            try {
+                                onData(payload)
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                            }
                         }
                     }
                 }
@@ -612,7 +619,9 @@ class LocalAiClient {
         return try {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val text = stream?.let {
+                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() }
+            }.orEmpty()
             if (code !in 200..299) throw IllegalStateException("HTTP $code: $text")
             text
         } finally {

@@ -488,6 +488,7 @@ Java_com_shado_localai_tools_ToolDaemon_nativePollNotifications(JNIEnv *env, job
     return res;
 }
 
+
 JNIEXPORT jstring JNICALL
 Java_com_shado_localai_tools_ToolDaemon_nativePeekTask(JNIEnv *env, jobject thiz, jstring jId) {
     (void)thiz;
@@ -547,4 +548,26 @@ Java_com_shado_localai_tools_ToolDaemon_nativeListTasks(JNIEnv *env, jobject thi
     jstring res = (*env)->NewStringUTF(env, buf);
     free(buf);
     return res;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_shado_localai_tools_ToolDaemon_nativeAttachTaskPty(
+    JNIEnv *env, jobject thiz, jstring jid
+) {
+    (void)thiz;
+    const char *id = (*env)->GetStringUTFChars(env, jid, NULL);
+    int dup_fd = -1;
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < MAX_TASKS; i++) {
+        Task *t = &g_tasks[i];
+        if (t->used && strcmp(t->id, id) == 0 &&
+            (t->state == TASK_RUNNING || t->state == TASK_WAITING_INPUT) &&
+            t->master_fd >= 0) {
+            dup_fd = dup(t->master_fd);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    (*env)->ReleaseStringUTFChars(env, jid, id);
+    return dup_fd;
 }

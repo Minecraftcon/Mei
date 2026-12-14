@@ -55,6 +55,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = ChatStorage(application)
     private val typingHaptics = TypingHaptics(application)
     private val client = LocalAiClient()
+    var mcpServers by mutableStateOf<List<com.shado.localai.tools.McpServerConfig>>(
+        com.shado.localai.tools.McpClient.serversFromJson(storage.getStringPref("mcp_servers"))
+    )
+        private set
+
     private val toolExecutor = ToolExecutor(application)
     val ttsManager = TtsManager(application)
 
@@ -136,6 +141,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var enableReasoning by mutableStateOf(true)
     var reasoningEffort by mutableStateOf("medium")
     var enableTools by mutableStateOf(true)
+    var enableWebSearch by mutableStateOf(true)
+        private set
     var enableSandbox by mutableStateOf(false)
         private set
     var mountAndroidDirs by mutableStateOf(false)
@@ -145,6 +152,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var defaultedTools by mutableStateOf(true)
         private set
     var defaultSandboxEnv by mutableStateOf("Linux")
+        private set
+    var separateSandboxes by mutableStateOf(true)
         private set
     var showSandboxSetup by mutableStateOf(false)
         private set
@@ -199,6 +208,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         storage.setBoolPref("mount_android_dirs", enabled)
     }
 
+    fun setWebSearchEnabled(enabled: Boolean) {
+        enableWebSearch = enabled
+        storage.setBoolPref("enable_web_search", enabled)
+    }
+
     fun setSandboxNetworkingEnabled(enabled: Boolean) {
         sandboxNetworking = enabled
         storage.setBoolPref("sandbox_networking", enabled)
@@ -213,6 +227,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun setDefaultSandboxEnvValue(env: String) {
         defaultSandboxEnv = env
         storage.setStringPref("default_sandbox_env", env)
+    }
+
+    fun setSeparateSandboxesEnabled(enabled: Boolean) {
+        separateSandboxes = enabled
+        AlpineSandbox.separateIncognitoSandbox = enabled
+        storage.setBoolPref("separate_sandboxes", enabled)
     }
 
     /**
@@ -354,6 +374,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return parsed.ifEmpty { listOf("low", "medium", "high") }
     }
 
+    fun saveMcpServers(list: List<com.shado.localai.tools.McpServerConfig>) {
+        mcpServers = list
+        storage.setStringPref("mcp_servers", com.shado.localai.tools.McpClient.serversToJson(list))
+    }
+
     fun selectApi(apiId: Long) {
         val firstModel = models.firstOrNull { it.apiId == apiId }
         if (firstModel != null) {
@@ -392,7 +417,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         sandboxNetworking = storage.getBoolPref("sandbox_networking", true)
         defaultedTools = storage.getBoolPref("defaulted_tools", true)
         enableTools = defaultedTools
+        enableWebSearch = storage.getBoolPref("enable_web_search", true)
         defaultSandboxEnv = storage.getStringPref("default_sandbox_env", "Linux")
+        separateSandboxes = storage.getBoolPref("separate_sandboxes", true)
+        AlpineSandbox.separateIncognitoSandbox = separateSandboxes
         showSandboxSetup = !storage.getBoolPref("sandbox_setup_shown", false)
         showTutorial = !showSandboxSetup && !storage.getBoolPref("tutorial_shown", false)
         // Default sandbox env decides which sandbox the conversation starts with
@@ -489,9 +517,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    val isIncognito: Boolean
+        get() = activeConversationId < 0L
+
+    private fun cleanupIncognitoIfAny() {
+        val incIds = conversations.filter { it.id < 0L }.map { it.id }
+        if (incIds.isEmpty()) return
+        conversations.removeAll { it.id < 0L }
+        val appCtx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            incIds.forEach { AlpineSandbox.cleanupDisposableContainer(appCtx, it) }
+        }
+    }
+
+    fun newIncognitoChat() {
+        if (isGenerating) return
+        cleanupIncognitoIfAny()
+        applyDefaultSandboxEnv()
+        val conv = Conversation(id = -System.currentTimeMillis(), title = "Incognito")
+        conversations.add(0, conv)
+        activeConversationId = conv.id
+    }
+
     fun newChat() {
         if (isGenerating) return
-        if (activeConversation.messages.isEmpty()) return
+        if (!isIncognito && activeConversation.messages.isEmpty()) return
+        cleanupIncognitoIfAny()
         // A new conversation starts with the Default sandbox env (Device/Linux).
         applyDefaultSandboxEnv()
         val conv = Conversation()
@@ -501,6 +552,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectConversation(id: Long) {
         if (isGenerating) return
+        if (id >= 0L) cleanupIncognitoIfAny()
         val idx = conversations.indexOfFirst { it.id == id }
         if (idx >= 0) {
             val conv = conversations[idx]
@@ -593,7 +645,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         models.removeAll { it.id == modelId }
         if (activeModelId == modelId) {
             activeModelId = models.firstOrNull()?.id
-            activeModelId?.let { storage.setActiveModelId(it) }
+            val nextId = activeModelId
+            if (nextId != null) {
+                storage.setActiveModelId(nextId)
+            } else {
+                storage.setStringPref("active_model_id", "")
+            }
         }
     }
 
@@ -643,7 +700,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (idx >= 0) {
                 conversations[idx] = conv.copy(title = shortTitle)
             }
-            storage.upsertConversation(conv.id, shortTitle)
+            if (conv.id >= 0L) storage.upsertConversation(conv.id, shortTitle)
         }
 
         conv.messages.add(ChatMessage(role = "user", content = userContent, imagesBase64 = imagesBase64))
@@ -720,7 +777,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 streamingMessageId = null
                 val currentTitle = conversations.firstOrNull { it.id == conv.id }?.title ?: conv.title
-                storage.upsertConversation(conv.id, currentTitle)
+                if (conv.id >= 0L) storage.upsertConversation(conv.id, currentTitle)
                 storage.replaceMessages(conv.id, conv.messages)
                 if (!cancelled) armAwaitingIfNeeded(conv)
                 isGenerating = false
@@ -794,7 +851,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val wsProvider = activeWebSearchProvider
         val wsKey = wsProvider?.let { webSearchKeys[it].orEmpty() }.orEmpty()
-        val wsReady = useTools && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
+        val wsReady = enableWebSearch && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
         val sandboxOn = useTools && enableSandbox
         val mountOn = sandboxOn && mountAndroidDirs
         val convArtifactDir = AlpineSandbox.artifactDir(getApplication(), conv.id)
@@ -807,7 +864,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     if (mountOn) {
                         appendLine("Mounts: /storage/emulated/0 (=/sdcard=/mnt/sdcard), /mnt/downloads, /mnt/pictures.")
                     } else {
-                        appendLine("Android storage is NOT mounted (Mount Android Dirs is OFF).")
+                        appendLine("Android storage is NOT mounted (Storage Access is OFF).")
                     }
                     appendLine("Missing package: prefer apk add over pip; never kill apk/pip installs early.")
                     appendLine("Fonts: /usr/share/fonts/android (device fonts copied; fc-list to list). Register a TTF path from there for reportlab/PIL; never download fonts. ReportLab built-ins need no files.")
@@ -1188,7 +1245,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (idx >= 0) {
                 conversations[idx] = conversations[idx].copy(title = title)
             }
-            storage.upsertConversation(convId, title)
+            if (convId >= 0L) storage.upsertConversation(convId, title)
         }
     }
 
@@ -1248,7 +1305,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 var ranFileWriteAttempt = false
                 val wsProvider = activeWebSearchProvider
                 val wsKey = wsProvider?.let { webSearchKeys[it].orEmpty() }.orEmpty()
-                val wsReady = model.supportsTools && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
+                val wsReady = enableWebSearch && wsProvider != null && (!wsProvider.requiresKey || wsKey.isNotBlank())
 
                 if (artifactEditHistory.isEmpty()) {
                     val baseConv = conversations.firstOrNull { it.id == conversationId }
@@ -1465,7 +1522,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 streamingMessageId = null
-                storage.upsertConversation(conv.id, conv.title)
+                if (conv.id >= 0L) storage.upsertConversation(conv.id, conv.title)
                 storage.replaceMessages(conv.id, conv.messages)
                 isGenerating = false
             }

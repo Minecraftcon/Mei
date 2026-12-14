@@ -14,3 +14,4 @@ captures/
 *.dex
 .DS_Store
 /start.sh
+manage.sh

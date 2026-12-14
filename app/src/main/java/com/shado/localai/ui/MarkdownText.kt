@@ -309,6 +309,46 @@ private fun stylizeInlineArtifactLinks(
     return if (changed) ssb else spanned
 }
 
+private class HollowBulletSpan(
+    private val density: Float,
+    private val bulletColor: Int
+) : android.text.style.LeadingMarginSpan {
+    private val marginPx = (20 * density).toInt()
+    private val radius = 3.2f * density
+    private val stroke = 1.5f * density
+
+    override fun getLeadingMargin(first: Boolean): Int = marginPx
+
+    override fun drawLeadingMargin(
+        c: android.graphics.Canvas,
+        p: android.graphics.Paint,
+        x: Int,
+        dir: Int,
+        top: Int,
+        baseline: Int,
+        bottom: Int,
+        text: CharSequence,
+        start: Int,
+        end: Int,
+        first: Boolean,
+        layout: android.text.Layout?
+    ) {
+        if (!first) return
+        val style = p.style
+        val color = p.color
+        val strokeWidth = p.strokeWidth
+        p.style = android.graphics.Paint.Style.STROKE
+        p.color = bulletColor
+        p.strokeWidth = stroke
+        val cx = x + dir * (4.5f * density)
+        val cy = (top + bottom) / 2f
+        c.drawCircle(cx, cy, radius, p)
+        p.style = style
+        p.color = color
+        p.strokeWidth = strokeWidth
+    }
+}
+
 private object MarkwonCache {
     @Volatile
     private var fullClassic: Markwon? = null
@@ -387,6 +427,16 @@ private object MarkwonCache {
         return builder
             .usePlugin(object : AbstractMarkwonPlugin() {
                 override fun configureSpansFactory(builder: io.noties.markwon.MarkwonSpansFactory.Builder) {
+                    val prevListFactory = builder.getFactory(org.commonmark.node.ListItem::class.java)
+                    builder.setFactory(org.commonmark.node.ListItem::class.java) { cfg, props ->
+                        if (io.noties.markwon.core.CoreProps.LIST_ITEM_TYPE.get(props) ==
+                            io.noties.markwon.core.CoreProps.ListItemType.BULLET
+                        ) {
+                            HollowBulletSpan(density, Color.parseColor("#FFFFFF"))
+                        } else {
+                            prevListFactory?.getSpans(cfg, props)
+                        }
+                    }
                     if (useGeminiStyle) {
                         val pillBg = Color.parseColor("#222428")
                         val pillFg = Color.parseColor("#E3E3E3")
@@ -409,7 +459,7 @@ private object MarkwonCache {
                         .headingBreakHeight(0)
                         .thematicBreakHeight((1 * density).toInt())
                         .thematicBreakColor(Color.parseColor("#26282D"))
-                        .blockMargin((24 * density).toInt())
+                        .blockMargin((14 * density).toInt())
                 }
             })
             .build()
@@ -544,6 +594,38 @@ fun MarkdownLatexText(
                                     }
                                 )
                                 markwon.setParsedMarkdown(view, finalSpanned)
+                                val hasAsyncDrawables = finalSpanned.getSpans(
+                                    0,
+                                    finalSpanned.length,
+                                    io.noties.markwon.image.AsyncDrawableSpan::class.java
+                                ).isNotEmpty()
+                                if (hasAsyncDrawables) {
+                                    view.post {
+                                        val maxW = view.width - view.paddingLeft - view.paddingRight
+                                        if (maxW > 0) {
+                                            var changed = false
+                                            val spans = finalSpanned.getSpans(
+                                                0,
+                                                finalSpanned.length,
+                                                io.noties.markwon.image.AsyncDrawableSpan::class.java
+                                            )
+                                            for (span in spans) {
+                                                val d = span.drawable
+                                                val b = d.bounds
+                                                if (b.width() > maxW && b.width() > 0) {
+                                                    val scale = maxW.toFloat() / b.width().toFloat()
+                                                    val newH = (b.height() * scale).toInt().coerceAtLeast(1)
+                                                    d.setBounds(b.left, b.top, b.left + maxW, b.top + newH)
+                                                    changed = true
+                                                }
+                                            }
+                                            if (changed) {
+                                                view.requestLayout()
+                                                view.invalidate()
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     )

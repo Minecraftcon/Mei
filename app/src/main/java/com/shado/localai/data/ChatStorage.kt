@@ -78,6 +78,28 @@ data class ModelConfig(
     val customReasoningLevels: String = ""
 )
 
+fun inferModelCapabilities(modelId: String): Pair<Boolean, Boolean> {
+    val id = modelId.lowercase()
+    val isSmallModel = Regex("""(^|[-_/:.])([0-8](\.\d+)?b|\d+m)($|[-_/:.])""").containsMatchIn(id)
+    if (isSmallModel) return false to false
+
+    val hasToolPattern = listOf(
+        "minimax", "gemini", "nemotron", "claude", "gpt-4", "gpt-5",
+        "o1", "o3", "o4", "deepseek", "qwen", "qwq", "glm-4", "glm-5",
+        "kimi", "120b", "235b", "405b", "550b", "671b", "70b", "72b"
+    ).any { id.contains(it) }
+
+    if (!hasToolPattern) return false to false
+
+    val hasReasoningPattern = listOf(
+        "minimax", "gemini", "nemotron", "deepseek", "qwen3", "qwq",
+        "o1", "o3", "o4", "claude", "gpt-5", "kimi", "glm-",
+        "120b", "235b", "550b", "671b", "reason", "think"
+    ).any { id.contains(it) }
+
+    return true to hasReasoningPattern
+}
+
 enum class WebSearchProvider(
     val displayName: String,
     val requiresKey: Boolean,

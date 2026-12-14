@@ -46,6 +46,8 @@ class ToolExecutor(context: Context) {
     // what the model actually spawned instead of the raw proot wrapper
     // string the daemon stores.
     private val taskCommands = java.util.Collections.synchronizedMap(mutableMapOf<String, String>())
+    private val sessionTaskIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val taskFinishedAtMs = java.util.Collections.synchronizedMap(mutableMapOf<String, Long>())
 
     fun killActiveTasks() {
         val ids = synchronized(activeTaskIds) { activeTaskIds.toList() }
@@ -114,6 +116,8 @@ class ToolExecutor(context: Context) {
             "manage" -> execManage(args)
             "wait", "sleep" -> execWait(args, onProgress)
             "web_search" -> execWebSearch(args, webSearchProvider, webSearchApiKey)
+            "mcp_list" -> execMcpList(args)
+            "mcp_call" -> execMcpCall(args)
             "final_message" -> {
                 val msg = args.optString("message").ifBlank { args.optString("text") }
                 ToolExecutionResult(
@@ -128,6 +132,65 @@ class ToolExecutor(context: Context) {
                 uiLabel = "Unknown tool ${call.name}"
             )
         }
+    }
+
+    private fun loadEnabledMcpServers(): List<McpServerConfig> {
+        val raw = com.shado.localai.data.ChatStorage(appContext).getStringPref("mcp_servers")
+        return McpClient.serversFromJson(raw).filter { it.enabled }
+    }
+
+    private fun execMcpList(args: JSONObject): ToolExecutionResult {
+        val serverFilter = args.optString("server").trim()
+        val servers = loadEnabledMcpServers().filter {
+            serverFilter.isEmpty() || it.name.equals(serverFilter, ignoreCase = true)
+        }
+        if (servers.isEmpty()) {
+            return ToolExecutionResult(
+                "{\"servers\":[],\"note\":\"No enabled MCP servers configured in Settings -> Services\"}",
+                "MCP list (0 servers)"
+            )
+        }
+        val outArr = JSONArray()
+        for (s in servers) {
+            val resp = McpClient.listTools(s)
+            outArr.put(
+                JSONObject()
+                    .put("server", s.name)
+                    .put("transport", s.transport)
+                    .put("response", resp)
+            )
+        }
+        return ToolExecutionResult(
+            JSONObject().put("servers", outArr).toString(),
+            "Listed ${servers.size} MCP server(s)",
+            "mcp_list",
+            outArr.toString(2).take(4000)
+        )
+    }
+
+    private fun execMcpCall(args: JSONObject): ToolExecutionResult {
+        val serverName = args.optString("server").trim()
+        val toolName = args.optString("tool").trim()
+        val toolArgs = args.optJSONObject("arguments") ?: JSONObject()
+        if (serverName.isEmpty() || toolName.isEmpty()) {
+            return ToolExecutionResult(
+                "{\"error\":\"Missing 'server' or 'tool'\"}",
+                "MCP call failed"
+            )
+        }
+        val server = loadEnabledMcpServers().firstOrNull {
+            it.name.equals(serverName, ignoreCase = true)
+        } ?: return ToolExecutionResult(
+            "{\"error\":\"MCP server '$serverName' not found or disabled\"}",
+            "MCP call failed"
+        )
+        val resp = McpClient.callTool(server, toolName, toolArgs)
+        return ToolExecutionResult(
+            resp.toString(),
+            "MCP $serverName.$toolName",
+            "mcp_call $serverName.$toolName",
+            resp.toString(2).take(4000)
+        )
     }
 
     private fun execReadFile(
@@ -269,6 +332,7 @@ class ToolExecutor(context: Context) {
         }
 
         activeTaskIds.add(id)
+        sessionTaskIds.add(id)
         taskCommands[id] = cmd.trim().take(512)
         onProgress?.invoke("Running $shortCmd", cmd.trim(), "", "terminal")
         var jsonStr = ToolDaemon.runCommand(id = id, command = actualCmd, path = hostPath, waitMs = 1000, timeoutSec = timeoutSec)
@@ -290,7 +354,10 @@ class ToolExecutor(context: Context) {
             rawStatus = parsed?.optString("status", "running") ?: "running"
         }
 
-        if (rawStatus in terminalStates) activeTaskIds.remove(id)
+        if (rawStatus in terminalStates) {
+            activeTaskIds.remove(id)
+            taskFinishedAtMs.putIfAbsent(id, System.currentTimeMillis())
+        }
         val status = if (rawStatus == "waiting_for_input") {
             parsed?.put("status", "running_in_background")
             "running_in_background"
@@ -317,23 +384,39 @@ class ToolExecutor(context: Context) {
         if (action == "list" || action == "ls") {
             val jsonStr = runCatching { ToolDaemon.listTasks() }.getOrDefault("[]")
             val arr = runCatching { JSONArray(jsonStr) }.getOrNull() ?: JSONArray()
+            val filtered = JSONArray()
             var running = 0
             val summary = StringBuilder()
             val seenIds = mutableSetOf<String>()
+            val nowMs = System.currentTimeMillis()
+            val maxInactiveAgeMs = 5L * 60L * 1000L
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val tid = o.optString("id")
                 seenIds.add(tid)
                 val st = o.optString("status")
-                if (st == "running" || st == "waiting_for_input") running++
+                val isActive = st == "running" || st == "waiting_for_input"
+                if (!isActive) {
+                    val finishedAt = taskFinishedAtMs.getOrPut(tid) { nowMs }
+                    if (nowMs - finishedAt > maxInactiveAgeMs) continue
+                }
+                if (isActive) running++
+                val inSession = sessionTaskIds.contains(tid)
+                o.put("in_current_session", inSession)
+                if (!inSession) {
+                    o.put("session_note", "NOT in this session")
+                }
                 val cleanCmd = taskCommands[tid].orEmpty().ifBlank { o.optString("command") }
                 o.put("command", cleanCmd)
-                summary.append("$tid [$st] pid=${o.optInt("pid")} ${o.optInt("running_sec")}s $cleanCmd\n")
+                filtered.put(o)
+                val sessionTag = if (inSession) "" else " [NOT in this session]"
+                summary.append("$tid [$st]$sessionTag pid=${o.optInt("pid")} ${o.optInt("running_sec")}s $cleanCmd\n")
             }
             synchronized(taskCommands) { taskCommands.keys.retainAll(seenIds) }
+            synchronized(taskFinishedAtMs) { taskFinishedAtMs.keys.retainAll(seenIds) }
             return ToolExecutionResult(
-                arr.toString(),
-                "Listed ${arr.length()} tasks ($running running)",
+                filtered.toString(),
+                "Listed ${filtered.length()} tasks ($running running)",
                 "manage list",
                 summary.toString().trim()
             )
@@ -588,37 +671,39 @@ class ToolExecutor(context: Context) {
         private val ANSI_CSI_REGEX = Regex("\\u001B\\[[0-9;?]*[ -/]*[@-~]")
         private val ANSI_OSC_REGEX = Regex("\\u001B\\][^\\u0007\\u001B]*(?:\\u0007|\\u001B\\\\)")
 
-        fun openAiToolsArray(includeWebSearch: Boolean = false): JSONArray = JSONArray().apply {
-            put(tool("read_file", "Read a text or image file from the workspace (optional 1-based start_line/end_line).", obj(
-                "path" to prop("string", "File path"),
-                "start_line" to prop("integer", "Start line (optional)"),
-                "end_line" to prop("integer", "End line (optional)")
-            ), listOf("path")))
+        fun openAiToolsArray(includeWebSearch: Boolean = false, includeBaseTools: Boolean = true): JSONArray = JSONArray().apply {
+            if (includeBaseTools) {
+                put(tool("read_file", "Read a text or image file from the workspace (optional 1-based start_line/end_line).", obj(
+                    "path" to prop("string", "File path"),
+                    "start_line" to prop("integer", "Start line (optional)"),
+                    "end_line" to prop("integer", "End line (optional)")
+                ), listOf("path")))
 
-            put(tool("write_file", "Create/overwrite/append a workspace file.", obj(
-                "path" to prop("string", "Target path"),
-                "content" to prop("string", "Content"),
-                "append" to prop("boolean", "Append (default false)")
-            ), listOf("path", "content")))
+                put(tool("write_file", "Create/overwrite/append a workspace file.", obj(
+                    "path" to prop("string", "Target path"),
+                    "content" to prop("string", "Content"),
+                    "append" to prop("boolean", "Append (default false)")
+                ), listOf("path", "content")))
 
-            put(tool("run_command", "Run shell command in a PTY (/system/bin/sh). Waits 5s; still running returns background id.", obj(
-                "command" to prop("string", "Command to execute"),
-                "path" to prop("string", "Working dir (default home)"),
-                "id" to prop("string", "Optional task id"),
-                "timeout_seconds" to prop("integer", "Optional timeout (seconds); notifies on timeout")
-            ), listOf("command")))
+                put(tool("run_command", "Run shell command in a PTY (/system/bin/sh). Waits 5s; still running returns background id.", obj(
+                    "command" to prop("string", "Command to execute"),
+                    "path" to prop("string", "Working dir (default home)"),
+                    "id" to prop("string", "Optional task id"),
+                    "timeout_seconds" to prop("integer", "Optional timeout (seconds); notifies on timeout")
+                ), listOf("command")))
 
-            put(tool("manage", "Background PTY tasks: list spawned processes, inspect output/status, send_input (<enter>, <ctrl+c>...), or kill.", obj(
-                "action" to prop("string", "list|inspect|send_input|kill"),
-                "id" to prop("string", "Task id (not needed for list)"),
-                "input" to prop("string", "Input/control key (send_input)")
-            ), listOf("action")))
+                put(tool("manage", "Background PTY tasks: list spawned processes, inspect output/status, send_input (<enter>, <ctrl+c>...), or kill.", obj(
+                    "action" to prop("string", "list|inspect|send_input|kill"),
+                    "id" to prop("string", "Task id (not needed for list)"),
+                    "input" to prop("string", "Input/control key (send_input)")
+                ), listOf("action")))
 
-            put(tool("wait", "Sleep N seconds, or wait for a background task.", obj(
-                "seconds" to prop("integer", "Seconds (sleep, or max wait; task default 30)"),
-                "id" to prop("string", "Background task id"),
-                "wait_for_finish" to prop("boolean", "With id: return when task ends (default true)")
-            ), emptyList()))
+                put(tool("wait", "Sleep N seconds, or wait for a background task.", obj(
+                    "seconds" to prop("integer", "Seconds (sleep, or max wait; task default 30)"),
+                    "id" to prop("string", "Background task id"),
+                    "wait_for_finish" to prop("boolean", "With id: return when task ends (default true)")
+                ), emptyList()))
+            }
 
             if (includeWebSearch) {
                 put(tool("web_search", "Search the web for current information.", obj(
@@ -631,18 +716,18 @@ class ToolExecutor(context: Context) {
             ), listOf("message")))
         }
 
-        fun geminiToolsArray(includeWebSearch: Boolean = false): JSONArray {
+        fun geminiToolsArray(includeWebSearch: Boolean = false, includeBaseTools: Boolean = true): JSONArray {
             val decls = JSONArray()
-            val openAi = openAiToolsArray(includeWebSearch)
+            val openAi = openAiToolsArray(includeWebSearch, includeBaseTools)
             for (i in 0 until openAi.length()) {
                 decls.put(openAi.getJSONObject(i).getJSONObject("function"))
             }
             return JSONArray().put(JSONObject().put("functionDeclarations", decls))
         }
 
-        fun anthropicToolsArray(includeWebSearch: Boolean = false): JSONArray {
+        fun anthropicToolsArray(includeWebSearch: Boolean = false, includeBaseTools: Boolean = true): JSONArray {
             val arr = JSONArray()
-            val openAi = openAiToolsArray(includeWebSearch)
+            val openAi = openAiToolsArray(includeWebSearch, includeBaseTools)
             for (i in 0 until openAi.length()) {
                 val fn = openAi.getJSONObject(i).getJSONObject("function")
                 arr.put(JSONObject().apply {

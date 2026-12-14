@@ -9,6 +9,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object AlpineSandbox {
+    @Volatile
+    var separateIncognitoSandbox: Boolean = true
     private fun alpineArch(): String = when (Build.SUPPORTED_ABIS.firstOrNull()) {
         "x86_64" -> "x86_64"
         "x86" -> "x86"
@@ -550,8 +552,25 @@ object AlpineSandbox {
             if (enableNetworking) {
                 add("-b ${shQuote(resolvConfFile.absolutePath)}:/etc/resolv.conf")
             }
-            add("-b ${shQuote(ToolDaemon.homeDir.absolutePath)}:/root/home")
-            if (conversationId > 0L) {
+            if (conversationId < 0L && separateIncognitoSandbox) {
+                val baseDir = alpineRootDir.parentFile ?: ToolDaemon.homeDir.parentFile!!
+                val incHome = File(baseDir, "incognito_shared/home").apply { mkdirs() }
+                val incRoot = File(baseDir, "incognito_$conversationId/root").apply { mkdirs() }
+                val incTmp = File(baseDir, "incognito_$conversationId/tmp").apply { mkdirs() }
+                add("-b ${shQuote(incHome.absolutePath)}:/root/home")
+                add("-b ${shQuote(incRoot.absolutePath)}:/root")
+                add("-b ${shQuote(incTmp.absolutePath)}:/tmp")
+            } else {
+                add("-b ${shQuote(ToolDaemon.homeDir.absolutePath)}:/root/home")
+                if (conversationId < 0L) {
+                    val baseDir = alpineRootDir.parentFile ?: ToolDaemon.homeDir.parentFile!!
+                    val incRoot = File(baseDir, "incognito_$conversationId/root").apply { mkdirs() }
+                    val incTmp = File(baseDir, "incognito_$conversationId/tmp").apply { mkdirs() }
+                    add("-b ${shQuote(incRoot.absolutePath)}:/root")
+                    add("-b ${shQuote(incTmp.absolutePath)}:/tmp")
+                }
+            }
+            if (conversationId != 0L) {
                 val artHost = artifactDirForId(conversationId)
                 File(alpineRootDir, "artifacts").mkdirs()
                 add("-b ${shQuote(artHost.absolutePath)}:/artifacts")
@@ -897,6 +916,14 @@ object AlpineSandbox {
             pythonOk = pythonOk,
             logs = logBuf.toString().trim()
         )
+    }
+
+    fun cleanupDisposableContainer(context: Context, sessionId: Long) {
+        if (sessionId >= 0L) return
+        ensureInit(context)
+        val baseDir = alpineRootDir.parentFile ?: ToolDaemon.homeDir.parentFile ?: context.filesDir
+        File(baseDir, "incognito_$sessionId").deleteRecursively()
+        File(baseDir, "Artifact/$sessionId").deleteRecursively()
     }
 
     private fun shQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"

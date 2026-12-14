@@ -2,6 +2,7 @@ package com.shado.localai.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.font.FontFamily
@@ -26,7 +27,30 @@ private val DarkColorScheme = darkColorScheme(
     error = ErrorRed,
 )
 
+private fun androidx.compose.ui.text.TextStyle.scaled(factor: Float): androidx.compose.ui.text.TextStyle =
+    copy(
+        fontSize = if (fontSize.isSpecified) fontSize * factor else fontSize,
+        lineHeight = if (lineHeight.isSpecified) lineHeight * factor else lineHeight
+    )
+
 private val DefaultTypography = Typography()
+private val GeminiTypography = Typography(
+    displayLarge = DefaultTypography.displayLarge.scaled(1.1f),
+    displayMedium = DefaultTypography.displayMedium.scaled(1.1f),
+    displaySmall = DefaultTypography.displaySmall.scaled(1.1f),
+    headlineLarge = DefaultTypography.headlineLarge.scaled(1.1f),
+    headlineMedium = DefaultTypography.headlineMedium.scaled(1.1f),
+    headlineSmall = DefaultTypography.headlineSmall.scaled(1.1f),
+    titleLarge = DefaultTypography.titleLarge.scaled(1.1f),
+    titleMedium = DefaultTypography.titleMedium.scaled(1.1f),
+    titleSmall = DefaultTypography.titleSmall.scaled(1.1f),
+    bodyLarge = DefaultTypography.bodyLarge.scaled(1.1f),
+    bodyMedium = DefaultTypography.bodyMedium.scaled(1.1f),
+    bodySmall = DefaultTypography.bodySmall.scaled(1.1f),
+    labelLarge = DefaultTypography.labelLarge.scaled(1.1f),
+    labelMedium = DefaultTypography.labelMedium.scaled(1.1f),
+    labelSmall = DefaultTypography.labelSmall.scaled(1.1f)
+)
 private val MonoTypography = Typography(
     displayLarge = DefaultTypography.displayLarge.copy(fontFamily = FontFamily.Monospace),
     displayMedium = DefaultTypography.displayMedium.copy(fontFamily = FontFamily.Monospace),
@@ -45,14 +69,25 @@ private val MonoTypography = Typography(
     labelSmall = DefaultTypography.labelSmall.copy(fontFamily = FontFamily.Monospace),
 )
 
+val LocalUseGeminiStyle = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+fun appIcon(
+    lucide: androidx.compose.ui.graphics.vector.ImageVector,
+    material: androidx.compose.ui.graphics.vector.ImageVector
+): androidx.compose.ui.graphics.vector.ImageVector =
+    if (LocalUseGeminiStyle.current) material else lucide
+
 @Composable
 fun LocalAITheme(
     useGeminiStyle: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = DarkColorScheme,
-        typography = if (useGeminiStyle) DefaultTypography else MonoTypography,
-        content = content
-    )
+    androidx.compose.runtime.CompositionLocalProvider(LocalUseGeminiStyle provides useGeminiStyle) {
+        MaterialTheme(
+            colorScheme = DarkColorScheme,
+            typography = if (useGeminiStyle) GeminiTypography else MonoTypography,
+            content = content
+        )
+    }
 }

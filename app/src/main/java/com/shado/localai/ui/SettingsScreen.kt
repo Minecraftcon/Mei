@@ -92,6 +92,7 @@ import com.shado.localai.data.WebSearchProvider
 
 internal enum class SettingsPage {
     MAIN,
+    MCP_SERVERS,
     API_MANAGEMENT,
     MODELS,
     API_EDITOR,
@@ -165,6 +166,7 @@ internal fun SettingsScreen(
             SettingsPage.WEB_SEARCH,
             SettingsPage.NEURAL_VOICE,
             SettingsPage.TEXT_TO_SPEECH -> page = SettingsPage.SERVICES
+            SettingsPage.MCP_SERVERS -> page = SettingsPage.SERVICES
             SettingsPage.WEB_SEARCH_KEYS -> page = SettingsPage.WEB_SEARCH
             SettingsPage.API_EDITOR -> {
                 editingApi = null
@@ -204,6 +206,7 @@ internal fun SettingsScreen(
                             SettingsPage.API_EDITOR -> if (editingApi == null) "Add API" else "Edit API"
                             SettingsPage.MODELS -> liveSelectedApi?.name ?: "Models"
                             SettingsPage.SERVICES -> "Services"
+                            SettingsPage.MCP_SERVERS -> "MCP Servers"
                             SettingsPage.WEB_SEARCH -> "Web Search"
                             SettingsPage.WEB_SEARCH_KEYS -> "Keys"
                             SettingsPage.NEURAL_VOICE -> "Neural Voice"
@@ -597,11 +600,14 @@ internal fun SettingsScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clickable {
+                                                val (autoTools, autoReasoning) = com.shado.localai.data.inferModelCapabilities(modelId)
                                                 val newModel = ModelConfig(
                                                     apiId = currentApi.id,
                                                     modelId = modelId,
                                                     displayName = modelId,
-                                                    contextLimit = 64000
+                                                    contextLimit = 64000,
+                                                    supportsTools = autoTools,
+                                                    reasoningControl = autoReasoning
                                                 )
                                                 viewModel.saveModel(newModel)
                                                 viewModel.selectModel(newModel.id)
@@ -639,6 +645,154 @@ internal fun SettingsScreen(
                         subtitle = "Active: $activeSearch",
                         onClick = { page = SettingsPage.WEB_SEARCH }
                     )
+                    SettingsRow(
+                        icon = Lucide.Globe,
+                        title = "MCP Servers",
+                        subtitle = "${viewModel.mcpServers.count { it.enabled }} enabled • ${viewModel.mcpServers.size} configured",
+                        onClick = { page = SettingsPage.MCP_SERVERS }
+                    )
+                }
+
+                SettingsPage.MCP_SERVERS -> {
+                    var showAddMcp by remember { mutableStateOf(false) }
+                    var mcpName by remember { mutableStateOf("") }
+                    var mcpTransport by remember { mutableStateOf("http") }
+                    var mcpEndpoint by remember { mutableStateOf("") }
+                    var mcpAuth by remember { mutableStateOf("") }
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        SettingsRow(
+                            icon = Lucide.Plus,
+                            title = "Add MCP Server",
+                            subtitle = "HTTP/SSE URL or stdio command",
+                            onClick = { showAddMcp = true }
+                        )
+                        LazyColumn(modifier = Modifier.weight(1f)) {
+                            items(viewModel.mcpServers, key = { it.id }) { srv ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = srv.name,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = Color(0xFFE3E3E3)
+                                        )
+                                        Text(
+                                            text = "${srv.transport.uppercase()} • ${srv.endpoint}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF8E918F),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    androidx.compose.material3.Switch(
+                                        checked = srv.enabled,
+                                        onCheckedChange = { checked ->
+                                            viewModel.saveMcpServers(
+                                                viewModel.mcpServers.map {
+                                                    if (it.id == srv.id) it.copy(enabled = checked) else it
+                                                }
+                                            )
+                                        }
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            viewModel.saveMcpServers(
+                                                viewModel.mcpServers.filterNot { it.id == srv.id }
+                                            )
+                                        }
+                                    ) {
+                                        Icon(
+                                            Lucide.Trash2,
+                                            contentDescription = "Delete MCP",
+                                            tint = Color(0xFF8E918F),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (showAddMcp) {
+                        AlertDialog(
+                            containerColor = Color(0xFF121316),
+                            onDismissRequest = { showAddMcp = false },
+                            title = { Text("Add MCP Server", color = Color(0xFFE3E3E3)) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        value = mcpName,
+                                        onValueChange = { mcpName = it },
+                                        label = { Text("Name (e.g. cdp)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        androidx.compose.material3.FilterChip(
+                                            selected = mcpTransport == "http",
+                                            onClick = { mcpTransport = "http" },
+                                            label = { Text("HTTP/SSE") }
+                                        )
+                                        androidx.compose.material3.FilterChip(
+                                            selected = mcpTransport == "stdio",
+                                            onClick = { mcpTransport = "stdio" },
+                                            label = { Text("stdio") }
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = mcpEndpoint,
+                                        onValueChange = { mcpEndpoint = it },
+                                        label = { Text(if (mcpTransport == "http") "URL" else "Command") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (mcpTransport == "http") {
+                                        OutlinedTextField(
+                                            value = mcpAuth,
+                                            onValueChange = { mcpAuth = it },
+                                            label = { Text("Authorization header (optional)") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        val n = mcpName.trim()
+                                        val ep = mcpEndpoint.trim()
+                                        if (n.isNotEmpty() && ep.isNotEmpty()) {
+                                            viewModel.saveMcpServers(
+                                                viewModel.mcpServers + com.shado.localai.tools.McpServerConfig(
+                                                    name = n,
+                                                    transport = mcpTransport,
+                                                    endpoint = ep,
+                                                    authHeader = mcpAuth.trim()
+                                                )
+                                            )
+                                            mcpName = ""
+                                            mcpEndpoint = ""
+                                            mcpAuth = ""
+                                            showAddMcp = false
+                                        }
+                                    }
+                                ) {
+                                    Text("Save", color = Color(0xFFA8C7FA))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showAddMcp = false }) {
+                                    Text("Cancel", color = Color(0xFF8E918F))
+                                }
+                            }
+                        )
+                    }
                 }
 
                 SettingsPage.WEB_SEARCH -> {
@@ -892,6 +1046,30 @@ internal fun SettingsScreen(
                                 SandboxEnvSegmentedPill(
                                     selected = viewModel.defaultSandboxEnv,
                                     onSelect = { viewModel.setDefaultSandboxEnvValue(it) }
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.setSeparateSandboxesEnabled(!viewModel.separateSandboxes) }
+                                    .padding(vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                    Text("Separate sandboxes", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+                                    Text("Use a separate sandbox for incognito chats", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                                }
+                                Switch(
+                                    checked = viewModel.separateSandboxes,
+                                    onCheckedChange = { viewModel.setSeparateSandboxesEnabled(it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color(0xFFA8C7FA),
+                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                        uncheckedThumbColor = Color(0xFF8E918F),
+                                        uncheckedTrackColor = Color(0xFF232426)
+                                    )
                                 )
                             }
 

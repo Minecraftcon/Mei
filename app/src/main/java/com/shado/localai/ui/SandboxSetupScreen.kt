@@ -248,45 +248,45 @@ fun SandboxSetupScreen(
                             .fillMaxWidth()
                             .weight(1f)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text(
-                            text = "Setup Alpine Sandbox",
+                            text = "Install Linux Sandbox",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                         Text(
-                            text = "This allows the AI to use sandbox for calculation, tool usage and so on",
+                            text = "Isolated environment for code execution and tool use.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
 
                         SandboxToggleRow(
-                            title = "Sandbox Networking",
-                            subtitle = "Allow DNS and internet access inside Alpine",
+                            title = "Network Access",
+                            subtitle = "DNS and outbound internet access",
                             checked = networkingEnabled,
                             onCheckedChange = { networkingEnabled = it }
                         )
 
                         SandboxToggleRow(
-                            title = "Sandbox Storage Access",
-                            subtitle = "Mount internal storage & sdcard (/storage/emulated/0)",
+                            title = "Storage Access",
+                            subtitle = "Mount internal storage & SD card",
                             checked = storageEnabled,
                             onCheckedChange = { storageEnabled = it }
                         )
 
                         SandboxToggleRow(
-                            title = "Install Basic Utilities",
-                            subtitle = "bash, curl, wget, git, jq, coreutils, unzip",
+                            title = "Core Utilities",
+                            subtitle = "bash, curl, wget, git, jq, unzip",
                             checked = installUtilities,
                             onCheckedChange = { installUtilities = it }
                         )
 
                         SandboxToggleRow(
-                            title = "Install Python",
+                            title = "Python Runtime",
                             subtitle = "python3, pip, numpy, pillow, matplotlib",
                             checked = installPython,
                             onCheckedChange = { installPython = it }
@@ -296,19 +296,18 @@ fun SandboxSetupScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 12.dp, bottom = 8.dp),
+                            .padding(top = 16.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        OutlinedButton(
+                        androidx.compose.material3.TextButton(
                             onClick = onSkip,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),
                             shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, OutlineSubtle),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary)
+                            colors = ButtonDefaults.textButtonColors(contentColor = TextSecondary)
                         ) {
-                            Text("No", fontWeight = FontWeight.SemiBold)
+                            Text("Skip", fontWeight = FontWeight.SemiBold)
                         }
                         Button(
                             onClick = { startSetup() },
@@ -321,7 +320,7 @@ fun SandboxSetupScreen(
                                 contentColor = OnAccentPrimary
                             )
                         ) {
-                            Text("Yes", fontWeight = FontWeight.SemiBold)
+                            Text("Install", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

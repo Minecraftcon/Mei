@@ -40,6 +40,9 @@ object ToolDaemon {
 
     fun listTasks(): String = nativeListTasks()
 
+    fun attachTaskPtyFd(taskId: String): Int =
+        runCatching { nativeAttachTaskPty(taskId) }.getOrDefault(-1)
+
     /** Like [inspect] but does not consume the model's notification queue. */
     fun peek(id: String): String = nativePeekTask(id)
 
@@ -68,6 +71,7 @@ object ToolDaemon {
     private external fun nativeKill(id: String): String
     private external fun nativeInspect(id: String): String
     private external fun nativeListTasks(): String
+    private external fun nativeAttachTaskPty(taskId: String): Int
     private external fun nativePeekTask(id: String): String
     private external fun nativePollNotifications(): String
 }
