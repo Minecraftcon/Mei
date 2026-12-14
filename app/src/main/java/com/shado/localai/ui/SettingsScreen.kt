@@ -934,54 +934,6 @@ internal fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { viewModel.setSandboxRunAsRootEnabled(!viewModel.sandboxRunAsRoot) }
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Run as root (Default)", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                    Text("Lets model run as a root user every time", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
-                                }
-                                Switch(
-                                    checked = viewModel.sandboxRunAsRoot,
-                                    onCheckedChange = { viewModel.setSandboxRunAsRootEnabled(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFA8C7FA),
-                                        checkedTrackColor = Color(0xFF1B3A6B),
-                                        uncheckedThumbColor = Color(0xFF8E918F),
-                                        uncheckedTrackColor = Color(0xFF232426)
-                                    )
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { viewModel.setPerSessionSandboxingEnabled(!viewModel.perSessionSandboxing) }
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Per session sandboxing", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                    Text("Creates new sandbox every session (uses much more storage)", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
-                                }
-                                Switch(
-                                    checked = viewModel.perSessionSandboxing,
-                                    onCheckedChange = { viewModel.setPerSessionSandboxingEnabled(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFA8C7FA),
-                                        checkedTrackColor = Color(0xFF1B3A6B),
-                                        uncheckedThumbColor = Color(0xFF8E918F),
-                                        uncheckedTrackColor = Color(0xFF232426)
-                                    )
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
                                     .clickable { page = SettingsPage.SANDBOX_STATS }
                                     .padding(vertical = 16.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1214,8 +1166,6 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
             StatsRow("Networking (guest DNS)", if (viewModel.sandboxNetworking) "On" else "Off")
             StatsRow("Android storage mounts", if (viewModel.mountAndroidDirs) "On" else "Off")
             StatsRow("Defaulted tools", if (viewModel.defaultedTools) "On" else "Off")
-            StatsRow("Run as root", if (viewModel.sandboxRunAsRoot) "On" else "Off")
-            StatsRow("Per-session sandboxing", if (viewModel.perSessionSandboxing) "On" else "Off")
 
             StatsSectionTitle("Android mounts (guest paths)")
             if (!viewModel.mountAndroidDirs) {

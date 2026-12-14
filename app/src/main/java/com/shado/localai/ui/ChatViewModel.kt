@@ -146,10 +146,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var defaultSandboxEnv by mutableStateOf("Linux")
         private set
-    var sandboxRunAsRoot by mutableStateOf(true)
-        private set
-    var perSessionSandboxing by mutableStateOf(false)
-        private set
     var showSandboxSetup by mutableStateOf(false)
         private set
     var showTutorial by mutableStateOf(false)
@@ -229,21 +225,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         setSandboxEnabled(defaultSandboxEnv == "Linux")
     }
 
-    fun setSandboxRunAsRootEnabled(enabled: Boolean) {
-        sandboxRunAsRoot = enabled
-        storage.setBoolPref("sandbox_run_as_root", enabled)
-    }
-
-    fun setPerSessionSandboxingEnabled(enabled: Boolean) {
-        perSessionSandboxing = enabled
-        storage.setBoolPref("per_session_sandboxing", enabled)
-    }
-
     fun resetSandboxSettings() {
         setDefaultedToolsEnabled(true)
         setDefaultSandboxEnvValue("Linux")
-        setSandboxRunAsRootEnabled(true)
-        setPerSessionSandboxingEnabled(false)
         setSandboxNetworkingEnabled(true)
         setMountAndroidDirsEnabled(false)
     }
@@ -394,8 +378,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         defaultedTools = storage.getBoolPref("defaulted_tools", true)
         enableTools = defaultedTools
         defaultSandboxEnv = storage.getStringPref("default_sandbox_env", "Linux")
-        sandboxRunAsRoot = storage.getBoolPref("sandbox_run_as_root", true)
-        perSessionSandboxing = storage.getBoolPref("per_session_sandboxing", false)
         showSandboxSetup = !storage.getBoolPref("sandbox_setup_shown", false)
         showTutorial = !showSandboxSetup && !storage.getBoolPref("tutorial_shown", false)
         // Default sandbox env decides which sandbox the conversation starts with
