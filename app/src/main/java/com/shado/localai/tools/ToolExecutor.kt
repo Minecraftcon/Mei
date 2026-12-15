@@ -33,6 +33,9 @@ data class ToolExecutionResult(
 )
 
 class ToolExecutor(context: Context) {
+    init {
+        WebViewController.init(context)
+    }
     private val appContext = context.applicationContext
 
     init {
@@ -57,7 +60,22 @@ class ToolExecutor(context: Context) {
         }
     }
 
-    fun activeTaskIdsSnapshot(): List<String> = synchronized(activeTaskIds) { activeTaskIds.toList() }
+    fun activeTaskIdsSnapshot(): List<String> {
+        val raw = runCatching { ToolDaemon.listTasks() }.getOrNull() ?: return synchronized(activeTaskIds) { activeTaskIds.toList() }
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return synchronized(activeTaskIds) { activeTaskIds.toList() }
+        val live = mutableSetOf<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val st = o.optString("status")
+            if (st == "running" || st == "waiting_for_input") {
+                live.add(o.optString("id"))
+            }
+        }
+        synchronized(activeTaskIds) {
+            activeTaskIds.retainAll(live)
+            return activeTaskIds.toList()
+        }
+    }
 
     fun removeActiveTask(id: String) {
         activeTaskIds.remove(id)
@@ -488,6 +506,52 @@ class ToolExecutor(context: Context) {
             )
         }
 
+        val browserSession = com.shado.localai.tools.browser.BrowserAgentManager.sessions
+            .firstOrNull { it.agentId == taskId }
+        if (browserSession != null || taskId.startsWith("browser_agent_")) {
+            val doneStates = setOf(
+                com.shado.localai.tools.browser.BrowserAgentState.COMPLETED,
+                com.shado.localai.tools.browser.BrowserAgentState.FAILED,
+                com.shado.localai.tools.browser.BrowserAgentState.PAUSED
+            )
+            if (waitForFinish && browserSession != null) {
+                while (browserSession.state !in doneStates && android.os.SystemClock.uptimeMillis() < deadlineMs) {
+                    val elapsedNow = ((android.os.SystemClock.uptimeMillis() - startMs) / 1000L).toInt()
+                    onProgress?.invoke(
+                        "Running $taskId (${elapsedNow}s, ${browserSession.state.name})...",
+                        "wait id=$taskId",
+                        browserSession.currentGoal,
+                        "globe"
+                    )
+                    try {
+                        Thread.sleep(200L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    }
+                }
+            }
+            val elapsed = ((android.os.SystemClock.uptimeMillis() - startMs + 500L) / 1000L).toInt().coerceAtLeast(1)
+            val lastMsg = browserSession?.messages?.lastOrNull { it.sender == taskId }?.text.orEmpty()
+            val outJson = JSONObject().apply {
+                put("agent_id", taskId)
+                put("state", browserSession?.state?.name ?: "NOT_FOUND")
+                put("current_goal", browserSession?.currentGoal.orEmpty())
+                put("last_message", lastMsg)
+                put("waited_seconds", elapsed)
+            }
+            if (browserSession != null && browserSession.state in doneStates) {
+                com.shado.localai.tools.browser.BrowserAgentManager.pollMainNotifications()
+            }
+            return ToolExecutionResult(
+                outputText = outJson.toString(),
+                uiLabel = "Browser Agent ${browserSession?.state?.name ?: "NOT_FOUND"} (${elapsed}s)",
+                uiDetail = "wait id=$taskId",
+                uiOutput = lastMsg.take(600),
+                uiIcon = "globe"
+            )
+        }
+
         var lastJson = ToolDaemon.inspect(taskId)
         var parsed = runCatching { JSONObject(lastJson) }.getOrNull()
         var rawStatus = parsed?.optString("status", "unknown") ?: "unknown"
@@ -703,6 +767,19 @@ class ToolExecutor(context: Context) {
                     "id" to prop("string", "Background task id"),
                     "wait_for_finish" to prop("boolean", "With id: return when task ends (default true)")
                 ), emptyList()))
+
+                put(tool("mcp_list", "List enabled MCP servers and their tools (use server='browser_agent' for browser automation).", obj(
+                    "server" to prop("string", "Optional MCP server name to list tools for")
+                ), emptyList()))
+
+                put(tool("mcp_call", "Call a tool on an enabled MCP server (e.g. server='browser_agent', tool='open_url' or 'assign_agent').", obj(
+                    "server" to prop("string", "MCP server name"),
+                    "tool" to prop("string", "Tool name"),
+                    "arguments" to JSONObject().apply {
+                        put("type", "object")
+                        put("description", "Tool arguments JSON object")
+                    }
+                ), listOf("server", "tool")))
             }
 
             if (includeWebSearch) {
@@ -717,8 +794,11 @@ class ToolExecutor(context: Context) {
         }
 
         fun geminiToolsArray(includeWebSearch: Boolean = false, includeBaseTools: Boolean = true): JSONArray {
+            return geminiToolsFromOpenAi(openAiToolsArray(includeWebSearch, includeBaseTools))
+        }
+
+        fun geminiToolsFromOpenAi(openAi: JSONArray): JSONArray {
             val decls = JSONArray()
-            val openAi = openAiToolsArray(includeWebSearch, includeBaseTools)
             for (i in 0 until openAi.length()) {
                 decls.put(openAi.getJSONObject(i).getJSONObject("function"))
             }
@@ -726,8 +806,11 @@ class ToolExecutor(context: Context) {
         }
 
         fun anthropicToolsArray(includeWebSearch: Boolean = false, includeBaseTools: Boolean = true): JSONArray {
+            return anthropicToolsFromOpenAi(openAiToolsArray(includeWebSearch, includeBaseTools))
+        }
+
+        fun anthropicToolsFromOpenAi(openAi: JSONArray): JSONArray {
             val arr = JSONArray()
-            val openAi = openAiToolsArray(includeWebSearch, includeBaseTools)
             for (i in 0 until openAi.length()) {
                 val fn = openAi.getJSONObject(i).getJSONObject("function")
                 arr.put(JSONObject().apply {

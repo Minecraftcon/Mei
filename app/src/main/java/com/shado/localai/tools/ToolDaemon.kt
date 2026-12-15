@@ -3,7 +3,7 @@ package com.shado.localai.tools
 import android.content.Context
 import java.io.File
 
-object ToolDaemon {
+object ToolDaemon : ProcessDaemon {
     init {
         System.loadLibrary("toold")
     }

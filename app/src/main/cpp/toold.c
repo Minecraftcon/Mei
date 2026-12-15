@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <pthread.h>
+#include <sys/socket.h>
 #include <poll.h>
 #include <termios.h>
 #include <sys/ioctl.h>
@@ -32,6 +33,7 @@ typedef struct {
     char command[512];
     pid_t pid;
     int master_fd;
+    int tee_fd;
     TaskState state;
     int exit_code;
     long long start_ms;
@@ -117,7 +119,7 @@ static void *daemon_loop(void *arg) {
                     if (t->pid > 0) kill(-t->pid, SIGKILL);
                     t->state = TASK_TIMED_OUT;
                     t->exit_code = -1;
-                    if (t->master_fd >= 0) {
+                    if (t->master_fd > 2) {
                         close(t->master_fd);
                         t->master_fd = -1;
                     }
@@ -129,7 +131,7 @@ static void *daemon_loop(void *arg) {
                 pid_t w = waitpid(t->pid, &status, WNOHANG);
                 if (w > 0) {
                     // Drain any remaining bytes from master_fd
-                    if (t->master_fd >= 0) {
+                    if (t->master_fd > 2) {
                         fcntl(t->master_fd, F_SETFL, O_NONBLOCK);
                         ssize_t r;
                         while ((r = read(t->master_fd, buf, sizeof(buf))) > 0) {
@@ -171,6 +173,13 @@ static void *daemon_loop(void *arg) {
                             ssize_t r = read(t->master_fd, buf, sizeof(buf));
                             if (r > 0) {
                                 append_output(t, buf, (int)r);
+                                if (t->tee_fd > 2) {
+                                    ssize_t w = send(t->tee_fd, buf, (size_t)r, MSG_NOSIGNAL);
+                                    if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+                                        close(t->tee_fd);
+                                        t->tee_fd = -1;
+                                    }
+                                }
                                 if (t->state == TASK_WAITING_INPUT) t->state = TASK_RUNNING;
                             }
                         }
@@ -417,7 +426,7 @@ Java_com_shado_localai_tools_ToolDaemon_nativeKill(JNIEnv *env, jobject thiz, js
     Task *t = find_task(id);
     if (t && (t->state == TASK_RUNNING || t->state == TASK_WAITING_INPUT)) {
         if (t->pid > 0) kill(-t->pid, SIGKILL);
-        if (t->master_fd >= 0) {
+        if (t->master_fd > 2) {
             close(t->master_fd);
             t->master_fd = -1;
         }
@@ -513,10 +522,8 @@ Java_com_shado_localai_tools_ToolDaemon_nativePeekTask(JNIEnv *env, jobject thiz
 JNIEXPORT jstring JNICALL
 Java_com_shado_localai_tools_ToolDaemon_nativeListTasks(JNIEnv *env, jobject thiz) {
     (void)thiz;
-    // Lightweight listing of every spawned task (id/status/pid/command/
-    // elapsed/output size) for `manage list`. Observational only: unlike
-    // inspect it does not mark tasks notified, so the completion queue
-    // reserved for the model is untouched. Use inspect for output.
+    // List every spawned task (id/status/pid/command/
+    // elapsed/output size) for `manage list`. Use inspect for output.
     int cap = 32768;
     char *buf = (char *)malloc(cap);
     int pos = 0;
@@ -550,24 +557,73 @@ Java_com_shado_localai_tools_ToolDaemon_nativeListTasks(JNIEnv *env, jobject thi
     return res;
 }
 
+typedef struct {
+    int slot;
+    int tee_fd;
+} TeeBridgeArg;
+
+static void *tee_input_thread(void *arg) {
+    TeeBridgeArg *a = (TeeBridgeArg *)arg;
+    int slot = a->slot;
+    int fd = a->tee_fd;
+    free(a);
+    char buf[512];
+    while (1) {
+        ssize_t r = read(fd, buf, sizeof(buf));
+        if (r <= 0) break;
+        pthread_mutex_lock(&g_lock);
+        Task *t = &g_tasks[slot];
+        int mfd = (t->used && t->tee_fd == fd && t->master_fd >= 0) ? t->master_fd : -1;
+        pthread_mutex_unlock(&g_lock);
+        if (mfd < 0) break;
+        write(mfd, buf, (size_t)r);
+    }
+    pthread_mutex_lock(&g_lock);
+    if (g_tasks[slot].tee_fd == fd) {
+        close(fd);
+        g_tasks[slot].tee_fd = -1;
+    }
+    pthread_mutex_unlock(&g_lock);
+    return NULL;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_shado_localai_tools_ToolDaemon_nativeAttachTaskPty(
     JNIEnv *env, jobject thiz, jstring jid
 ) {
     (void)thiz;
     const char *id = (*env)->GetStringUTFChars(env, jid, NULL);
-    int dup_fd = -1;
+    int client_fd = -1;
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < MAX_TASKS; i++) {
         Task *t = &g_tasks[i];
         if (t->used && strcmp(t->id, id) == 0 &&
             (t->state == TASK_RUNNING || t->state == TASK_WAITING_INPUT) &&
             t->master_fd >= 0) {
-            dup_fd = dup(t->master_fd);
+            int sv[2];
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0) {
+                if (t->tee_fd > 2) {
+                    close(t->tee_fd);
+                }
+                t->tee_fd = sv[0];
+                if (t->out_len > 0) {
+                    send(sv[0], t->output, (size_t)t->out_len, MSG_NOSIGNAL);
+                }
+                TeeBridgeArg *arg = (TeeBridgeArg *)malloc(sizeof(TeeBridgeArg));
+                arg->slot = i;
+                arg->tee_fd = sv[0];
+                pthread_t th;
+                pthread_attr_t attr;
+                pthread_attr_init(&attr);
+                pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+                pthread_create(&th, &attr, tee_input_thread, arg);
+                pthread_attr_destroy(&attr);
+                client_fd = sv[1];
+            }
             break;
         }
     }
     pthread_mutex_unlock(&g_lock);
     (*env)->ReleaseStringUTFChars(env, jid, id);
-    return dup_fd;
+    return client_fd;
 }

@@ -82,7 +82,14 @@ data class DocxDocument(
  * numbering and can carry the source document's media over, so image
  * paragraphs survive an edit round-trip.
  */
-object DocxCodec {
+object DocxCodec : ArtifactCodec {
+    override val supportedExtensions: Set<String> = setOf("docx")
+
+    override fun readText(file: File): String = toMarkdown(readDocument(file))
+
+    override fun writeFromText(file: File, content: String) {
+        writeDocument(file, docFromMarkdown(content))
+    }
 
     private const val NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 

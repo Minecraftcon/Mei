@@ -169,7 +169,14 @@ object ArtifactFileUtils {
     }
 }
 
-object CsvCodec {
+object CsvCodec : ArtifactCodec {
+    override val supportedExtensions: Set<String> = setOf("csv", "tsv")
+
+    override fun readText(file: File): String = gridToText(readGrid(file))
+
+    override fun writeFromText(file: File, content: String) {
+        writeGrid(file, parseText(content))
+    }
 
     fun readGrid(file: File): List<List<String>> {
         val text = runCatching { file.readText(Charsets.UTF_8) }.getOrElse { return listOf(listOf("")) }
@@ -264,7 +271,14 @@ data class XlsxSheetData(
     val colWidths: Map<Int, Float> = emptyMap()
 )
 
-object XlsxCodec {
+object XlsxCodec : ArtifactCodec {
+    override val supportedExtensions: Set<String> = setOf("xlsx")
+
+    override fun readText(file: File): String = CsvCodec.gridToText(readGrid(file))
+
+    override fun writeFromText(file: File, content: String) {
+        writeGrid(file, CsvCodec.parseText(content))
+    }
 
     // ---------- reading ----------
 

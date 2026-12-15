@@ -49,7 +49,14 @@ data class PdfInfo(
  * saving (appends a content stream to the original pages instead of
  * rasterizing the whole document). Display still uses PdfRenderer.
  */
-object PdfCodec {
+object PdfCodec : ArtifactCodec {
+    override val supportedExtensions: Set<String> = setOf("pdf")
+
+    override fun readText(file: File): String = extractTextByPage(file).joinToString("\n\n")
+
+    override fun writeFromText(file: File, content: String) {
+        throw UnsupportedOperationException("Direct PDF text overwrite is not supported")
+    }
 
     @Volatile
     private var initialized = false

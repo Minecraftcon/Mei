@@ -7,8 +7,14 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,25 +42,49 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ViewSidebar
+import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.Monitor
 import com.composables.icons.lucide.PanelRightClose
+import com.composables.icons.lucide.Square
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -148,6 +179,16 @@ private sealed interface WorkspaceTab {
         override val label = "History"
     }
 
+    data object AgentHistory : WorkspaceTab {
+        override val key = "agent_history"
+        override val label = "Agent History"
+    }
+
+    data class AgentView(val agentId: String) : WorkspaceTab {
+        override val key = "agent:$agentId"
+        override val label = agentId
+    }
+
     data object Artifacts : WorkspaceTab {
         override val key = "artifacts"
         override val label = "Artifacts"
@@ -173,6 +214,7 @@ fun RightWorkspaceDrawer(
     useAlpineSandbox: Boolean,
     conversationId: Long,
     mountAndroidDirs: Boolean,
+    openBrowserTrigger: Int = 0,
     onClose: () -> Unit
 ) {
     BackHandler { onClose() }
@@ -184,7 +226,12 @@ fun RightWorkspaceDrawer(
     var allTasks by remember { mutableStateOf<List<WorkspaceTaskItem>>(emptyList()) }
 
     val rootDir = remember(useAlpineSandbox) {
-        if (useAlpineSandbox) AlpineSandbox.alpineRootDir else ToolDaemon.homeDir
+        if (useAlpineSandbox) {
+            val alpineHome = File(AlpineSandbox.alpineRootDir, "root")
+            if (alpineHome.exists()) alpineHome else AlpineSandbox.alpineRootDir
+        } else {
+            ToolDaemon.homeDir
+        }
     }
 
     fun openTab(tab: WorkspaceTab) {
@@ -196,6 +243,12 @@ fun RightWorkspaceDrawer(
             tabs.add(tab)
         }
         activeKey = tab.key
+    }
+
+    LaunchedEffect(openBrowserTrigger) {
+        if (openBrowserTrigger > 0) {
+            openTab(WorkspaceTab.Browser("https://www.google.com"))
+        }
     }
 
     fun closeTab(key: String) {
@@ -254,7 +307,9 @@ fun RightWorkspaceDrawer(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        var ctrlActive by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
             // Top tab bar: open tabs + Home (+) + Close drawer (X)
             Row(
                 modifier = Modifier
@@ -287,6 +342,8 @@ fun RightWorkspaceDrawer(
                                         is WorkspaceTab.TaskTerminal, is WorkspaceTab.NewTerminal ->
                                             appIcon(Lucide.Terminal, Icons.Rounded.Terminal)
                                         is WorkspaceTab.TaskHistory -> appIcon(Lucide.Clock, Icons.Rounded.Schedule)
+                                        is WorkspaceTab.AgentHistory, is WorkspaceTab.AgentView ->
+                                            appIcon(Lucide.Globe, Icons.Rounded.Language)
                                         else -> appIcon(Lucide.FileText, Icons.Rounded.Description)
                                     },
                                     contentDescription = null,
@@ -352,7 +409,12 @@ fun RightWorkspaceDrawer(
                         if (item.isActive) openTab(WorkspaceTab.TaskTerminal(item.id))
                         else openTab(WorkspaceTab.TaskView(item.id))
                     },
-                    onOpenHistory = { openTab(WorkspaceTab.TaskHistory) }
+                    onOpenHistory = { openTab(WorkspaceTab.TaskHistory) },
+                    onOpenAgent = { agent ->
+                        com.shado.localai.tools.WebViewController.switchTab(agent.tabId)
+                        openTab(WorkspaceTab.Browser("https://www.google.com"))
+                    },
+                    onOpenAgentHistory = { openTab(WorkspaceTab.AgentHistory) }
                 )
 
                 is WorkspaceTab.Files -> WorkspaceFilesView(
@@ -389,6 +451,12 @@ fun RightWorkspaceDrawer(
                     }
                 )
 
+                WorkspaceTab.AgentHistory -> WorkspaceAgentHistoryView(
+                    onSelectAgent = { agent -> openTab(WorkspaceTab.AgentView(agent.agentId)) }
+                )
+
+                is WorkspaceTab.AgentView -> WorkspaceAgentDetailView(agentId = currentTab.agentId)
+
                 WorkspaceTab.Artifacts -> {
                     val artifactDir = AlpineSandbox.artifactDir(LocalContext.current, conversationId)
                     WorkspaceFilesView(
@@ -412,7 +480,9 @@ private fun WorkspaceHomeView(
     onOpenTerminal: () -> Unit,
     onOpenFile: (File) -> Unit,
     onOpenTask: (WorkspaceTaskItem) -> Unit,
-    onOpenHistory: () -> Unit
+    onOpenHistory: () -> Unit,
+    onOpenAgent: (com.shado.localai.tools.browser.BrowserAgentSession) -> Unit,
+    onOpenAgentHistory: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
@@ -613,6 +683,199 @@ private fun WorkspaceHomeView(
                     WorkspaceTaskRow(task = task, onClick = { onOpenTask(task) })
                 }
             }
+
+            item {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Agents",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color(0xFF9AA0A6)
+                    )
+                    IconButton(onClick = onOpenAgentHistory, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = appIcon(Lucide.Clock, Icons.Rounded.Schedule),
+                            contentDescription = "Agent history",
+                            tint = Color(0xFF8E918F),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+            val recentAgents = com.shado.localai.tools.browser.BrowserAgentManager.recentSessions()
+            if (recentAgents.isEmpty()) {
+                item {
+                    Text(
+                        text = "No active or recent agents",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF6E7175),
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+            } else {
+                items(recentAgents, key = { it.agentId }) { agent ->
+                    WorkspaceAgentRow(agent = agent, onClick = { onOpenAgent(agent) })
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WorkspaceAgentRow(
+    agent: com.shado.localai.tools.browser.BrowserAgentSession,
+    onClick: () -> Unit
+) {
+    var showMenu by remember { mutableStateOf(false) }
+    Box {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color.Transparent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { showMenu = true }
+                )
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+            Icon(
+                imageVector = appIcon(Lucide.Globe, Icons.Rounded.Language),
+                contentDescription = null,
+                tint = Color(0xFF9AA0A6),
+                modifier = Modifier.size(16.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${agent.displayName} (${agent.tabId})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFE3E3E3),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${agent.state.name} • ${agent.currentGoal}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF8E918F),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        }
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text("Kill agent", color = Color(0xFFFF6B6B)) },
+                onClick = {
+                    showMenu = false
+                    com.shado.localai.tools.browser.BrowserAgentManager.kill(agent.agentId)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceAgentHistoryView(
+    onSelectAgent: (com.shado.localai.tools.browser.BrowserAgentSession) -> Unit
+) {
+    val allAgents = com.shado.localai.tools.browser.BrowserAgentManager.allSessions()
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (allAgents.isEmpty()) {
+            item {
+                Text(
+                    text = "No agent history yet",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF8E918F)
+                )
+            }
+        } else {
+            items(allAgents, key = { it.agentId }) { agent ->
+                WorkspaceAgentRow(agent = agent, onClick = { onSelectAgent(agent) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkspaceAgentDetailView(agentId: String) {
+    val session = com.shado.localai.tools.browser.BrowserAgentManager.sessions
+        .firstOrNull { it.agentId == agentId }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (session == null) {
+            Text("Agent not found: $agentId", color = Color(0xFF8E918F))
+        } else {
+            Text(
+                text = "${session.agentId} • ${session.state.name}",
+                style = MaterialTheme.typography.titleSmall,
+                color = Color(0xFFE3E3E3)
+            )
+            session.messages.forEach { entry ->
+                val fromSubagent = entry.sender == session.agentId
+                if (!fromSubagent) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF1E1F20)
+                    ) {
+                        Text(
+                            text = entry.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFE3E3E3),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                } else {
+                    if (entry.thinking.isNotBlank()) {
+                        ReasoningBuffer(
+                            thinking = entry.thinking,
+                            toolLogs = emptyList(),
+                            autoScroll = false,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (entry.text.isNotBlank()) {
+                        MarkdownLatexText(
+                            markdown = entry.text,
+                            isStreaming = false,
+                            useGeminiStyle = true,
+                            conversationId = 0L,
+                            onOpenArtifact = { _, _ -> },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (entry.toolLogs.isNotEmpty()) {
+                        ReasoningBuffer(
+                            thinking = "",
+                            toolLogs = entry.toolLogs,
+                            autoScroll = false,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -686,6 +949,7 @@ private fun WorkspaceFilesView(
     onOpenFile: (File) -> Unit
 ) {
     var currentDir by remember(initialDir.absolutePath) { mutableStateOf(initialDir) }
+    var pathInput by remember(currentDir.absolutePath) { mutableStateOf(currentDir.absolutePath) }
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
 
     LaunchedEffect(currentDir.absolutePath) {
@@ -703,11 +967,11 @@ private fun WorkspaceFilesView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (currentDir.absolutePath != rootDir.absolutePath && currentDir.parentFile != null) {
+            if (currentDir.parentFile != null) {
                 IconButton(
                     onClick = { currentDir = currentDir.parentFile!! },
                     modifier = Modifier.size(32.dp)
@@ -716,24 +980,69 @@ private fun WorkspaceFilesView(
                         imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                         contentDescription = "Up",
                         tint = Color(0xFFE3E3E3),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
-            Text(
-                text = currentDir.absolutePath,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF8E918F),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF1A1B1E),
+                modifier = Modifier.weight(1f)
+            ) {
+                BasicTextField(
+                    value = pathInput,
+                    onValueChange = { pathInput = it },
+                    singleLine = true,
+                    cursorBrush = SolidColor(Color(0xFFA8C7FA)),
+                    textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 13.sp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = {
+                        val target = File(pathInput.trim())
+                        if (target.isDirectory) {
+                            currentDir = target
+                        } else if (target.isFile) {
+                            onOpenFile(target)
+                        }
+                    }),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
         }
         HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            if (currentDir.parentFile != null) {
+                item(key = "..") {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { currentDir = currentDir.parentFile!! }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(Lucide.Folder, Icons.Rounded.Folder),
+                                contentDescription = null,
+                                tint = Color(0xFFA8C7FA),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "..",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFE3E3E3)
+                            )
+                        }
+                    }
+                }
+            }
             items(entries, key = { it.absolutePath }) { f ->
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -822,10 +1131,93 @@ private fun WorkspaceSoraEditorView(file: File) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun WorkspaceBrowserView(initialUrl: String) {
-    var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
+    val activeTabId = com.shado.localai.tools.WebViewController.activeTabId
+    val tabIds = com.shado.localai.tools.WebViewController.tabIds
+    var urlInput by remember(initialUrl, activeTabId) { mutableStateOf(initialUrl) }
     var webView by remember { mutableStateOf<WebView?>(null) }
 
+    var isPanelExpanded by remember { mutableStateOf(false) }
+    val activeSession = com.shado.localai.tools.browser.BrowserAgentManager.sessionForTab(activeTabId)
+
     Column(modifier = Modifier.fillMaxSize()) {
+        val tabInfos = com.shado.localai.tools.WebViewController.listTabs()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            tabInfos.forEach { tab ->
+                val selected = tab.tabId == activeTabId
+                val label = tab.title.trim()
+                    .takeIf { it.isNotBlank() && it != "about:blank" }
+                    ?.take(18)
+                    ?: runCatching { android.net.Uri.parse(tab.url).host?.removePrefix("www.") }
+                        .getOrNull()
+                        ?.takeIf { !it.isNullOrBlank() }
+                    ?: "New Tab"
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) Color(0xFF1F2633) else Color(0xFF13151A),
+                    modifier = Modifier.clickable {
+                        com.shado.localai.tools.WebViewController.switchTab(tab.tabId)
+                    }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                        if (tabInfos.size > 1) {
+                            Text(
+                                text = "×",
+                                color = Color(0xFF7A7E85),
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable {
+                                    com.shado.localai.tools.WebViewController.closeTab(tab.tabId)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF13151A),
+                modifier = Modifier.clickable {
+                    com.shado.localai.tools.WebViewController.openTab("https://www.google.com")
+                }
+            ) {
+                Text(
+                    text = "+",
+                    color = Color(0xFFA8C7FA),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF13151A),
+                modifier = Modifier.clickable {
+                    com.shado.localai.tools.WebViewController.clearCookies()
+                }
+            ) {
+                Text(
+                    text = "Clear Cookies",
+                    color = Color(0xFF9AA0A6),
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -857,6 +1249,21 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
+            IconButton(
+                onClick = {
+                    val next = !com.shado.localai.tools.WebViewController.desktopMode
+                    com.shado.localai.tools.WebViewController.setDesktopMode(next, activeTabId)
+                },
+                modifier = Modifier.size(32.dp)
+            ) {
+                val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
+                Icon(
+                    imageVector = appIcon(Lucide.Monitor, Icons.Rounded.DesktopWindows),
+                    contentDescription = "Toggle Desktop Site",
+                    tint = if (desktopOn) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
             IconButton(onClick = { webView?.reload() }, modifier = Modifier.size(32.dp)) {
                 Icon(
                     imageVector = appIcon(Lucide.RotateCcw, Icons.Rounded.Refresh),
@@ -867,23 +1274,66 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             }
         }
         HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
-        AndroidView(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    webView = this
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            if (url != null) urlInput = url
+        key(activeTabId ?: "default") {
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                factory = { ctx ->
+                    com.shado.localai.tools.WebViewController.getOrCreateWebView(ctx, activeTabId).apply {
+                        webView = this
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                if (url != null) urlInput = url
+                            }
+                        }
+                        webChromeClient = WebChromeClient()
+                        if (this.url.isNullOrBlank()) {
+                            loadUrl(initialUrl)
+                        } else {
+                            urlInput = this.url ?: initialUrl
                         }
                     }
-                    webChromeClient = WebChromeClient()
-                    loadUrl(initialUrl)
                 }
+            )
+        }
+
+        HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
+        val tabAgents = com.shado.localai.tools.browser.BrowserAgentManager.sessionsForTab(activeTabId)
+        BrowserAgentPanel(
+            session = activeSession,
+            isExpanded = isPanelExpanded,
+            onToggleExpanded = { isPanelExpanded = it },
+            onSendMessage = { msg ->
+                if (activeSession != null) {
+                    com.shado.localai.tools.browser.BrowserAgentManager.sendMessage(
+                        agentId = activeSession.agentId,
+                        sender = "user",
+                        text = msg
+                    )
+                } else {
+                    com.shado.localai.tools.browser.BrowserAgentManager.assignAgent(
+                        tabId = activeTabId ?: "",
+                        task = msg
+                    )
+                }
+            },
+            onInterrupt = {
+                if (activeSession != null) {
+                    com.shado.localai.tools.browser.BrowserAgentManager.kill(activeSession.agentId)
+                }
+            },
+            agentCount = tabAgents.size,
+            onRotateAgent = {
+                com.shado.localai.tools.browser.BrowserAgentManager.rotateAgentForTab(activeTabId)
+            },
+            onCreateAgent = { task ->
+                com.shado.localai.tools.browser.BrowserAgentManager.assignAgent(
+                    tabId = activeTabId ?: "",
+                    task = task
+                )
             }
         )
     }
@@ -896,135 +1346,18 @@ private fun WorkspaceTaskTerminalView(
     conversationId: Long,
     mountAndroidDirs: Boolean
 ) {
-    if (taskId != null) {
-        var output by remember(taskId) { mutableStateOf("") }
-        var status by remember(taskId) { mutableStateOf("running") }
-        var inputCmd by remember(taskId) { mutableStateOf("") }
-        val scrollState = rememberScrollState()
-
-        LaunchedEffect(taskId) {
-            while (true) {
-                val (st, out) = withContext(Dispatchers.IO) {
-                    val raw = runCatching { ToolDaemon.inspect(taskId) }.getOrDefault("{}")
-                    val obj = runCatching { JSONObject(raw) }.getOrNull()
-                    (obj?.optString("status", "unknown") ?: "unknown") to
-                        (obj?.optString("output", raw) ?: raw)
-                }
-                status = st
-                if (out != output) {
-                    output = out
-                }
-                delay(500)
-            }
-        }
-
-        LaunchedEffect(output.length) {
-            scrollState.animateScrollTo(scrollState.maxValue)
-        }
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = output.ifBlank { "(waiting for output...)" },
-                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Color(0xFFE3E3E3)),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(scrollState)
-                    .padding(12.dp)
-            )
-            if (status == "running" || status == "waiting_for_input" || status == "running_in_background") {
-                HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        "Ctrl+C" to "\u0003",
-                        "Ctrl+D" to "\u0004",
-                        "Tab" to "\t"
-                    ).forEach { (label, seq) ->
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFF1A1B1E),
-                            modifier = Modifier.clickable {
-                                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                                    runCatching { ToolDaemon.sendInput(taskId, seq) }
-                                }
-                            }
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFA8C7FA),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "$",
-                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, color = Color(0xFFA8C7FA))
-                    )
-                    BasicTextField(
-                        value = inputCmd,
-                        onValueChange = { inputCmd = it },
-                        singleLine = true,
-                        cursorBrush = SolidColor(Color(0xFFA8C7FA)),
-                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, color = Color(0xFFE3E3E3), fontSize = 14.sp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            val cmd = inputCmd
-                            if (cmd.isNotEmpty()) {
-                                inputCmd = ""
-                                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                                    runCatching { ToolDaemon.sendInput(taskId, "$cmd\n") }
-                                }
-                            }
-                        }),
-                        decorationBox = { inner ->
-                            if (inputCmd.isEmpty()) {
-                                Text("Send input to $taskId...", color = Color(0xFF6E7175), fontSize = 13.sp)
-                            }
-                            inner()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-        return
-    }
-
     val context = LocalContext.current
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
 
-    val session = remember(taskId, useAlpineSandbox) {
-        if (taskId != null) {
-            val fd = ToolDaemon.attachTaskPtyFd(taskId)
-            if (fd >= 0) {
-                // Interactive shell attached to task's working directory/PTY
-                ParcelFileDescriptor.adoptFd(fd).close()
-            }
-        }
-        val (exec, args, cwd) = if (useAlpineSandbox && AlpineSandbox.isInstalled(context)) {
-            Triple("/system/bin/sh", arrayOf("-i"), AlpineSandbox.alpineRootDir.absolutePath)
-        } else {
-            Triple("/system/bin/sh", arrayOf("-i"), ToolDaemon.homeDir.absolutePath)
-        }
-        val env = arrayOf(
-            "TERM=xterm-256color",
-            "HOME=${ToolDaemon.homeDir.absolutePath}",
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin"
-        )
+    val externalFd = remember(taskId) {
+        if (taskId != null) ToolDaemon.attachTaskPtyFd(taskId) else -1
+    }
+    if (taskId != null && externalFd < 0) {
+        WorkspaceTaskOutputView(taskId = taskId)
+        return
+    }
+
+    val session = remember(taskId, externalFd, useAlpineSandbox) {
         val client = object : TerminalSessionClient {
             override fun onTextChanged(changedSession: TerminalSession) {
                 terminalView?.onScreenUpdated()
@@ -1036,6 +1369,7 @@ private fun WorkspaceTaskTerminalView(
             override fun onBell(session: TerminalSession) {}
             override fun onColorsChanged(session: TerminalSession) {}
             override fun onTerminalCursorStateChange(state: Boolean) {}
+            override fun setTerminalShellPid(session: TerminalSession, pid: Int) {}
             override fun getTerminalCursorStyle(): Int = 0
             override fun logError(tag: String, message: String) {}
             override fun logWarn(tag: String, message: String) {}
@@ -1045,50 +1379,146 @@ private fun WorkspaceTaskTerminalView(
             override fun logStackTraceWithMessage(tag: String, message: String, e: Exception) {}
             override fun logStackTrace(tag: String, e: Exception) {}
         }
-        TerminalSession(exec, cwd, args, env, 2000, client)
+        if (externalFd >= 0) {
+            TerminalSession.attachExternalFd(externalFd, 2000, client)
+        } else if (useAlpineSandbox && AlpineSandbox.isInstalled(context)) {
+            ToolDaemon.ensureInit(context)
+            val interactiveCmd = AlpineSandbox.wrapCommand(
+                rawCommand = "",
+                guestWorkDir = "/root",
+                mountAndroidDirs = mountAndroidDirs,
+                enableNetworking = true,
+                conversationId = conversationId,
+                interactive = true
+            )
+            val env = arrayOf(
+                "TERM=xterm-256color",
+                "HOME=${ToolDaemon.homeDir.absolutePath}",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin"
+            )
+            TerminalSession(
+                "/system/bin/sh",
+                ToolDaemon.homeDir.absolutePath,
+                arrayOf("/system/bin/sh", "-c", interactiveCmd),
+                env,
+                2000,
+                client
+            )
+        } else {
+            val env = arrayOf(
+                "TERM=xterm-256color",
+                "HOME=${ToolDaemon.homeDir.absolutePath}",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin"
+            )
+            TerminalSession(
+                "/system/bin/sh",
+                ToolDaemon.homeDir.absolutePath,
+                arrayOf("/system/bin/sh", "-i"),
+                env,
+                2000,
+                client
+            )
+        }
     }
 
     DisposableEffect(session) {
         onDispose { session.finishIfRunning() }
     }
 
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            TerminalView(ctx, null).apply {
-                terminalView = this
-                setTextSize(28)
-                attachSession(session)
-                setTerminalViewClient(object : TerminalViewClient {
-                    override fun onScale(scale: Float): Float = 1f
-                    override fun onSingleTapUp(e: android.view.MotionEvent) {
-                        requestFocus()
-                    }
-                    override fun shouldBackButtonBeMappedToEscape(): Boolean = false
-                    override fun shouldEnforceCharBasedInput(): Boolean = true
-                    override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
-                    override fun isTerminalViewSelected(): Boolean = true
-                    override fun copyModeChanged(copyMode: Boolean) {}
-                    override fun onKeyDown(keyCode: Int, e: android.view.KeyEvent, session: TerminalSession): Boolean = false
-                    override fun onKeyUp(keyCode: Int, e: android.view.KeyEvent): Boolean = false
-                    override fun onLongPress(event: android.view.MotionEvent): Boolean = false
-                    override fun readControlKey(): Boolean = false
-                    override fun readAltKey(): Boolean = false
-                    override fun readShiftKey(): Boolean = false
-                    override fun readFnKey(): Boolean = false
-                    override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean = false
-                    override fun onEmulatorSet() {}
-                    override fun logError(tag: String, message: String) {}
-                    override fun logWarn(tag: String, message: String) {}
-                    override fun logInfo(tag: String, message: String) {}
-                    override fun logDebug(tag: String, message: String) {}
-                    override fun logVerbose(tag: String, message: String) {}
-                    override fun logStackTraceWithMessage(tag: String, message: String, e: Exception) {}
-                    override fun logStackTrace(tag: String, e: Exception) {}
-                })
+    var ctrlActive by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            factory = { ctx ->
+                TerminalView(ctx, null).apply {
+                    terminalView = this
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    setTextSize(28)
+                    attachSession(session)
+                    setTerminalViewClient(object : TerminalViewClient {
+                        override fun onScale(scale: Float): Float = 1f
+                        override fun onSingleTapUp(e: android.view.MotionEvent) {
+                            terminalView?.let { tv ->
+                                tv.requestFocus()
+                                val imm = ctx.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                                    as? android.view.inputmethod.InputMethodManager
+                                imm?.showSoftInput(tv, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                            }
+                        }
+                        override fun shouldBackButtonBeMappedToEscape(): Boolean = false
+                        override fun shouldEnforceCharBasedInput(): Boolean = true
+                        override fun shouldUseCtrlSpaceWorkaround(): Boolean = false
+                        override fun isTerminalViewSelected(): Boolean = true
+                        override fun copyModeChanged(copyMode: Boolean) {}
+                        override fun onKeyDown(keyCode: Int, e: android.view.KeyEvent, session: TerminalSession): Boolean = false
+                        override fun onKeyUp(keyCode: Int, e: android.view.KeyEvent): Boolean = false
+                        override fun onLongPress(event: android.view.MotionEvent): Boolean = false
+                        override fun readControlKey(): Boolean = ctrlActive
+                        override fun readAltKey(): Boolean = false
+                        override fun readShiftKey(): Boolean = false
+                        override fun readFnKey(): Boolean = false
+                        override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession): Boolean {
+                            if (ctrlActive) ctrlActive = false
+                            return false
+                        }
+                        override fun onEmulatorSet() {}
+                        override fun logError(tag: String, message: String) {}
+                        override fun logWarn(tag: String, message: String) {}
+                        override fun logInfo(tag: String, message: String) {}
+                        override fun logDebug(tag: String, message: String) {}
+                        override fun logVerbose(tag: String, message: String) {}
+                        override fun logStackTraceWithMessage(tag: String, message: String, e: Exception) {}
+                        override fun logStackTrace(tag: String, e: Exception) {}
+                    })
+                }
+            }
+        )
+        HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (ctrlActive) Color(0xFF1B3A6B) else Color(0xFF1A1B1E),
+                modifier = Modifier.clickable { ctrlActive = !ctrlActive }
+            ) {
+                Text(
+                    text = "Ctrl",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (ctrlActive) Color(0xFFFFFFFF) else Color(0xFFA8C7FA),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            listOf(
+                "Tab" to "\t",
+                "Esc" to "\u001B",
+                "←" to "\u001B[D",
+                "↓" to "\u001B[B",
+                "↑" to "\u001B[A",
+                "→" to "\u001B[C"
+            ).forEach { (label, seq) ->
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xFF1A1B1E),
+                    modifier = Modifier.clickable { session.write(seq) }
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFA8C7FA),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
-    )
+    }
 }
 
 @Composable

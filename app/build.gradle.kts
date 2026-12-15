@@ -119,9 +119,9 @@ dependencies {
 
     // Terminal emulator parser for faithful rendering of command output
     // (cursor movements, \r redraws). Experiment on branch `test`.
-    implementation("com.github.termux.termux-app:terminal-emulator:v0.118.0")
+    implementation(project(":terminal-emulator"))
     // TerminalView widget used by the Alpine terminal dialog (real PTY session).
-    implementation("com.github.termux.termux-app:terminal-view:v0.118.0")
+    implementation(project(":terminal-view"))
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

@@ -15,13 +15,17 @@ data class McpServerConfig(
     val transport: String = "http", // "http" or "stdio"
     val endpoint: String,           // URL for http, command line for stdio
     val authHeader: String = "",
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val builtIn: Boolean = false
 )
 
 object McpClient {
     private val nextId = AtomicInteger(1)
 
     fun listTools(server: McpServerConfig): JSONObject {
+        if (server.transport == "builtin") {
+            BuiltinMcpRegistry.get(server.name)?.let { return it.listTools() }
+        }
         val req = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", nextId.getAndIncrement())
@@ -31,6 +35,9 @@ object McpClient {
     }
 
     fun callTool(server: McpServerConfig, toolName: String, arguments: JSONObject): JSONObject {
+        if (server.transport == "builtin") {
+            BuiltinMcpRegistry.get(server.name)?.let { return it.callTool(toolName, arguments) }
+        }
         val req = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", nextId.getAndIncrement())
@@ -156,25 +163,44 @@ object McpClient {
     }
 
     fun serversFromJson(raw: String): List<McpServerConfig> {
-        if (raw.isBlank()) return emptyList()
-        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         val out = mutableListOf<McpServerConfig>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val name = o.optString("name").trim()
-            val endpoint = o.optString("endpoint").trim()
-            if (name.isEmpty() || endpoint.isEmpty()) continue
-            out.add(
-                McpServerConfig(
-                    id = o.optLong("id", System.currentTimeMillis() + i),
-                    name = name,
-                    transport = o.optString("transport", "http"),
-                    endpoint = endpoint,
-                    authHeader = o.optString("authHeader", ""),
-                    enabled = o.optBoolean("enabled", true)
-                )
-            )
+        var webviewEnabled = true
+        if (raw.isNotBlank()) {
+            val arr = runCatching { JSONArray(raw) }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("name").trim()
+                    val endpoint = o.optString("endpoint").trim()
+                    if ((name == "browser_agent" || name == "webview") && o.optString("transport") == "builtin") {
+                        webviewEnabled = o.optBoolean("enabled", true)
+                        continue
+                    }
+                    if (name.isEmpty() || endpoint.isEmpty()) continue
+                    out.add(
+                        McpServerConfig(
+                            id = o.optLong("id", System.currentTimeMillis() + i),
+                            name = name,
+                            transport = o.optString("transport", "http"),
+                            endpoint = endpoint,
+                            authHeader = o.optString("authHeader", ""),
+                            enabled = o.optBoolean("enabled", true)
+                        )
+                    )
+                }
+            }
         }
+        out.add(
+            0,
+            McpServerConfig(
+                id = -1L,
+                name = "browser_agent",
+                transport = "builtin",
+                endpoint = "Browser Agent State Machine",
+                enabled = webviewEnabled,
+                builtIn = true
+            )
+        )
         return out
     }
 }

@@ -31,14 +31,15 @@ object TerminalRender {
     }
 
     private val NOOP_CLIENT = object : TerminalSessionClient {
-        override fun onTextChanged(session: TerminalSession?) = Unit
-        override fun onTitleChanged(session: TerminalSession?) = Unit
-        override fun onSessionFinished(session: TerminalSession?) = Unit
-        override fun onCopyTextToClipboard(session: TerminalSession?, text: String?) = Unit
+        override fun onTextChanged(session: TerminalSession) = Unit
+        override fun onTitleChanged(session: TerminalSession) = Unit
+        override fun onSessionFinished(session: TerminalSession) = Unit
+        override fun onCopyTextToClipboard(session: TerminalSession, text: String?) = Unit
         override fun onPasteTextFromClipboard(session: TerminalSession?) = Unit
-        override fun onBell(session: TerminalSession?) = Unit
-        override fun onColorsChanged(session: TerminalSession?) = Unit
+        override fun onBell(session: TerminalSession) = Unit
+        override fun onColorsChanged(session: TerminalSession) = Unit
         override fun onTerminalCursorStateChange(state: Boolean) = Unit
+        override fun setTerminalShellPid(session: TerminalSession, pid: Int) = Unit
         override fun getTerminalCursorStyle(): Int? = null
         override fun logError(tag: String?, message: String?) = Unit
         override fun logWarn(tag: String?, message: String?) = Unit
@@ -69,7 +70,9 @@ object TerminalRender {
         NOOP_OUTPUT,
         columns,
         ROWS,
-        0xFF000000.toInt(),
+        10,
+        20,
+        null,
         NOOP_CLIENT
     )
 

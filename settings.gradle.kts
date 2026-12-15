@@ -15,4 +15,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "LocalAI"
-include(":app")
+include(":app", ":terminal-emulator", ":terminal-view")
+project(":terminal-emulator").projectDir = file("/home/shado/Documents/linux-branch/termux-more/termux-app/terminal-emulator")
+project(":terminal-view").projectDir = file("/home/shado/Documents/linux-branch/termux-more/termux-app/terminal-view")

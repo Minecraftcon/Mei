@@ -699,19 +699,21 @@ internal fun SettingsScreen(
                                             )
                                         }
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            viewModel.saveMcpServers(
-                                                viewModel.mcpServers.filterNot { it.id == srv.id }
+                                    if (!srv.builtIn) {
+                                        IconButton(
+                                            onClick = {
+                                                viewModel.saveMcpServers(
+                                                    viewModel.mcpServers.filterNot { it.id == srv.id }
+                                                )
+                                            }
+                                        ) {
+                                            Icon(
+                                                Lucide.Trash2,
+                                                contentDescription = "Delete MCP",
+                                                tint = Color(0xFF8E918F),
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                    ) {
-                                        Icon(
-                                            Lucide.Trash2,
-                                            contentDescription = "Delete MCP",
-                                            tint = Color(0xFF8E918F),
-                                            modifier = Modifier.size(18.dp)
-                                        )
                                     }
                                 }
                             }

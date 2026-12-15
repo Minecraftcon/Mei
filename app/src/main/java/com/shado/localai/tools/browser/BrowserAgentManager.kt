@@ -1,0 +1,986 @@
+package com.shado.localai.tools.browser
+
+import android.util.Log
+import androidx.compose.runtime.mutableStateListOf
+import com.shado.localai.data.ApiConfig
+import com.shado.localai.data.ApiMessage
+import com.shado.localai.data.LocalAiClient
+import com.shado.localai.tools.WebViewController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
+
+import com.shado.localai.tools.BrowserAgentService
+
+object BrowserAgentManager : BrowserAgentService {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val client = LocalAiClient()
+    private val agentCounter = AtomicInteger(0)
+
+    val sessions = mutableStateListOf<BrowserAgentSession>()
+    private val inboxMap = ConcurrentHashMap<String, ConcurrentLinkedQueue<AgentChatEntry>>()
+    private val pendingMainNotifications = ConcurrentLinkedQueue<String>()
+
+    fun hasPendingMainNotifications(): Boolean = pendingMainNotifications.isNotEmpty()
+
+    fun pollMainNotifications(): List<String> {
+        val out = mutableListOf<String>()
+        while (true) {
+            val next = pendingMainNotifications.poll() ?: break
+            out.add(next)
+        }
+        return out
+    }
+
+    private fun notifyMain(xml: String) {
+        pendingMainNotifications.add(xml)
+        mainAgentNotifier?.invoke(xml)
+    }
+
+    @Volatile
+    private var activeApi: ApiConfig? = null
+
+    @Volatile
+    private var activeModelId: String = ""
+
+    @Volatile
+    private var activeReasoningEffort: String? = null
+
+    @Volatile
+    private var activeIsMultimodal: Boolean = false
+
+    @Volatile
+    private var activeContextLimit: Int = 128_000
+
+    @Volatile
+    private var mainAgentNotifier: ((String) -> Unit)? = null
+
+    fun setModelContext(
+        api: ApiConfig?,
+        modelId: String?,
+        reasoningEffort: String?,
+        isMultimodal: Boolean = false,
+        contextLimit: Int = 128_000
+    ) {
+        activeApi = api
+        activeModelId = modelId.orEmpty()
+        activeReasoningEffort = reasoningEffort
+        activeIsMultimodal = isMultimodal
+        activeContextLimit = contextLimit.coerceAtLeast(4096)
+    }
+
+    fun setMainAgentNotifier(notifier: ((String) -> Unit)?) {
+        mainAgentNotifier = notifier
+    }
+
+    private val selectedAgentByTab = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun sessionsForTab(tabId: String?): List<BrowserAgentSession> {
+        val target = tabId?.trim().orEmpty()
+        if (target.isEmpty()) return sessions.toList()
+        return sessions.filter { it.tabId == target }.ifEmpty { sessions.toList() }
+    }
+
+    fun rotateAgentForTab(tabId: String?): BrowserAgentSession? {
+        val list = sessionsForTab(tabId)
+        if (list.isEmpty()) return null
+        val key = tabId?.trim().orEmpty().ifEmpty { "_default" }
+        val currentId = selectedAgentByTab[key] ?: list.last().agentId
+        val idx = list.indexOfFirst { it.agentId == currentId }
+        val next = list[(idx + 1) % list.size]
+        selectedAgentByTab[key] = next.agentId
+        return next
+    }
+
+    fun sessionForTab(tabId: String?): BrowserAgentSession? {
+        val target = tabId?.trim().orEmpty()
+        val key = target.ifEmpty { "_default" }
+        val selectedId = selectedAgentByTab[key]
+        if (selectedId != null) {
+            sessions.firstOrNull { it.agentId == selectedId }?.let { return it }
+        }
+        if (target.isEmpty()) return sessions.lastOrNull()
+        return sessions.lastOrNull { it.tabId == target } ?: sessions.lastOrNull()
+    }
+
+    fun recentSessions(maxAgeMs: Long = 5 * 60 * 1000L): List<BrowserAgentSession> {
+        val now = System.currentTimeMillis()
+        return sessions.filter { s ->
+            if (s.state == BrowserAgentState.FAILED) return@filter false
+            val active = s.state == BrowserAgentState.PLANNING ||
+                s.state == BrowserAgentState.EXECUTING ||
+                s.state == BrowserAgentState.WAITING_MESSAGE
+            val fin = s.finishedAtMs
+            active || fin == null || (now - fin) <= maxAgeMs
+        }.reversed()
+    }
+
+    fun allSessions(): List<BrowserAgentSession> = sessions.reversed()
+
+    override fun listAgentsJson(): JSONObject {
+        // Main agent is actively inspecting agent status/results; clear stale wakeup notifications
+        // so it doesn't trigger a duplicate turn after finishing.
+        pendingMainNotifications.clear()
+        val arr = JSONArray()
+        sessions.forEach { s ->
+            val doneCount = s.steps.count { it.done }
+            val lastAgentMsg = s.messages.lastOrNull { it.sender == s.agentId }?.text.orEmpty()
+            val recentMsgs = JSONArray().apply {
+                s.messages.takeLast(5).forEach { m ->
+                    put(JSONObject().put("sender", m.sender).put("text", m.text))
+                }
+            }
+            val elapsedMs = (s.finishedAtMs ?: System.currentTimeMillis()) - s.createdAtMs
+            arr.put(
+                JSONObject()
+                    .put("agent_id", s.agentId)
+                    .put("tab_id", s.tabId)
+                    .put("state", s.state.name)
+                    .put("current_goal", s.currentGoal)
+                    .put("progress", "$doneCount/${s.steps.size}")
+                    .put("rounds", s.roundCount)
+                    .put("tool_calls", s.toolCallCount)
+                    .put("elapsed_ms", elapsedMs)
+                    .put("desktop_mode", WebViewController.desktopMode)
+                    .put("last_message", lastAgentMsg)
+                    .put("messages", recentMsgs)
+            )
+        }
+        return JSONObject().put("agents", arr)
+    }
+
+    override fun assignAgent(tabId: String, task: String, name: String?): JSONObject {
+        val resolvedTab = tabId.trim().ifEmpty { WebViewController.activeTabId ?: "tab_1" }
+        val taskText = task.trim()
+        if (taskText.isEmpty()) return JSONObject().put("error", "Missing task description")
+        if (activeApi == null || activeModelId.isBlank()) {
+            return JSONObject().put("error", "No active model configured for Browser Agent")
+        }
+
+        val idx = agentCounter.incrementAndGet()
+        val id = "browser_agent_$idx"
+        val fallbackNames = listOf("Jerry", "Maya", "Nova", "Atlas", "Cleo", "Leo")
+        val initialName = name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackNames[(idx - 1) % fallbackNames.size]
+        val session = BrowserAgentSession(
+            agentId = id,
+            tabId = resolvedTab,
+            initialTaskText = taskText,
+            initialName = initialName
+        )
+        val parsed = TaskXmlParser.parseTaskSteps(
+            taskText.replace(Regex("</?task>", RegexOption.IGNORE_CASE), "")
+        )
+        if (parsed.isNotEmpty()) {
+            session.steps.addAll(parsed)
+            session.currentGoal = parsed.first().title
+        } else {
+            session.steps.add(TaskStep(id = "step_1", index = 1, title = taskText.take(100)))
+        }
+        session.state = BrowserAgentState.PLANNING
+        session.messages.add(AgentChatEntry(sender = "main", text = taskText))
+        inboxMap[id] = ConcurrentLinkedQueue()
+        sessions.add(session)
+
+        launchStateMachine(session, taskText)
+        if (name.isNullOrBlank()) {
+            generateAiAgentName(session, taskText)
+        }
+
+        return JSONObject()
+            .put("agent_id", id)
+            .put("name", session.displayName)
+            .put("tab_id", resolvedTab)
+            .put("state", session.state.name)
+            .put("steps", session.steps.size)
+            .put("note", "Browser agent started in background. You will be automatically notified via <browser-agent-message> when it finishes or needs input. For long tasks, end your turn with final_message (or set a timer via wait(id='$id', seconds=120)) instead of polling or nagging with send_message.")
+    }
+
+    private fun generateAiAgentName(session: BrowserAgentSession, taskText: String) {
+        val api = activeApi ?: return
+        val modelId = activeModelId
+        if (modelId.isBlank()) return
+        scope.launch {
+            val prompt = "Give a short, friendly 1-word human/codename (like Jerry, Maya, Atlas, Nova) for a browser agent doing this task. Reply with ONLY the single name, no punctuation:\n${taskText.take(200)}"
+            val aiName = runCatching {
+                client.sendMessage(
+                    api = api,
+                    modelId = modelId,
+                    history = listOf(com.shado.localai.data.ChatMessage(role = "user", content = prompt))
+                ).trim().split(Regex("\\s+")).firstOrNull()
+                    ?.replace(Regex("[^A-Za-z0-9_-]"), "")
+                    ?.take(16)
+            }.getOrNull()
+            if (!aiName.isNullOrBlank()) {
+                session.displayName = aiName
+            }
+        }
+    }
+
+    override fun sendMessage(agentId: String, sender: String, text: String): JSONObject {
+        val session = sessions.firstOrNull { it.agentId == agentId.trim() }
+            ?: sessions.lastOrNull()
+            ?: return JSONObject().put("error", "Browser agent not found: $agentId")
+
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return JSONObject().put("error", "Empty message")
+
+        val entry = AgentChatEntry(sender = sender, text = cleaned)
+        session.lastSender = sender
+        session.messages.add(entry)
+        inboxMap.getOrPut(session.agentId) { ConcurrentLinkedQueue() }.add(entry)
+
+        if (session.state == BrowserAgentState.PAUSED ||
+            session.state == BrowserAgentState.COMPLETED ||
+            session.state == BrowserAgentState.WAITING_MESSAGE
+        ) {
+            if (session.job?.isActive != true) {
+                session.state = BrowserAgentState.EXECUTING
+                launchStateMachine(session, "Follow-up message from $sender:\n$cleaned")
+            }
+        }
+        return JSONObject()
+            .put("delivered", true)
+            .put("agent_id", session.agentId)
+            .put("state", session.state.name)
+    }
+
+    override fun kill(agentId: String): JSONObject {
+        val session = sessions.firstOrNull { it.agentId == agentId.trim() }
+            ?: return JSONObject().put("error", "Browser agent not found: $agentId")
+        session.job?.cancel()
+        session.job = null
+        session.state = BrowserAgentState.FAILED
+        session.finishedAtMs = System.currentTimeMillis()
+        session.currentGoal = "Killed"
+        selectedAgentByTab.entries.removeAll { it.value == session.agentId }
+        return JSONObject()
+            .put("killed", true)
+            .put("agent_id", session.agentId)
+            .put("state", session.state.name)
+            .put("state", session.state.name)
+    }
+
+    fun interrupt(agentId: String): JSONObject {
+        val session = sessions.firstOrNull { it.agentId == agentId.trim() }
+            ?: return JSONObject().put("error", "Browser agent not found: $agentId")
+        session.job?.cancel()
+        session.job = null
+        session.state = BrowserAgentState.PAUSED
+        session.finishedAtMs = System.currentTimeMillis()
+        session.logs.add("Interrupted by user")
+        return JSONObject().put("agent_id", session.agentId).put("state", session.state.name)
+    }
+
+    private fun launchStateMachine(session: BrowserAgentSession, initialPrompt: String) {
+        val api = activeApi ?: return
+        val modelId = activeModelId
+        session.job?.cancel()
+        session.job = scope.launch {
+            try {
+                session.state = BrowserAgentState.EXECUTING
+                val systemPrompt = buildString {
+                    appendLine("You are the Browser Agent State Machine controlling WebView tab '${session.tabId}'.")
+                    appendLine("Operate strictly as a state machine: Task -> Goal -> Tool -> Mark.")
+                    appendLine("Tools: navigate, tabs, snapshot, read_text, query_elements, click, click_at, type, select, press_key, upload_file, drag_and_drop, batch_actions, scroll, wait, set_desktop_mode, run_workflow, screenshot, mark, send_message, final_message.")
+                    appendLine("- Use upload_file(ref, filename) for <input type='file'> (reads from browser_uploads/<filename> placed by the main agent).")
+                    appendLine("- Use read_text(offset, limit) for long pages, scroll(target='top'|'bottom'|'up'|'down'|y|ref|selector) to jump/scroll, query_elements(selector) to inspect inputs, and batch_actions([...]) to fill multiple fields in one turn.")
+                    appendLine("- Use run_workflow(script) to chain conditional actions (if/else if/loops) in one turn using helpers: exists(sel), text(sel), click(sel), type(sel, val), select(sel, val), scroll(dir, amt), scrollTo(selOrY), sleep(ms), waitFor(sel, ms), log(...).")
+                    appendLine("- eval_js supports async/await and Promise return values.")
+                    appendLine("- For long tasks or waiting on slow operations, use wait(seconds) or end with final_message when done so you can resume cleanly on follow-up.")
+                    appendLine("- Update your checklist with `mark` (done/undone/add/remove) as you complete each step.")
+                    appendLine("- Use `send_message(recipient='main', message=...)` whenever you need clarification, hit a blocker/CAPTCHA, or want to report a milestone.")
+                    appendLine("- Call `final_message` ONLY when the assigned task is complete or cannot proceed. Never stop with plain text alone while steps remain.")
+                    appendLine("Keep responses concise; never echo full DOMs.")
+                }
+
+                val history = session.apiHistory
+                if (history.isEmpty()) {
+                    history.add(ApiMessage(role = "system", content = systemPrompt))
+                    history.add(ApiMessage(role = "user", content = "Tab: ${session.tabId}\nTask:\n$initialPrompt"))
+                } else {
+                    history.add(ApiMessage(role = "user", content = initialPrompt))
+                }
+
+                val tools = browserAgentToolsArray()
+                var textOnlyNudges = 0
+                var lastFinalText = ""
+                for (round in 0 until 200) {
+                    if (!isActive || session.state == BrowserAgentState.PAUSED) break
+                    session.roundCount = round + 1
+                    Log.d("BrowserAgent", "[${session.agentId}] round=${round + 1} history=${history.size}")
+                    drainInbox(session, history)
+                    pruneOldSnapshots(history)
+                    compactBrowserHistoryIfNeeded(history, api, modelId)
+
+                    val thinkSb = StringBuilder()
+                    val textSb = StringBuilder()
+                    val entryId = System.nanoTime()
+                    val entryIdx = session.messages.size
+                    var thoughtStartMs = 0L
+                    session.messages.add(
+                        AgentChatEntry(
+                            id = entryId,
+                            sender = session.agentId,
+                            isStreaming = true
+                        )
+                    )
+
+                    val calls = client.streamWithTools(
+                        api = api,
+                        modelId = modelId,
+                        history = history,
+                        reasoningEffort = activeReasoningEffort,
+                        enableTools = true,
+                        includeWebSearch = false,
+                        customToolsOpenAi = tools
+                    ) { chunk, think ->
+                        if (!isActive || session.state == BrowserAgentState.PAUSED) {
+                            throw kotlinx.coroutines.CancellationException("Interrupted by user")
+                        }
+                        if (think.isNotEmpty()) {
+                            if (thoughtStartMs == 0L) thoughtStartMs = System.currentTimeMillis()
+                            thinkSb.append(think)
+                            session.reasoningText = thinkSb.toString().takeLast(2000)
+                        }
+                        if (chunk.isNotEmpty()) {
+                            textSb.append(chunk)
+                        }
+                        val sec = if (thoughtStartMs > 0L) {
+                            ((System.currentTimeMillis() - thoughtStartMs) / 1000L).toInt().coerceAtLeast(1)
+                        } else 0
+                        session.messages[entryIdx] = session.messages[entryIdx].copy(
+                            thinking = thinkSb.toString(),
+                            thoughtSeconds = sec,
+                            text = textSb.toString()
+                        )
+                    }
+
+                    val finalThoughtSec = if (thoughtStartMs > 0L) {
+                        ((System.currentTimeMillis() - thoughtStartMs) / 1000L).toInt().coerceAtLeast(1)
+                    } else 0
+                    session.messages[entryIdx] = session.messages[entryIdx].copy(
+                        thinking = thinkSb.toString(),
+                        thoughtSeconds = finalThoughtSec,
+                        text = textSb.toString(),
+                        isStreaming = false
+                    )
+                    if (textSb.isNotBlank()) {
+                        Log.d("BrowserAgent", "[${session.agentId}] output: ${textSb.toString().take(1200)}")
+                    }
+
+                    if (calls.isEmpty()) {
+                        val reply = textSb.toString().trim()
+                        if (reply.isNotEmpty()) {
+                            history.add(ApiMessage(role = "assistant", content = reply))
+                        } else if (thinkSb.isEmpty()) {
+                            session.messages.removeAt(entryIdx)
+                        }
+                        val hasPendingSteps = session.steps.any { !it.done }
+                        if (hasPendingSteps && textOnlyNudges < 2) {
+                            textOnlyNudges++
+                            history.add(
+                                ApiMessage(
+                                    role = "user",
+                                    content = "Continue executing the remaining steps with tools, or call final_message if done."
+                                )
+                            )
+                            delay(100)
+                            continue
+                        }
+                        if (reply.isNotEmpty() && session.lastSender.equals("main", ignoreCase = true)) {
+                            notifyMain(
+                                "<browser-agent-message agent=\"${session.agentId}\" tab=\"${session.tabId}\">$reply</browser-agent-message>"
+                            )
+                        }
+                        lastFinalText = reply
+                        session.state = BrowserAgentState.COMPLETED
+                        session.finishedAtMs = System.currentTimeMillis()
+                        break
+                    }
+                    textOnlyNudges = 0
+
+                    history.add(
+                        ApiMessage(
+                            role = "assistant",
+                            content = textSb.toString(),
+                            toolCalls = calls
+                        )
+                    )
+
+                    var finished = false
+                    var pendingScreenshotB64: String? = null
+                    val roundToolLogs = mutableListOf<com.shado.localai.data.ToolLogEntry>()
+                    for (call in calls) {
+                        if (!isActive || session.state == BrowserAgentState.PAUSED) break
+                        session.toolCallCount++
+                        val args = runCatching { JSONObject(call.argumentsJson) }.getOrDefault(JSONObject())
+                        session.logs.add("${call.name}(${call.argumentsJson.take(80)})")
+                        val toolEntry = com.shado.localai.data.ToolLogEntry(
+                            label = "Browser ${call.name}",
+                            detail = call.argumentsJson.take(80),
+                            thinkOffset = thinkSb.length,
+                            icon = "globe"
+                        )
+                        val logIdx = session.toolLogs.size
+                        session.toolLogs.add(toolEntry)
+                        roundToolLogs.add(toolEntry)
+                        val roundIdx = roundToolLogs.lastIndex
+                        session.messages[entryIdx] = session.messages[entryIdx].copy(
+                            toolLogs = roundToolLogs.toList()
+                        )
+
+                        Log.d("BrowserAgent", "[${session.agentId}] call ${call.name} args=${call.argumentsJson.take(600)}")
+                        val resultObj = executeBrowserTool(session, call.name, args)
+                        Log.d("BrowserAgent", "[${session.agentId}] result ${call.name} -> ${resultObj.toString().take(1200)}")
+                        if (call.name == "screenshot" && activeIsMultimodal) {
+                            val b64 = resultObj.optString("base64").trim()
+                            if (b64.isNotEmpty()) {
+                                pendingScreenshotB64 = b64
+                                resultObj.remove("base64")
+                            }
+                        } else {
+                            resultObj.remove("base64")
+                        }
+                        val outStr = resultObj.toString().take(400)
+                        session.toolLogs[logIdx] = session.toolLogs[logIdx].copy(output = outStr)
+                        roundToolLogs[roundIdx] = roundToolLogs[roundIdx].copy(output = outStr)
+                        session.messages[entryIdx] = session.messages[entryIdx].copy(
+                            toolLogs = roundToolLogs.toList()
+                        )
+
+                        history.add(
+                            ApiMessage(
+                                role = "tool",
+                                content = resultObj.toString(),
+                                toolCallId = call.callId,
+                                toolName = call.name
+                            )
+                        )
+                        if (call.name == "final_message") {
+                            lastFinalText = args.optString("message").trim()
+                            finished = true
+                        }
+                    }
+                    if (pendingScreenshotB64 != null) {
+                        history.add(
+                            ApiMessage(
+                                role = "user",
+                                content = "Attached screenshot of ${session.tabId}:",
+                                imagesBase64 = listOf(pendingScreenshotB64)
+                            )
+                        )
+                    }
+
+                    if (finished) {
+                        session.state = BrowserAgentState.COMPLETED
+                        session.finishedAtMs = System.currentTimeMillis()
+                        break
+                    }
+
+                    // Brief yield so UI & incoming messages can interleave cleanly
+                    delay(120)
+                }
+                if (session.state == BrowserAgentState.EXECUTING) {
+                    session.state = BrowserAgentState.COMPLETED
+                    session.finishedAtMs = System.currentTimeMillis()
+                }
+                summarizeCompletedTurn(session, history, lastFinalText)
+            } catch (t: kotlinx.coroutines.CancellationException) {
+                session.state = BrowserAgentState.PAUSED
+                session.finishedAtMs = System.currentTimeMillis()
+            } catch (t: Throwable) {
+                session.state = BrowserAgentState.FAILED
+                session.finishedAtMs = System.currentTimeMillis()
+                session.logs.add("Error: ${t.message}")
+                notifyMain(
+                    "<browser-agent-message agent=\"${session.agentId}\" tab=\"${session.tabId}\" status=\"failed\">${t.message}</browser-agent-message>"
+                )
+            }
+        }
+    }
+
+    private fun drainInbox(session: BrowserAgentSession, history: MutableList<ApiMessage>) {
+        val queue = inboxMap[session.agentId] ?: return
+        val incoming = mutableListOf<AgentChatEntry>()
+        while (true) {
+            val next = queue.poll() ?: break
+            incoming.add(next)
+        }
+        if (incoming.isNotEmpty()) {
+            val combined = incoming.joinToString("\n") { "[${it.sender}]: ${it.text}" }
+            history.add(ApiMessage(role = "user", content = "<incoming-messages>\n$combined\n</incoming-messages>"))
+        }
+    }
+
+    private fun pruneOldSnapshots(history: MutableList<ApiMessage>) {
+        var snapshotSeen = 0
+        for (i in history.lastIndex downTo 0) {
+            val msg = history[i]
+            if (msg.role == "tool" && (msg.toolName == "snapshot" || msg.toolName == "screenshot")) {
+                snapshotSeen++
+                if (snapshotSeen > 2 && msg.content.length > 300) {
+                    history[i] = msg.copy(content = "[previous ${msg.toolName} pruned to save context]")
+                }
+            } else if (msg.imagesBase64.isNotEmpty() && i < history.lastIndex - 2) {
+                history[i] = msg.copy(imagesBase64 = emptyList(), content = "[previous screenshot pruned]")
+            }
+        }
+    }
+
+    private suspend fun compactBrowserHistoryIfNeeded(
+        history: MutableList<ApiMessage>,
+        api: ApiConfig,
+        modelId: String
+    ) {
+        if (history.size <= 8) return
+        val estimatedTokens = history.sumOf {
+            (it.content.length / 4) + (it.imagesBase64.size * 1000) + 16
+        }
+        val threshold = (activeContextLimit * 0.75).toInt().coerceAtLeast(4096)
+        if (estimatedTokens < threshold) return
+
+        val sys = history.firstOrNull { it.role == "system" }
+        val body = if (sys != null) history.drop(1) else history.toList()
+        if (body.size <= 6) return
+
+        var splitIdx = (body.size - 6).coerceAtLeast(1)
+        while (splitIdx < body.size && body[splitIdx].role == "tool") {
+            splitIdx++
+        }
+        if (splitIdx >= body.size - 1) return
+
+        val toCompact = body.subList(0, splitIdx)
+        val kept = body.subList(splitIdx, body.size).toList()
+        val summaryPrompt = buildString {
+            appendLine("Summarize these earlier browser steps concisely, preserving URLs, form state, and findings:")
+            toCompact.forEach { appendLine("${it.role}(${it.toolName ?: ""}): ${it.content.take(600)}") }
+        }
+        val summary = runCatching {
+            client.sendMessage(
+                api = api,
+                modelId = modelId,
+                history = listOf(com.shado.localai.data.ChatMessage(role = "user", content = summaryPrompt))
+            )
+        }.getOrElse {
+            toCompact.joinToString("\n") { "${it.role}: ${it.content.take(150)}" }
+        }
+
+        history.clear()
+        if (sys != null) history.add(sys)
+        history.add(ApiMessage(role = "user", content = "[Compacted earlier browser steps]:\n$summary"))
+        history.addAll(kept)
+    }
+
+    private fun summarizeCompletedTurn(
+        session: BrowserAgentSession,
+        history: MutableList<ApiMessage>,
+        finalOutcome: String
+    ) {
+        if (history.size <= 3) return
+        val sys = history.firstOrNull { it.role == "system" }
+        val stepSummary = session.steps.joinToString("\n") { s ->
+            "${if (s.done) "[x]" else "[ ]"} ${s.index}. ${s.title}"
+        }
+        val recentTools = session.logs.takeLast(8).joinToString("; ")
+        val tabUrl = WebViewController.tabs()
+            .optJSONArray("tabs")
+            ?.let { arr ->
+                (0 until arr.length())
+                    .map { arr.getJSONObject(it) }
+                    .firstOrNull { it.optString("tab_id") == session.tabId }
+                    ?.optString("url")
+            }.orEmpty()
+        val summaryText = buildString {
+            appendLine("[Completed task summary]")
+            if (tabUrl.isNotBlank()) appendLine("Tab ${session.tabId} URL: $tabUrl")
+            if (stepSummary.isNotBlank()) appendLine("Steps:\n$stepSummary")
+            if (recentTools.isNotBlank()) appendLine("Tools used: $recentTools")
+            if (finalOutcome.isNotBlank()) appendLine("Outcome: ${finalOutcome.take(800)}")
+        }.trim()
+        history.clear()
+        if (sys != null) history.add(sys)
+        history.add(ApiMessage(role = "assistant", content = summaryText))
+    }
+
+    private fun executeBrowserTool(session: BrowserAgentSession, name: String, args: JSONObject): JSONObject {
+        return when (name) {
+            "navigate" -> {
+                val url = args.optString("url").trim()
+                when (url.lowercase()) {
+                    "back" -> WebViewController.goBack(tabId = session.tabId)
+                    "forward" -> WebViewController.goForward(tabId = session.tabId)
+                    "reload" -> WebViewController.reload(tabId = session.tabId)
+                    else -> {
+                        session.currentGoal = "Navigating to $url"
+                        WebViewController.navigate(url, tabId = session.tabId)
+                    }
+                }
+            }
+            "back" -> WebViewController.goBack(tabId = session.tabId)
+            "forward" -> WebViewController.goForward(tabId = session.tabId)
+            "reload" -> WebViewController.reload(tabId = session.tabId)
+            "tabs" -> when (args.optString("action", "list").lowercase()) {
+                "open" -> WebViewController.openTab(args.optString("url"))
+                "switch" -> WebViewController.switchTab(args.optString("tab_id"))
+                else -> WebViewController.tabs()
+            }
+            "open_tab" -> WebViewController.openTab(args.optString("url"))
+            "switch_tab" -> WebViewController.switchTab(args.optString("tab_id"))
+            "snapshot" -> {
+                session.currentGoal = "Inspecting page DOM"
+                WebViewController.snapshot(
+                    tabId = session.tabId,
+                    offset = args.optInt("offset", 0),
+                    limit = args.optInt("limit", 60),
+                    onlyVisible = args.optBoolean("only_visible", true)
+                )
+            }
+            "batch_actions" -> {
+                val arr = args.optJSONArray("actions") ?: JSONArray()
+                session.currentGoal = "Running ${arr.length()} batched actions"
+                WebViewController.batchActions(arr, tabId = session.tabId)
+            }
+            "read_text" -> WebViewController.readText(
+                offset = args.optInt("offset", 0),
+                limit = args.optInt("limit", 6000),
+                tabId = session.tabId
+            )
+            "scroll_to" -> WebViewController.scrollTo(
+                target = args.optString("target"),
+                tabId = session.tabId
+            )
+            "query_elements" -> WebViewController.queryElements(
+                selector = args.optString("selector"),
+                limit = args.optInt("limit", 50),
+                tabId = session.tabId
+            )
+            "click" -> {
+                val ref = args.optString("ref")
+                session.currentGoal = "Clicking $ref"
+                WebViewController.click(ref, tabId = session.tabId)
+            }
+            "click_at" -> WebViewController.clickAt(
+                x = args.optDouble("x", 0.0).toFloat(),
+                y = args.optDouble("y", 0.0).toFloat(),
+                tabId = session.tabId
+            )
+            "type" -> {
+                val ref = args.optString("ref")
+                session.currentGoal = "Typing into $ref"
+                WebViewController.type(ref, args.optString("text"), tabId = session.tabId)
+            }
+            "select" -> WebViewController.selectOption(
+                ref = args.optString("ref"),
+                value = args.optString("value"),
+                tabId = session.tabId
+            )
+            "upload_file" -> WebViewController.uploadFile(
+                ref = args.optString("ref"),
+                filename = args.optString("filename"),
+                tabId = session.tabId
+            )
+            "drag_and_drop" -> WebViewController.dragAndDrop(
+                fromRef = args.optString("from_ref"),
+                toRef = args.optString("to_ref"),
+                tabId = session.tabId
+            )
+            "press_key" -> WebViewController.pressKey(
+                key = args.optString("key", "Enter"),
+                ref = args.optString("ref").ifBlank { null },
+                tabId = session.tabId
+            )
+            "wait_for" -> WebViewController.waitFor(
+                selector = args.optString("selector").ifBlank { null },
+                text = args.optString("text").ifBlank { null },
+                timeoutMs = args.optInt("timeout_ms", 5000),
+                tabId = session.tabId
+            )
+            "wait" -> {
+                val sel = args.optString("selector").ifBlank { null }
+                val txt = args.optString("text").ifBlank { null }
+                if (sel != null || txt != null) {
+                    WebViewController.waitFor(
+                        selector = sel,
+                        text = txt,
+                        timeoutMs = args.optInt("timeout_ms", 5000),
+                        tabId = session.tabId
+                    )
+                } else {
+                    val sec = args.optInt("seconds", 5).coerceIn(1, 120)
+                    try {
+                        Thread.sleep(sec * 1000L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                    JSONObject().put("waited_seconds", sec)
+                }
+            }
+            "scroll" -> {
+                val target = args.optString("target").ifBlank { args.optString("direction", "down") }
+                if (target.equals("up", true) || target.equals("down", true)) {
+                    WebViewController.scroll(target.lowercase(), args.optInt("amount", 500), tabId = session.tabId)
+                } else {
+                    WebViewController.scrollTo(target = target, tabId = session.tabId)
+                }
+            }
+            "set_desktop_mode" -> WebViewController.setDesktopMode(
+                enabled = args.optBoolean("enabled", true),
+                tabId = session.tabId
+            )
+            "eval_js" -> WebViewController.evalJs(args.optString("script"), tabId = session.tabId)
+            "run_workflow" -> executeRunWorkflow(args.optString("script"), tabId = session.tabId)
+            "screenshot" -> {
+                val shot = WebViewController.screenshot(tabId = session.tabId)
+                JSONObject()
+                    .put("tab_id", shot.optString("tab_id"))
+                    .put("width", shot.optInt("width"))
+                    .put("height", shot.optInt("height"))
+                    .put("captured", shot.has("base64"))
+                    .apply {
+                        if (activeIsMultimodal && shot.has("base64")) {
+                            put("base64", shot.optString("base64"))
+                        }
+                    }
+            }
+            "mark" -> applyMark(session, args)
+            "send_message" -> {
+                val msg = args.optString("message").trim()
+                val recipient = args.optString("recipient", "main").trim()
+                if (msg.isNotEmpty()) {
+                    session.messages.add(AgentChatEntry(sender = session.agentId, text = "→ $recipient: $msg"))
+                    if (recipient.equals("main", ignoreCase = true)) {
+                        notifyMain(
+                            "<browser-agent-message agent=\"${session.agentId}\" tab=\"${session.tabId}\">$msg</browser-agent-message>"
+                        )
+                    }
+                }
+                JSONObject().put("sent", true).put("recipient", recipient)
+            }
+            "final_message" -> {
+                val msg = args.optString("message").trim()
+                session.currentGoal = "Completed"
+                session.state = BrowserAgentState.COMPLETED
+                if (msg.isNotEmpty()) {
+                    session.messages.add(AgentChatEntry(sender = session.agentId, text = msg))
+                    if (session.lastSender.equals("main", ignoreCase = true)) {
+                        notifyMain(
+                            "<browser-agent-message agent=\"${session.agentId}\" tab=\"${session.tabId}\" status=\"completed\">$msg</browser-agent-message>"
+                        )
+                    }
+                }
+                JSONObject().put("final", true)
+            }
+            else -> JSONObject().put("error", "Unknown browser agent tool: $name")
+        }
+    }
+
+    private fun applyMark(session: BrowserAgentSession, args: JSONObject): JSONObject {
+        val action = args.optString("action").lowercase().trim()
+        val stepId = args.optString("step_id").trim()
+        val text = args.optString("text").trim()
+
+        when (action) {
+            "done", "undone" -> {
+                val isDone = action == "done"
+                val idx = session.steps.indexOfFirst { it.id == stepId || it.index.toString() == stepId }
+                if (idx >= 0) {
+                    val updated = session.steps[idx].copy(done = isDone)
+                    session.steps[idx] = updated
+                    val nextPending = session.steps.firstOrNull { !it.done }
+                    if (nextPending != null) session.currentGoal = nextPending.title
+                    return JSONObject().put("marked", action).put("step_id", updated.id)
+                }
+                // Check subtasks
+                for (i in session.steps.indices) {
+                    val step = session.steps[i]
+                    val subIdx = step.subtasks.indexOfFirst { it.id == stepId }
+                    if (subIdx >= 0) {
+                        val newSubs = step.subtasks.toMutableList()
+                        newSubs[subIdx] = newSubs[subIdx].copy(done = isDone)
+                        session.steps[i] = step.copy(subtasks = newSubs)
+                        return JSONObject().put("marked", action).put("step_id", stepId)
+                    }
+                }
+                return JSONObject().put("error", "Step not found: $stepId")
+            }
+            "add" -> {
+                if (text.isEmpty()) return JSONObject().put("error", "Missing text")
+                val nextIdx = (session.steps.maxOfOrNull { it.index } ?: 0) + 1
+                val newStep = TaskStep(id = "step_$nextIdx", index = nextIdx, title = text, done = false)
+                session.steps.add(newStep)
+                return JSONObject().put("added", newStep.id)
+            }
+            "remove" -> {
+                val removed = session.steps.removeAll { it.id == stepId || it.index.toString() == stepId }
+                return JSONObject().put("removed", removed).put("step_id", stepId)
+            }
+            else -> return JSONObject().put("error", "Unknown mark action: $action (use done|undone|add|remove)")
+        }
+    }
+
+    private fun prop(type: String, desc: String) = JSONObject().put("type", type).put("description", desc)
+    private fun obj(vararg pairs: Pair<String, JSONObject>) = JSONObject().apply {
+        pairs.forEach { (k, v) -> put(k, v) }
+    }
+
+    private fun toolDef(name: String, desc: String, props: JSONObject, req: List<String>) = JSONObject().apply {
+        put("type", "function")
+        put("function", JSONObject().apply {
+            put("name", name)
+            put("description", desc)
+            put("parameters", JSONObject().apply {
+                put("type", "object")
+                put("properties", props)
+                if (req.isNotEmpty()) put("required", JSONArray(req))
+            })
+        })
+    }
+
+    private fun executeRunWorkflow(script: String, tabId: String): JSONObject {
+        val trimmedScript = script.trim()
+        val exprOnly = !trimmedScript.contains("return ") &&
+            !trimmedScript.contains("return;") &&
+            !trimmedScript.contains(";") &&
+            !trimmedScript.contains("\n") &&
+            !trimmedScript.contains("await ")
+        val innerBody = if (exprOnly) "return ($trimmedScript);" else trimmedScript
+        val wrapped = """
+            const __wfLogs = [];
+            const log = (...a) => __wfLogs.push(a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' '));
+            const exists = (sel) => !!document.querySelector(sel);
+            const text = (sel) => {
+              const el = sel ? document.querySelector(sel) : document.body;
+              return el ? (el.innerText || el.textContent || '').trim() : '';
+            };
+            const click = (sel) => {
+              const el = document.querySelector(sel);
+              if (!el) return false;
+              el.scrollIntoView({ block: 'center', behavior: 'instant' });
+              el.click();
+              return true;
+            };
+            const type = (sel, val) => {
+              const el = document.querySelector(sel);
+              if (!el) return false;
+              el.scrollIntoView({ block: 'center', behavior: 'instant' });
+              el.focus();
+              const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              if (setter) setter.call(el, val); else el.value = val;
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return true;
+            };
+            const select = (sel, val) => {
+              const el = document.querySelector(sel);
+              if (!el || el.tagName !== 'SELECT') return false;
+              const opt = Array.from(el.options).find(o => o.value === val || o.text.trim() === val);
+              if (!opt) return false;
+              el.value = opt.value;
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return true;
+            };
+            const scroll = (dir = 'down', amt = 500) => window.scrollBy(0, dir === 'up' ? -amt : amt);
+            const scrollTo = (target) => {
+              if (typeof target === 'number') window.scrollTo(0, target);
+              else document.querySelector(target)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+            };
+            const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+            const waitFor = async (sel, timeoutMs = 5000) => {
+              const start = Date.now();
+              while (Date.now() - start < timeoutMs) {
+                if (document.querySelector(sel)) return true;
+                await sleep(100);
+              }
+              return false;
+            };
+            try {
+              const __res = await (async () => {
+                $innerBody
+              })();
+              return { ok: true, result: __res === undefined ? null : __res, logs: __wfLogs };
+            } catch (e) {
+              return { ok: false, error: String(e), logs: __wfLogs };
+            }
+        """.trimIndent()
+        return WebViewController.evalJs(wrapped, tabId = tabId)
+    }
+
+    private fun browserAgentToolsArray(): JSONArray = JSONArray().apply {
+        put(toolDef("navigate", "Load a URL or navigate history ('back', 'forward', 'reload')", obj("url" to prop("string", "URL or 'back'|'forward'|'reload'")), listOf("url")))
+        put(toolDef("tabs", "List, open, or switch browser tabs", obj(
+            "action" to prop("string", "list|open|switch (default list)"),
+            "url" to prop("string", "URL when action=open"),
+            "tab_id" to prop("string", "Tab id when action=switch")
+        ), emptyList()))
+        put(toolDef("snapshot", "Get visible page text and interactive element refs (scroll or pass offset/only_visible=false for more)", obj(
+            "offset" to prop("integer", "Start index in matched elements (default 0)"),
+            "limit" to prop("integer", "Max elements to return (default 60)"),
+            "only_visible" to prop("boolean", "Return elements near current viewport (default true)")
+        ), emptyList()))
+        put(toolDef("batch_actions", "Execute multiple click/type/select/press_key/scroll actions in one call", obj(
+            "actions" to JSONObject().apply {
+                put("type", "array")
+                put("items", JSONObject().put("type", "object"))
+                put("description", "Array of {action:'click'|'type'|'select'|'press_key'|'scroll', ref, text, value, key, direction, amount}")
+            }
+        ), listOf("actions")))
+        put(toolDef("read_text", "Read paginated full-page text without scrolling", obj(
+            "offset" to prop("integer", "Character offset (default 0)"),
+            "limit" to prop("integer", "Max characters (default 6000)")
+        ), emptyList()))
+        put(toolDef("scroll_to", "Scroll directly to 'top', 'bottom', pixel Y, ref, or CSS selector", obj(
+            "target" to prop("string", "'top', 'bottom', Y integer, ref (e.g. 'r120'), or CSS selector")
+        ), listOf("target")))
+        put(toolDef("query_elements", "Query DOM elements by CSS selector and inspect their refs, values, and checked state", obj(
+            "selector" to prop("string", "CSS selector (e.g. 'input[type=text], select')"),
+            "limit" to prop("integer", "Max elements (default 50)")
+        ), listOf("selector")))
+        put(toolDef("click", "Click element by ref (e.g. r0) or CSS selector", obj("ref" to prop("string", "Element ref or CSS selector")), listOf("ref")))
+        put(toolDef("click_at", "Tap screen coordinates (x, y) on the WebView", obj("x" to prop("number", "X coordinate"), "y" to prop("number", "Y coordinate")), listOf("x", "y")))
+        put(toolDef("type", "Type text into an element", obj("ref" to prop("string", "Element ref"), "text" to prop("string", "Text to enter")), listOf("ref", "text")))
+        put(toolDef("select", "Select an option in a <select> dropdown by value or visible text", obj("ref" to prop("string", "Select ref or CSS selector"), "value" to prop("string", "Option value or label")), listOf("ref", "value")))
+        put(toolDef("upload_file", "Upload a file from browser_uploads/<filename> into an <input type='file'>", obj("ref" to prop("string", "File input ref or CSS selector"), "filename" to prop("string", "Filename in browser_uploads/")), listOf("ref", "filename")))
+        put(toolDef("drag_and_drop", "Drag an element and drop it onto another element", obj("from_ref" to prop("string", "Source element ref or CSS selector"), "to_ref" to prop("string", "Target element ref or CSS selector")), listOf("from_ref", "to_ref")))
+        put(toolDef("press_key", "Press a keyboard key (Enter, Tab, Escape, etc.)", obj("key" to prop("string", "Key name"), "ref" to prop("string", "Optional target element ref")), listOf("key")))
+        put(toolDef("wait", "Wait for a CSS selector/text to appear, or sleep N seconds", obj(
+            "seconds" to prop("integer", "Seconds to sleep (1-120) if no selector/text"),
+            "selector" to prop("string", "CSS selector to wait for"),
+            "text" to prop("string", "Visible text to wait for"),
+            "timeout_ms" to prop("integer", "Max wait ms (default 5000)")
+        ), emptyList()))
+        put(toolDef("scroll", "Scroll page by direction ('up'|'down') or jump to 'top'|'bottom'|y|ref|selector", obj(
+            "target" to prop("string", "up|down|top|bottom|y|ref|selector"),
+            "amount" to prop("integer", "Pixels for up/down (default 500)")
+        ), listOf("target")))
+        put(toolDef("set_desktop_mode", "Toggle desktop user-agent and viewport for the tab", obj("enabled" to prop("boolean", "true for desktop site, false for mobile")), listOf("enabled")))
+        put(toolDef(
+            "run_workflow",
+            "Run an async JS workflow with if/else branching and built-in helpers: exists(sel), text(sel), click(sel), type(sel, val), select(sel, val), scroll(dir, amt), scrollTo(selOrY), sleep(ms), waitFor(sel, ms), log(...)",
+            obj("script" to prop("string", "Async JS body (may use return, await, if/else)")),
+            listOf("script")
+        ))
+        put(toolDef("screenshot", "Capture screenshot of current tab", obj(), emptyList()))
+        put(toolDef("mark", "Update task step checklist", obj(
+            "action" to prop("string", "done|undone|add|remove"),
+            "step_id" to prop("string", "Step id (e.g. step_1) or number"),
+            "text" to prop("string", "Step text for add")
+        ), listOf("action")))
+        put(toolDef("send_message", "Send message to main agent or user", obj(
+            "recipient" to prop("string", "main|user"),
+            "message" to prop("string", "Message content")
+        ), listOf("recipient", "message")))
+        put(toolDef("final_message", "Finish task and send final summary", obj(
+            "message" to prop("string", "Final summary")
+        ), listOf("message")))
+    }
+}

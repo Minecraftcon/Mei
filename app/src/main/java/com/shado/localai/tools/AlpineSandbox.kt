@@ -8,7 +8,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-object AlpineSandbox {
+object AlpineSandbox : SandboxRuntime {
     @Volatile
     var separateIncognitoSandbox: Boolean = true
     private fun alpineArch(): String = when (Build.SUPPORTED_ABIS.firstOrNull()) {

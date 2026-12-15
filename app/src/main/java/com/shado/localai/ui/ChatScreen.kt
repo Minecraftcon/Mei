@@ -156,6 +156,7 @@ import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Square
 import com.composables.icons.lucide.MessageCircleDashed
+import com.composables.icons.lucide.MessageCirclePlus
 import com.composables.icons.lucide.Terminal
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Volume2
@@ -439,6 +440,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     val rightDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    var openBrowserTrigger by remember { mutableIntStateOf(0) }
     var showTerminal by remember { mutableStateOf(false) }
     var showModelMenu by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
@@ -666,6 +668,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             useAlpineSandbox = AlpineSandbox.isInstalled(context),
                             conversationId = viewModel.activeConversationId ?: 0L,
                             mountAndroidDirs = viewModel.mountAndroidDirs,
+                            openBrowserTrigger = openBrowserTrigger,
                             onClose = { scope.launch { rightDrawerState.close() } }
                         )
                     }
@@ -718,7 +721,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
-                                    Lucide.Plus,
+                                    Lucide.MessageCirclePlus,
                                     contentDescription = "New chat",
                                     tint = Color(0xFFA8C7FA),
                                     modifier = Modifier.size(18.dp)
@@ -1304,6 +1307,19 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         }
                     },
                     actions = {
+                        if (com.shado.localai.tools.WebViewController.hasActiveSession) {
+                            IconButton(onClick = {
+                                openBrowserTrigger++
+                                scope.launch { rightDrawerState.open() }
+                            }) {
+                                Icon(
+                                    Lucide.Globe,
+                                    contentDescription = "Open Browser Session",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         if (viewModel.messages.isEmpty() || viewModel.isIncognito) {
                             IconButton(
                                 onClick = {
@@ -1324,7 +1340,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         if (viewModel.uiStyle == UiStyle.GEMINI && viewModel.messages.isNotEmpty()) {
                             IconButton(onClick = { viewModel.newChat() }) {
                                 Icon(
-                                    Lucide.MessageCircleDashed,
+                                    Lucide.MessageCirclePlus,
                                     contentDescription = "New chat",
                                     tint = Color(0xFFE3E3E3),
                                     modifier = Modifier.size(19.dp)
@@ -3176,7 +3192,7 @@ private fun buildReasoningExport(message: ChatMessage, includeTools: Boolean): S
 
 }
 @Composable
-private fun ReasoningBuffer(
+internal fun ReasoningBuffer(
     thinking: String,
     toolLogs: List<ToolLogEntry>,
     autoScroll: Boolean,
@@ -3663,26 +3679,27 @@ private fun ProotTerminalScreen(
     // Termux TerminalSessionClient: session callbacks arrive on the main thread.
     val sessionClient = remember {
         object : TerminalSessionClient {
-            override fun onTextChanged(session: TerminalSession?) {
+            override fun onTextChanged(session: TerminalSession) {
                 terminalViewRef.value?.onScreenUpdated()
             }
 
-            override fun onTitleChanged(session: TerminalSession?) = Unit
+            override fun onTitleChanged(session: TerminalSession) = Unit
 
-            override fun onSessionFinished(session: TerminalSession?) {
+            override fun onSessionFinished(session: TerminalSession) {
                 sessionFinished = true
             }
 
-            override fun onCopyTextToClipboard(session: TerminalSession?, text: String?) {
+            override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
                 if (text.isNullOrEmpty()) return
                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                 cm?.setPrimaryClip(android.content.ClipData.newPlainText("terminal", text))
             }
 
             override fun onPasteTextFromClipboard(session: TerminalSession?) = Unit
-            override fun onBell(session: TerminalSession?) = Unit
-            override fun onColorsChanged(session: TerminalSession?) = Unit
+            override fun onBell(session: TerminalSession) = Unit
+            override fun onColorsChanged(session: TerminalSession) = Unit
             override fun onTerminalCursorStateChange(state: Boolean) = Unit
+            override fun setTerminalShellPid(session: TerminalSession, pid: Int) = Unit
             override fun getTerminalCursorStyle(): Int? = null
             override fun logError(tag: String?, message: String?) { Log.e(tag ?: "Terminal", message ?: "") }
             override fun logWarn(tag: String?, message: String?) { Log.w(tag ?: "Terminal", message ?: "") }
