@@ -1,5 +1,25 @@
 package com.shado.localai.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.Dp
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -78,11 +98,27 @@ fun BrowserAgentPanel(
         session?.state == BrowserAgentState.PLANNING
 
     Surface(
-        color = Color(0xFF0A0B0E),
+        color = Color.Transparent,
         modifier = modifier
             .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
             .then(if (isExpanded) Modifier.height(340.dp) else Modifier)
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            AnimatedVisibility(visible = isRunning) {
+                LinearProgressIndicator(
+                    color = Color(0xFF4C8DF6),
+                    trackColor = Color(0xFF1A1D24),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                )
+            }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -117,12 +153,24 @@ fun BrowserAgentPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = session?.displayName ?: "No Agent",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE3E3E3)
-                    )
+                    if (session == null) {
+                        if (!isExpanded) {
+                            GeminiStarIcon(size = 18.dp)
+                            Text(
+                                text = "No agent assigned",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFE3E3E3)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = session.displayName,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE3E3E3)
+                        )
+                    }
                     if (session != null && agentCount > 1) {
                         Text(
                             text = "↻ $agentCount",
@@ -134,27 +182,16 @@ fun BrowserAgentPanel(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                    if (session == null) {
-                        Text(
-                            text = "+ Assign",
-                            fontSize = 11.sp,
-                            color = Color(0xFF9FB4FF),
-                            modifier = Modifier
-                                .background(Color(0xFF1A1E2A), RoundedCornerShape(6.dp))
-                                .clickable {
-                                    val task = msgInput.trim().ifEmpty { "Inspect this page and await instructions." }
-                                    msgInput = ""
-                                    onCreateAgent(task)
-                                }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
                     if (session != null) {
                         val sec = ((session.finishedAtMs ?: System.currentTimeMillis()) - session.createdAtMs) / 1000.0
+                        val goalHint = if (isRunning && !isExpanded && session.currentGoal.isNotBlank()) {
+                            " · ${session.currentGoal.take(24)}"
+                        } else ""
                         Text(
-                            text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}",
+                            text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}$goalHint",
                             fontSize = 11.sp,
-                            color = Color(0xFF7A7E85)
+                            color = if (isRunning) Color(0xFFA8C7FA) else Color(0xFF7A7E85),
+                            maxLines = 1
                         )
                     }
                     Spacer(Modifier.weight(1f))
@@ -176,11 +213,17 @@ fun BrowserAgentPanel(
                             }
                         }
                     }
+                    val chevronRot by animateFloatAsState(
+                        targetValue = if (isExpanded) 180f else 0f,
+                        label = "agentPanelChevron"
+                    )
                     Icon(
-                        imageVector = if (isExpanded) Lucide.ChevronDown else Lucide.ChevronUp,
+                        imageVector = Lucide.ChevronUp,
                         contentDescription = if (isExpanded) "Collapse" else "Expand",
                         tint = Color(0xFF9AA0A6),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = chevronRot }
                     )
                 }
             }
@@ -189,7 +232,7 @@ fun BrowserAgentPanel(
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
 
-                val feedScroll = rememberScrollState()
+                val listState = androidx.compose.foundation.lazy.rememberLazyListState()
                 val lastEntry = session?.messages?.lastOrNull()
                 LaunchedEffect(
                     session?.messages?.size,
@@ -197,26 +240,89 @@ fun BrowserAgentPanel(
                     lastEntry?.toolLogs?.size,
                     lastEntry?.thinking?.length
                 ) {
-                    if (isRunning || (feedScroll.maxValue - feedScroll.value) < 220) {
-                        feedScroll.animateScrollTo(feedScroll.maxValue)
+                    val count = session?.messages?.size ?: 0
+                    if (count > 0 && (isRunning || (listState.firstVisibleItemIndex >= count - 3))) {
+                        listState.animateScrollToItem(count - 1)
                     }
                 }
 
-                Column(
+                if (session == null) {
+                    var starCentered by remember { mutableStateOf(false) }
+                    LaunchedEffect(isExpanded) {
+                        starCentered = isExpanded
+                    }
+                    val starOffsetX by animateDpAsState(
+                        targetValue = if (starCentered) 0.dp else (-120).dp,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "starOffsetX"
+                    )
+                    val starOffsetY by animateDpAsState(
+                        targetValue = if (starCentered) 0.dp else (-90).dp,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "starOffsetY"
+                    )
+                    val starScale by animateFloatAsState(
+                        targetValue = if (starCentered) 1f else 0.45f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "starScale"
+                    )
+                    val assignAlpha by animateFloatAsState(
+                        targetValue = if (starCentered) 1f else 0f,
+                        animationSpec = tween(durationMillis = 280, delayMillis = 240),
+                        label = "assignLabelAlpha"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.clickable {
+                                val task = msgInput.trim().ifEmpty { "Inspect this page and await instructions." }
+                                msgInput = ""
+                                onCreateAgent(task)
+                            }
+                        ) {
+                            GeminiStarIcon(
+                                size = 44.dp,
+                                modifier = Modifier
+                                    .offset(x = starOffsetX, y = starOffsetY)
+                                    .graphicsLayer {
+                                        scaleX = starScale
+                                        scaleY = starScale
+                                    }
+                            )
+                            Text(
+                                text = "Assign agent",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFA8C7FA),
+                                modifier = Modifier.alpha(assignAlpha)
+                            )
+                        }
+                    }
+                } else {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .weight(1f)
-                        .verticalScroll(feedScroll)
                         .padding(vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (session == null) {
-                        Text(
-                            text = "Assign a Browser Agent to this tab to start.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF7A7E85)
-                        )
-                    } else {
-                        session.messages.forEach { entry ->
+                    items(session.messages.size) { idx ->
+                        val entry = session.messages[idx]
                             val fromSubagent = entry.sender == session.agentId
                             if (!fromSubagent) {
                                 Row(
@@ -429,6 +535,7 @@ fun BrowserAgentPanel(
                 }
             }
         }
+        }
     }
 }
 
@@ -446,5 +553,59 @@ private fun formatCompactToolDetail(toolName: String, rawArgs: String): String {
         "eval_js", "run_workflow" -> obj.optString("script").lineSequence().firstOrNull()?.take(36).orEmpty()
         "wait" -> "${obj.optInt("seconds")}s"
         else -> rawArgs.take(40)
+    }
+}
+
+@Composable
+private fun GeminiStarIcon(
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val pulse by rememberInfiniteTransition(label = "geminiStarGlow").animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "geminiStarPulse"
+    )
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF7CACF8).copy(alpha = 0.42f * pulse),
+                    Color(0xFF4C8DF6).copy(alpha = 0.16f * pulse),
+                    Color.Transparent
+                ),
+                center = androidx.compose.ui.geometry.Offset(cx, cy),
+                radius = w * 0.7f
+            ),
+            radius = w * 0.7f,
+            center = androidx.compose.ui.geometry.Offset(cx, cy)
+        )
+        val r = w * 0.44f
+        val path = Path().apply {
+            moveTo(cx, cy - r)
+            quadraticTo(cx, cy, cx + r, cy)
+            quadraticTo(cx, cy, cx, cy + r)
+            quadraticTo(cx, cy, cx - r, cy)
+            quadraticTo(cx, cy, cx, cy - r)
+            close()
+        }
+        drawPath(
+            path = path,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFD3E3FD),
+                    Color(0xFF8AB4F8),
+                    Color(0xFF4C8DF6)
+                )
+            )
+        )
     }
 }

@@ -1218,6 +1218,16 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 )
             }
         }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF121316),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF23262E)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1274,6 +1284,12 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             }
         }
         HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
+        var readyForWebView by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(180)
+            readyForWebView = true
+        }
+        if (readyForWebView) {
         key(activeTabId ?: "default") {
             AndroidView(
                 modifier = Modifier
@@ -1291,7 +1307,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         }
                         webChromeClient = WebChromeClient()
                         if (this.url.isNullOrBlank()) {
-                            loadUrl(initialUrl)
+                            post { loadUrl(initialUrl) }
                         } else {
                             urlInput = this.url ?: initialUrl
                         }
@@ -1299,8 +1315,12 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 }
             )
         }
+        } else {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f))
+        }
+            }
+        }
 
-        HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
         val tabAgents = com.shado.localai.tools.browser.BrowserAgentManager.sessionsForTab(activeTabId)
         BrowserAgentPanel(
             session = activeSession,

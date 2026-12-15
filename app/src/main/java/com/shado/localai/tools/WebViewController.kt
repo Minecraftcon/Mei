@@ -321,8 +321,7 @@ object WebViewController : WebBrowserController {
         if (ids.isEmpty() && ctx == null) return emptyList()
         if (ids.isEmpty()) return emptyList()
         val out = mutableListOf<BrowserTabMeta>()
-        val latch = CountDownLatch(1)
-        mainHandler.post {
+        val collect = {
             synchronized(tabWebViews) {
                 tabWebViews.forEach { (id, wv) ->
                     out.add(
@@ -335,6 +334,14 @@ object WebViewController : WebBrowserController {
                     )
                 }
             }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            collect()
+            return out
+        }
+        val latch = CountDownLatch(1)
+        mainHandler.post {
+            collect()
             latch.countDown()
         }
         latch.await(5, TimeUnit.SECONDS)
@@ -631,15 +638,39 @@ object WebViewController : WebBrowserController {
             var __prevOutline = __target.style.outline;
             var __prevShadow = __target.style.boxShadow;
             var __prevOffset = __target.style.outlineOffset;
-            __target.style.outline = '2px solid #8AB4F8';
+            var __prevTrans = __target.style.transition;
+            __target.style.transition = 'outline-color 320ms ease, box-shadow 320ms ease';
+            __target.style.outline = '2px solid #4C8DF6';
             __target.style.outlineOffset = '2px';
-            __target.style.boxShadow = '0 0 0 4px rgba(138, 180, 248, 0.16)';
+            __target.style.boxShadow = '0 0 0 5px rgba(76, 141, 246, 0.22)';
             setTimeout(function() {
-                __target.style.outline = __prevOutline;
-                __target.style.boxShadow = __prevShadow;
-                __target.style.outlineOffset = __prevOffset;
-            }, 450);
+                __target.style.outlineColor = 'transparent';
+                __target.style.boxShadow = '0 0 0 8px rgba(76, 141, 246, 0)';
+                setTimeout(function() {
+                    __target.style.outline = __prevOutline;
+                    __target.style.boxShadow = __prevShadow;
+                    __target.style.outlineOffset = __prevOffset;
+                    __target.style.transition = __prevTrans;
+                }, 320);
+            }, 260);
         })($elVar);
+    """.trimIndent()
+
+    private fun tapRippleJs(xExpr: String, yExpr: String): String = """
+        (function(__rx, __ry) {
+            if (!document.body) return;
+            var __ring = document.createElement('div');
+            __ring.style.cssText = 'position:fixed;left:' + (__rx - 14) + 'px;top:' + (__ry - 14) +
+                'px;width:28px;height:28px;border-radius:9999px;border:2px solid #4C8DF6;' +
+                'background:rgba(76,141,246,0.14);pointer-events:none;z-index:2147483647;' +
+                'transform:scale(0.5);opacity:0.95;transition:transform 360ms ease-out,opacity 360ms ease-out;';
+            document.body.appendChild(__ring);
+            requestAnimationFrame(function() {
+                __ring.style.transform = 'scale(1.7)';
+                __ring.style.opacity = '0';
+            });
+            setTimeout(function() { __ring.remove(); }, 400);
+        })($xExpr, $yExpr);
     """.trimIndent()
 
     fun click(ref: String, tabId: String? = null): JSONObject {
@@ -665,6 +696,9 @@ object WebViewController : WebBrowserController {
             wv.dispatchTouchEvent(up)
             down.recycle()
             up.recycle()
+            val cssX = (x / wv.resources.displayMetrics.density).toInt()
+            val cssY = (y / wv.resources.displayMetrics.density).toInt()
+            wv.evaluateJavascript(tapRippleJs(cssX.toString(), cssY.toString()), null)
             JSONObject().put("clicked_at", "$x,$y").put("tab_id", id)
         }
         return res.getOrElse { JSONObject().put("error", it.message ?: "click_at failed") }
@@ -784,6 +818,7 @@ object WebViewController : WebBrowserController {
                     dst.dispatchEvent(makeEv('dragover'));
                     dst.dispatchEvent(makeEv('drop'));
                     src.dispatchEvent(makeEv('dragend'));
+                    ${tapRippleJs("cx", "cy")}
                     return JSON.stringify({dragged_from: $safeFrom, dropped_on: $safeTo});
                 } catch (e) {
                     return JSON.stringify({error: String(e)});

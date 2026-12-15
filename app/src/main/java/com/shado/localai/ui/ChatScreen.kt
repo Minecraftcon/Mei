@@ -1857,7 +1857,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         DynamicAuraStar(modifier = Modifier.size(64.dp))
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "How can I help you with?",
+                            text = "What can I help you with?",
                             style = MaterialTheme.typography.headlineSmall,
                             color = Color(0xFFE3E3E3),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
