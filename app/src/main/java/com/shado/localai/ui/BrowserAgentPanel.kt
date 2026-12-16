@@ -143,7 +143,7 @@ fun BrowserAgentPanel(
         Column(modifier = Modifier.fillMaxWidth()) {
             AnimatedVisibility(visible = isRunning) {
                 LinearProgressIndicator(
-                    color = Color(0xFF4C8DF6),
+                    color = Color(0xFFE3E3E3),
                     trackColor = Color(0xFF1A1D24),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -223,7 +223,7 @@ fun BrowserAgentPanel(
                         Text(
                             text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}$goalHint",
                             fontSize = 11.sp,
-                            color = if (isRunning) Color(0xFFA8C7FA) else Color(0xFF7A7E85),
+                            color = if (isRunning) Color(0xFFE3E3E3) else Color(0xFF7A7E85),
                             maxLines = 1
                         )
                     }
@@ -339,7 +339,7 @@ fun BrowserAgentPanel(
                                 text = "Assign agent",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFFA8C7FA),
+                                color = Color(0xFFE3E3E3),
                                 modifier = Modifier.alpha(assignAlpha)
                             )
                         }
@@ -582,7 +582,7 @@ fun BrowserAgentPanel(
                                 onValueChange = { msgInput = it },
                                 singleLine = false,
                                 maxLines = 6,
-                                cursorBrush = SolidColor(Color(0xFFA8C7FA)),
+                                cursorBrush = SolidColor(Color(0xFFE3E3E3)),
                                 textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 14.sp),
                                 decorationBox = { inner ->
                                     Box(
@@ -606,7 +606,7 @@ fun BrowserAgentPanel(
                             Surface(
                                 shape = CircleShape,
                                 color = if (isRunning) Color(0xFF3B1F22)
-                                else if (msgInput.isNotBlank()) Color(0xFFA8C7FA)
+                                else if (msgInput.isNotBlank()) Color(0xFFE3E3E3)
                                 else Color(0xFF2B2D31),
                                 modifier = Modifier
                                     .padding(bottom = 2.dp, end = 2.dp)
@@ -836,7 +836,7 @@ private fun GeminiStarIcon(
             brush = Brush.radialGradient(
                 colors = listOf(
                     Color(0xFF7CACF8).copy(alpha = 0.42f * pulse),
-                    Color(0xFF4C8DF6).copy(alpha = 0.16f * pulse),
+                    Color(0xFFE3E3E3).copy(alpha = 0.16f * pulse),
                     Color.Transparent
                 ),
                 center = androidx.compose.ui.geometry.Offset(cx, cy),
@@ -860,7 +860,7 @@ private fun GeminiStarIcon(
                 colors = listOf(
                     Color(0xFFD3E3FD),
                     Color(0xFF8AB4F8),
-                    Color(0xFF4C8DF6)
+                    Color(0xFFE3E3E3)
                 )
             )
         )

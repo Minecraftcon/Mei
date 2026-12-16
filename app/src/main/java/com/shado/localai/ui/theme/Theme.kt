@@ -80,13 +80,19 @@ fun appIcon(
 
 @Composable
 fun LocalAITheme(
-    useGeminiStyle: Boolean = false,
+    uiStyle: com.shado.localai.ui.UiStyle = com.shado.localai.ui.UiStyle.CLASSIC,
     content: @Composable () -> Unit
 ) {
+    val useGeminiStyle = uiStyle == com.shado.localai.ui.UiStyle.GEMINI
+    val typography = when (uiStyle) {
+        com.shado.localai.ui.UiStyle.DEFAULT -> DefaultTypography
+        com.shado.localai.ui.UiStyle.GEMINI -> GeminiTypography
+        com.shado.localai.ui.UiStyle.CLASSIC -> MonoTypography
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalUseGeminiStyle provides useGeminiStyle) {
         MaterialTheme(
             colorScheme = DarkColorScheme,
-            typography = if (useGeminiStyle) GeminiTypography else MonoTypography,
+            typography = typography,
             content = content
         )
     }

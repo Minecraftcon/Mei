@@ -3,9 +3,6 @@ package com.shado.localai.ui
 import android.annotation.SuppressLint
 import android.os.ParcelFileDescriptor
 import android.view.ViewGroup
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -404,7 +401,7 @@ fun RightWorkspaceDrawer(
                                         else -> appIcon(Lucide.FileText, Icons.Rounded.Description)
                                     },
                                     contentDescription = null,
-                                    tint = if (selected) Color(0xFFA8C7FA) else Color(0xFF8E918F),
+                                    tint = if (selected) Color(0xFFE3E3E3) else Color(0xFF8E918F),
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
@@ -434,7 +431,7 @@ fun RightWorkspaceDrawer(
                     Icon(
                         imageVector = appIcon(Lucide.Plus, Icons.Rounded.Add),
                         contentDescription = "Workspace Home",
-                        tint = if (activeKey == "home") Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                        tint = if (activeKey == "home") Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -613,7 +610,7 @@ private fun WorkspaceHomeView(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        cursorBrush = SolidColor(Color(0xFFA8C7FA)),
+                        cursorBrush = SolidColor(Color(0xFFE3E3E3)),
                         textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 14.sp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = {
@@ -660,7 +657,7 @@ private fun WorkspaceHomeView(
                         Text(
                             text = hit.file.name + (hit.lineNumber?.let { ":$it" } ?: ""),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFA8C7FA),
+                            color = Color(0xFFE3E3E3),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1050,7 +1047,7 @@ private fun WorkspaceFilesView(
                     value = pathInput,
                     onValueChange = { pathInput = it },
                     singleLine = true,
-                    cursorBrush = SolidColor(Color(0xFFA8C7FA)),
+                    cursorBrush = SolidColor(Color(0xFFE3E3E3)),
                     textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 13.sp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = {
@@ -1088,7 +1085,7 @@ private fun WorkspaceFilesView(
                             Icon(
                                 imageVector = appIcon(Lucide.Folder, Icons.Rounded.Folder),
                                 contentDescription = null,
-                                tint = Color(0xFFA8C7FA),
+                                tint = Color(0xFFE3E3E3),
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
@@ -1122,7 +1119,7 @@ private fun WorkspaceFilesView(
                                 appIcon(Lucide.FileText, Icons.Rounded.Description)
                             },
                             contentDescription = null,
-                            tint = if (f.isDirectory) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
+                            tint = if (f.isDirectory) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -1176,8 +1173,8 @@ private fun WorkspaceSoraEditorView(file: File) {
                     setColor(EditorColorScheme.WHOLE_BACKGROUND, android.graphics.Color.parseColor("#0A0B0E"))
                     setColor(EditorColorScheme.TEXT_NORMAL, android.graphics.Color.parseColor("#E3E3E3"))
                     setColor(EditorColorScheme.CURRENT_LINE, android.graphics.Color.parseColor("#111318"))
-                    setColor(EditorColorScheme.SELECTION_INSERT, android.graphics.Color.parseColor("#A8C7FA"))
-                    setColor(EditorColorScheme.SELECTION_HANDLE, android.graphics.Color.parseColor("#A8C7FA"))
+                    setColor(EditorColorScheme.SELECTION_INSERT, android.graphics.Color.parseColor("#E3E3E3"))
+                    setColor(EditorColorScheme.SELECTION_HANDLE, android.graphics.Color.parseColor("#E3E3E3"))
                 }
                 setText(content)
             }
@@ -1190,8 +1187,16 @@ private fun WorkspaceSoraEditorView(file: File) {
 private fun WorkspaceBrowserView(initialUrl: String) {
     val activeTabId = com.shado.localai.tools.WebViewController.activeTabId
     val tabIds = com.shado.localai.tools.WebViewController.tabIds
-    var urlInput by remember(initialUrl, activeTabId) { mutableStateOf(initialUrl) }
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    var urlInput by remember(initialUrl, activeTabId) {
+        mutableStateOf(
+            com.shado.localai.tools.WebViewController.currentUrl(activeTabId).ifBlank { initialUrl }
+        )
+    }
+    LaunchedEffect(Unit) {
+        com.shado.localai.tools.WebViewController.onActiveUrlChanged = { _, uri ->
+            urlInput = uri
+        }
+    }
 
     var isPanelExpanded by remember { mutableStateOf(false) }
     var showTabSwitcher by remember { mutableStateOf(false) }
@@ -1244,7 +1249,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     ) {
                         Text(
                             text = label,
-                            color = if (selected) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
+                            color = if (selected) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
                             fontSize = 11.sp,
                             maxLines = 1
                         )
@@ -1316,7 +1321,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            IconButton(onClick = { webView?.goBack() }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { com.shado.localai.tools.WebViewController.goBack(activeTabId) }, modifier = Modifier.size(32.dp)) {
                 Icon(
                     imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                     contentDescription = "Back",
@@ -1333,14 +1338,14 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     value = urlInput,
                     onValueChange = { urlInput = it },
                     singleLine = true,
-                    cursorBrush = SolidColor(Color(0xFFA8C7FA)),
+                    cursorBrush = SolidColor(Color(0xFFE3E3E3)),
                     textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 13.sp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { webView?.loadUrl(urlInput.trim()) }),
+                    keyboardActions = KeyboardActions(onGo = { com.shado.localai.tools.WebViewController.navigate(urlInput.trim(), activeTabId) }),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
-            IconButton(onClick = { webView?.reload() }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { com.shado.localai.tools.WebViewController.reload(activeTabId) }, modifier = Modifier.size(32.dp)) {
                 Icon(
                     imageVector = appIcon(Lucide.RotateCcw, Icons.Rounded.Refresh),
                     contentDescription = "Reload",
@@ -1521,7 +1526,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            webView?.loadUrl(bm.url)
+                                            com.shado.localai.tools.WebViewController.navigate(bm.url, activeTabId)
                                             urlInput = bm.url
                                             showBookmarks = false
                                         }
@@ -1570,8 +1575,8 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     }
                 }
             } else if (mode == 2) {
-                var jsEnabled by remember(webView) { mutableStateOf(webView?.settings?.javaScriptEnabled ?: true) }
-                var domEnabled by remember(webView) { mutableStateOf(webView?.settings?.domStorageEnabled ?: true) }
+                val jsEnabled = com.shado.localai.tools.WebViewController.jsEnabled
+                val domEnabled = com.shado.localai.tools.WebViewController.domStorageEnabled
                 var statusNote by remember { mutableStateOf<String?>(null) }
                 val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
                 Column(
@@ -1627,17 +1632,15 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         label = "JavaScript",
                         checked = jsEnabled,
                         onToggle = {
-                            jsEnabled = !jsEnabled
-                            webView?.settings?.javaScriptEnabled = jsEnabled
-                            webView?.reload()
+                            com.shado.localai.tools.WebViewController.updateJavaScriptEnabled(!jsEnabled)
+                            com.shado.localai.tools.WebViewController.reload(activeTabId)
                         }
                     )
                     BrowserSettingToggleRow(
                         label = "DOM Storage",
                         checked = domEnabled,
                         onToggle = {
-                            domEnabled = !domEnabled
-                            webView?.settings?.domStorageEnabled = domEnabled
+                            com.shado.localai.tools.WebViewController.updateDomStorageEnabled(!domEnabled)
                         }
                     )
                     Text(
@@ -1820,34 +1823,12 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
-                            com.shado.localai.tools.WebViewController.getOrCreateWebView(ctx, activeTabId).apply {
-                                webView = this
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                webViewClient = object : WebViewClient() {
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        if (url != null) urlInput = url
-                                        com.shado.localai.tools.WebViewController.captureTabPreview(activeTabId)
-                                    }
-                                }
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onReceivedIcon(view: WebView?, icon: android.graphics.Bitmap?) {
-                                        com.shado.localai.tools.WebViewController.setTabFavicon(activeTabId, icon)
-                                    }
-                                }
-                                setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
-                                    com.shado.localai.tools.WebViewController.handleDownloadRequest(
-                                        url = url.orEmpty(),
-                                        userAgent = userAgent.orEmpty(),
-                                        contentDisposition = contentDisposition,
-                                        mimetype = mimetype,
-                                        contentLength = contentLength
-                                    )
-                                }
-                                if (this.url.isNullOrBlank()) {
-                                    post { loadUrl(initialUrl) }
+                            com.shado.localai.tools.WebViewController.getOrCreateGeckoView(ctx, activeTabId).also {
+                                val existingUrl = com.shado.localai.tools.WebViewController.currentUrl(activeTabId)
+                                if (existingUrl.isBlank()) {
+                                    com.shado.localai.tools.WebViewController.navigate(initialUrl, activeTabId)
                                 } else {
-                                    urlInput = this.url ?: initialUrl
+                                    urlInput = existingUrl
                                 }
                             }
                         }
@@ -1950,7 +1931,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 .align(Alignment.TopEnd)
                 .padding(top = 6.dp, end = 8.dp)
         ) {
-            val currentUrl = webView?.url ?: urlInput
+            val currentUrl = com.shado.localai.tools.WebViewController.currentUrl(activeTabId).ifBlank { urlInput }
             val isStarred = com.shado.localai.tools.WebViewController.isBookmarked(currentUrl)
             val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
             Surface(
@@ -1972,7 +1953,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     ) {
                         IconButton(
                             onClick = {
-                                webView?.goBack()
+                                com.shado.localai.tools.WebViewController.goBack(activeTabId)
                                 showOverflowMenu = false
                             },
                             modifier = Modifier.size(32.dp)
@@ -1986,7 +1967,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         }
                         IconButton(
                             onClick = {
-                                webView?.goForward()
+                                com.shado.localai.tools.WebViewController.goForward(activeTabId)
                                 showOverflowMenu = false
                             },
                             modifier = Modifier.size(32.dp)
@@ -2002,7 +1983,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             onClick = {
                                 com.shado.localai.tools.WebViewController.toggleBookmark(
                                     url = currentUrl,
-                                    title = webView?.title
+                                    title = com.shado.localai.tools.WebViewController.currentTitle(activeTabId)
                                 )
                             },
                             modifier = Modifier.size(32.dp)
@@ -2036,6 +2017,16 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             showBrowserSettings = false
                             showTabSwitcher = false
                             showBookmarks = true
+                        }
+                    )
+                    val onionOn = com.shado.localai.tools.WebViewController.onionModeEnabled
+                    BrowserMenuOptionRow(
+                        label = "Onion browser",
+                        icon = appIcon(Lucide.Globe, Icons.Rounded.Language),
+                        trailing = if (onionOn) "On" else "Off",
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.setOnionMode(!onionOn)
+                            showOverflowMenu = false
                         }
                     )
                     BrowserMenuOptionRow(
@@ -2268,13 +2259,13 @@ private fun WorkspaceTaskTerminalView(
         ) {
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = if (ctrlActive) Color(0xFF1B3A6B) else Color(0xFF1A1B1E),
+                color = if (ctrlActive) Color(0xFF282A2C) else Color(0xFF1A1B1E),
                 modifier = Modifier.clickable { ctrlActive = !ctrlActive }
             ) {
                 Text(
                     text = "Ctrl",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (ctrlActive) Color(0xFFFFFFFF) else Color(0xFFA8C7FA),
+                    color = if (ctrlActive) Color(0xFFFFFFFF) else Color(0xFFE3E3E3),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
@@ -2294,7 +2285,7 @@ private fun WorkspaceTaskTerminalView(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFA8C7FA),
+                        color = Color(0xFFE3E3E3),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }

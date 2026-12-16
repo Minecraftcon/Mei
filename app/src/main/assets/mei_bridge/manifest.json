@@ -1,0 +1,25 @@
+{
+  "manifest_version": 2,
+  "name": "Mei Browser Bridge",
+  "version": "1.0",
+  "description": "Native messaging bridge for Mei browser agent",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "mei-bridge@localai.shado"
+    }
+  },
+  "permissions": [
+    "<all_urls>",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

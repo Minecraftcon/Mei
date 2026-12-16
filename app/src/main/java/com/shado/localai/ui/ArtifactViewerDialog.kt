@@ -714,7 +714,7 @@ fun ArtifactViewerDialog(
                         Text(
                             text = sub,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (statusBanner != null || (isGenerating && aiStatus != null)) Color(0xFFA8C7FA) else Color(0xFF8E918F),
+                            color = if (statusBanner != null || (isGenerating && aiStatus != null)) Color(0xFFE3E3E3) else Color(0xFF8E918F),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -724,7 +724,7 @@ fun ArtifactViewerDialog(
                             Icon(
                                 Lucide.Save,
                                 contentDescription = "Save",
-                                tint = if (isDirty) Color(0xFFA8C7FA) else Color(0xFF8E918F)
+                                tint = if (isDirty) Color(0xFFE3E3E3) else Color(0xFF8E918F)
                             )
                         }
                     }
@@ -739,7 +739,7 @@ fun ArtifactViewerDialog(
                         ) {
                             DropdownMenuItem(
                                 text = { Text("Share", color = Color(0xFFE3E3E3)) },
-                                leadingIcon = { Icon(Lucide.Share2, null, tint = Color(0xFFA8C7FA), modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(Lucide.Share2, null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMenu = false
                                     ArtifactFileUtils.shareFile(context, file)
@@ -747,7 +747,7 @@ fun ArtifactViewerDialog(
                             )
                             DropdownMenuItem(
                                 text = { Text("Download", color = Color(0xFFE3E3E3)) },
-                                leadingIcon = { Icon(Lucide.Download, null, tint = Color(0xFFA8C7FA), modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(Lucide.Download, null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMenu = false
                                     val saved = ArtifactFileUtils.saveToDownloads(context, file)
@@ -756,7 +756,7 @@ fun ArtifactViewerDialog(
                             )
                             DropdownMenuItem(
                                 text = { Text("Open with", color = Color(0xFFE3E3E3)) },
-                                leadingIcon = { Icon(Lucide.ExternalLink, null, tint = Color(0xFFA8C7FA), modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(Lucide.ExternalLink, null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showMenu = false
                                     if (!ArtifactFileUtils.openWithExternalApp(context, file)) {
@@ -1112,7 +1112,7 @@ fun ArtifactViewerDialog(
                                             val selected = sheetIdx == activeSheetIdx
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = if (selected) Color(0xFF1B3A6B) else Color(0xFF1A1C21),
+                                                color = if (selected) Color(0xFF282A2C) else Color(0xFF1A1C21),
                                                 modifier = Modifier.clickable {
                                                     isInputCollapsed = true
                                                     val updated = xlsxSheets.mapIndexed { idx, s ->
@@ -1128,7 +1128,7 @@ fun ArtifactViewerDialog(
                                             ) {
                                                 Text(
                                                     text = sheet.name,
-                                                    color = if (selected) Color(0xFFA8C7FA) else Color(0xFFC4C7C5),
+                                                    color = if (selected) Color(0xFFE3E3E3) else Color(0xFFC4C7C5),
                                                     fontSize = 12.sp,
                                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1151,7 +1151,7 @@ fun ArtifactViewerDialog(
                                     ) {
                                         Text(
                                             text = "${XlsxCodec.colIndexToName(selectedCell.second)}${selectedCell.first + 1}",
-                                            color = Color(0xFFA8C7FA),
+                                            color = Color(0xFFE3E3E3),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -1169,7 +1169,7 @@ fun ArtifactViewerDialog(
                                             }
                                         },
                                         textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 14.sp),
-                                        cursorBrush = SolidColor(Color(0xFFA8C7FA)),
+                                        cursorBrush = SolidColor(Color(0xFFE3E3E3)),
                                         singleLine = true,
                                         modifier = Modifier
                                             .weight(1f)
@@ -1200,7 +1200,7 @@ fun ArtifactViewerDialog(
                                         },
                                         modifier = Modifier.size(32.dp)
                                     ) {
-                                        Icon(Lucide.Plus, contentDescription = "Add row", tint = Color(0xFFA8C7FA), modifier = Modifier.size(16.dp))
+                                        Icon(Lucide.Plus, contentDescription = "Add row", tint = Color(0xFFE3E3E3), modifier = Modifier.size(16.dp))
                                     }
                                 }
 
@@ -1309,7 +1309,7 @@ fun ArtifactViewerDialog(
                                                         text = if (isRowMarked) "•${rIdx + 1}" else "${rIdx + 1}",
                                                         color = when {
                                                             isRowMarked -> Color(0xFFFBBC04)
-                                                            isRowExpanded -> Color(0xFFA8C7FA)
+                                                            isRowExpanded -> Color(0xFFE3E3E3)
                                                             else -> Color(0xFF8E918F)
                                                         },
                                                         fontSize = 11.sp,
@@ -1335,7 +1335,7 @@ fun ArtifactViewerDialog(
                                                             )
                                                             .border(
                                                                 if (isSel) 1.2.dp else 0.5.dp,
-                                                                if (isSel) Color(0xFFA8C7FA) else Color(0xFF252830)
+                                                                if (isSel) Color(0xFFE3E3E3) else Color(0xFF252830)
                                                             )
                                                             .combinedClickable(
                                                                 onClick = {
@@ -1397,12 +1397,12 @@ fun ArtifactViewerDialog(
                                                     setColor(EditorColorScheme.WHOLE_BACKGROUND, android.graphics.Color.BLACK)
                                                     setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, android.graphics.Color.parseColor("#0A0B0E"))
                                                     setColor(EditorColorScheme.LINE_NUMBER, android.graphics.Color.parseColor("#6E7175"))
-                                                    setColor(EditorColorScheme.LINE_NUMBER_CURRENT, android.graphics.Color.parseColor("#A8C7FA"))
+                                                    setColor(EditorColorScheme.LINE_NUMBER_CURRENT, android.graphics.Color.parseColor("#E3E3E3"))
                                                     setColor(EditorColorScheme.LINE_DIVIDER, android.graphics.Color.parseColor("#1E2025"))
                                                     setColor(EditorColorScheme.TEXT_NORMAL, android.graphics.Color.parseColor("#E3E3E3"))
                                                     setColor(EditorColorScheme.CURRENT_LINE, android.graphics.Color.parseColor("#14161B"))
-                                                    setColor(EditorColorScheme.SELECTION_INSERT, android.graphics.Color.parseColor("#A8C7FA"))
-                                                    setColor(EditorColorScheme.SELECTION_HANDLE, android.graphics.Color.parseColor("#A8C7FA"))
+                                                    setColor(EditorColorScheme.SELECTION_INSERT, android.graphics.Color.parseColor("#E3E3E3"))
+                                                    setColor(EditorColorScheme.SELECTION_HANDLE, android.graphics.Color.parseColor("#E3E3E3"))
                                                     setColor(EditorColorScheme.SELECTED_TEXT_BACKGROUND, android.graphics.Color.parseColor("#2A4A7F"))
                                                 }
                                                 subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
@@ -1648,14 +1648,14 @@ fun ArtifactViewerDialog(
                                 Spacer(Modifier.height(16.dp))
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xFF1B3A6B),
+                                    color = Color(0xFF282A2C),
                                     modifier = Modifier.clickable {
                                         ArtifactFileUtils.openWithExternalApp(context, file)
                                     }
                                 ) {
                                     Text(
                                         text = "Open with external app",
-                                        color = Color(0xFFA8C7FA),
+                                        color = Color(0xFFE3E3E3),
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                     )
                                 }
@@ -1698,12 +1698,12 @@ fun ArtifactViewerDialog(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(if (textTabMode == TextTabMode.EDIT) Color(0xFF1B3A6B) else Color.Transparent)
+                                                .background(if (textTabMode == TextTabMode.EDIT) Color(0xFF282A2C) else Color.Transparent)
                                         ) {
                                             Icon(
                                                 Lucide.Code,
                                                 contentDescription = "Edit",
-                                                tint = if (textTabMode == TextTabMode.EDIT) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                tint = if (textTabMode == TextTabMode.EDIT) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -1715,11 +1715,11 @@ fun ArtifactViewerDialog(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(if (textTabMode == TextTabMode.DIFF) Color(0xFF1B3A6B) else Color.Transparent)
+                                                .background(if (textTabMode == TextTabMode.DIFF) Color(0xFF282A2C) else Color.Transparent)
                                         ) {
                                             Text(
                                                 text = "±",
-                                                color = if (textTabMode == TextTabMode.DIFF) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                color = if (textTabMode == TextTabMode.DIFF) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                                                 fontSize = 18.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -1733,12 +1733,12 @@ fun ArtifactViewerDialog(
                                                 modifier = Modifier
                                                     .size(38.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (textTabMode == TextTabMode.PREVIEW) Color(0xFF1B3A6B) else Color.Transparent)
+                                                    .background(if (textTabMode == TextTabMode.PREVIEW) Color(0xFF282A2C) else Color.Transparent)
                                             ) {
                                                 Icon(
                                                     Lucide.Eye,
                                                     contentDescription = "Preview",
-                                                    tint = if (textTabMode == TextTabMode.PREVIEW) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                    tint = if (textTabMode == TextTabMode.PREVIEW) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -1793,7 +1793,7 @@ fun ArtifactViewerDialog(
 
                             Surface(
                                 shape = CircleShape,
-                                color = if (textMenuExpanded) Color(0xFF1B3A6B) else Color(0xFF1E1F20),
+                                color = if (textMenuExpanded) Color(0xFF282A2C) else Color(0xFF1E1F20),
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .size(48.dp)
@@ -1804,20 +1804,20 @@ fun ArtifactViewerDialog(
                                     when (textTabMode) {
                                         TextTabMode.DIFF -> Text(
                                             text = "±",
-                                            color = Color(0xFFA8C7FA),
+                                            color = Color(0xFFE3E3E3),
                                             fontSize = 18.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         TextTabMode.PREVIEW -> Icon(
                                             Lucide.Eye,
                                             contentDescription = "View tools",
-                                            tint = Color(0xFFA8C7FA),
+                                            tint = Color(0xFFE3E3E3),
                                             modifier = Modifier.size(20.dp)
                                         )
                                         TextTabMode.EDIT -> Icon(
                                             Lucide.Code,
                                             contentDescription = "View tools",
-                                            tint = Color(0xFFA8C7FA),
+                                            tint = Color(0xFFE3E3E3),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -1866,12 +1866,12 @@ fun ArtifactViewerDialog(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(if (pdfMode == PdfToolMode.DRAW) Color(0xFF1B3A6B) else Color.Transparent)
+                                                .background(if (pdfMode == PdfToolMode.DRAW) Color(0xFF282A2C) else Color.Transparent)
                                         ) {
                                             Icon(
                                                 Lucide.Pencil,
                                                 contentDescription = "Pen",
-                                                tint = if (pdfMode == PdfToolMode.DRAW) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                tint = if (pdfMode == PdfToolMode.DRAW) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -1888,12 +1888,12 @@ fun ArtifactViewerDialog(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(if (pdfMode == PdfToolMode.HIGHLIGHT) Color(0xFF1B3A6B) else Color.Transparent)
+                                                .background(if (pdfMode == PdfToolMode.HIGHLIGHT) Color(0xFF282A2C) else Color.Transparent)
                                         ) {
                                             Icon(
                                                 Lucide.Highlighter,
                                                 contentDescription = "Highlighter",
-                                                tint = if (pdfMode == PdfToolMode.HIGHLIGHT) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                tint = if (pdfMode == PdfToolMode.HIGHLIGHT) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -1906,12 +1906,12 @@ fun ArtifactViewerDialog(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(if (pdfMode == PdfToolMode.TEXT) Color(0xFF1B3A6B) else Color.Transparent)
+                                                .background(if (pdfMode == PdfToolMode.TEXT) Color(0xFF282A2C) else Color.Transparent)
                                         ) {
                                             Icon(
                                                 Lucide.Type,
                                                 contentDescription = "Text",
-                                                tint = if (pdfMode == PdfToolMode.TEXT) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                tint = if (pdfMode == PdfToolMode.TEXT) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -1924,7 +1924,7 @@ fun ArtifactViewerDialog(
                                             modifier = Modifier
                                                 .size(38.dp)
                                                 .clip(CircleShape)
-                                                .background(if (pdfMode == PdfToolMode.PIN) Color(0xFF1B3A6B) else Color.Transparent)
+                                                .background(if (pdfMode == PdfToolMode.PIN) Color(0xFF282A2C) else Color.Transparent)
                                         ) {
                                             Icon(
                                                 Lucide.MapPin,
@@ -1963,7 +1963,7 @@ fun ArtifactViewerDialog(
                                                     .background(swatch)
                                                     .border(
                                                         width = if (selected) 2.dp else 1.dp,
-                                                        color = if (selected) Color(0xFFA8C7FA) else Color(0xFF44474E),
+                                                        color = if (selected) Color(0xFFE3E3E3) else Color(0xFF44474E),
                                                         shape = CircleShape
                                                     )
                                                     .clickable { activeInkColor = swatch }
@@ -1977,7 +1977,7 @@ fun ArtifactViewerDialog(
                                             },
                                             modifier = Modifier.size(32.dp)
                                         ) {
-                                            Icon(Lucide.Palette, contentDescription = "Custom color", tint = Color(0xFFA8C7FA), modifier = Modifier.size(16.dp))
+                                            Icon(Lucide.Palette, contentDescription = "Custom color", tint = Color(0xFFE3E3E3), modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
@@ -1986,7 +1986,7 @@ fun ArtifactViewerDialog(
                             // Pen FAB button
                             Surface(
                                 shape = CircleShape,
-                                color = if (pdfMode != PdfToolMode.VIEW || penMenuExpanded) Color(0xFF1B3A6B) else Color(0xFF1E1F20),
+                                color = if (pdfMode != PdfToolMode.VIEW || penMenuExpanded) Color(0xFF282A2C) else Color(0xFF1E1F20),
                                 shadowElevation = 6.dp,
                                 modifier = Modifier
                                     .size(48.dp)
@@ -2010,7 +2010,7 @@ fun ArtifactViewerDialog(
                                         contentDescription = "Edit tools",
                                         tint = when {
                                             pdfMode == PdfToolMode.PIN -> Color(0xFFFBBC04)
-                                            pdfMode != PdfToolMode.VIEW -> Color(0xFFA8C7FA)
+                                            pdfMode != PdfToolMode.VIEW -> Color(0xFFE3E3E3)
                                             else -> activeInkColor
                                         },
                                         modifier = Modifier.size(20.dp)
@@ -2049,7 +2049,7 @@ fun ArtifactViewerDialog(
                         if (textTabMode == TextTabMode.EDIT && !selectedForComment.isNullOrBlank()) {
                             Surface(
                                 shape = CircleShape,
-                                color = Color(0xFF1B3A6B),
+                                color = Color(0xFF282A2C),
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable {
@@ -2074,12 +2074,12 @@ fun ArtifactViewerDialog(
                                     Icon(
                                         Lucide.MessageSquare,
                                         contentDescription = null,
-                                        tint = Color(0xFFA8C7FA),
+                                        tint = Color(0xFFE3E3E3),
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "Comment selection",
-                                        color = Color(0xFFA8C7FA),
+                                        color = Color(0xFFE3E3E3),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -2115,7 +2115,7 @@ fun ArtifactViewerDialog(
                                     if (isGenerating) {
                                         Text(
                                             text = aiStatus ?: "Updating...",
-                                            color = Color(0xFFA8C7FA),
+                                            color = Color(0xFFE3E3E3),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
@@ -2211,8 +2211,8 @@ fun ArtifactViewerDialog(
                                         },
                                         enabled = isGenerating || aiPrompt.isNotBlank() || textComments.isNotEmpty(),
                                         colors = IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = Color(0xFF1B3A6B),
-                                            contentColor = Color(0xFFA8C7FA),
+                                            containerColor = Color(0xFF282A2C),
+                                            contentColor = Color(0xFFE3E3E3),
                                             disabledContainerColor = Color(0xFF2B2D30),
                                             disabledContentColor = Color(0xFF6E7175)
                                         ),
@@ -2225,7 +2225,7 @@ fun ArtifactViewerDialog(
                                                 modifier = Modifier
                                                     .size(14.dp)
                                                     .clip(RoundedCornerShape(3.dp))
-                                                    .background(Color(0xFFA8C7FA))
+                                                    .background(Color(0xFFE3E3E3))
                                             )
                                         } else {
                                             Icon(
@@ -2263,7 +2263,7 @@ fun ArtifactViewerDialog(
                         saveToDisk { onDismiss() }
                     }
                 ) {
-                    Text("Save", color = Color(0xFFA8C7FA))
+                    Text("Save", color = Color(0xFFE3E3E3))
                 }
             },
             dismissButton = {
@@ -2309,7 +2309,7 @@ fun ArtifactViewerDialog(
                         showCustomColorDialog = false
                     }
                 ) {
-                    Text("Apply", color = Color(0xFFA8C7FA))
+                    Text("Apply", color = Color(0xFFE3E3E3))
                 }
             },
             dismissButton = {
@@ -2372,7 +2372,7 @@ fun ArtifactViewerDialog(
                 ) {
                     Text(
                         "Add comment",
-                        color = if (commentDraft.isNotBlank()) Color(0xFFA8C7FA) else Color(0xFF6E7175)
+                        color = if (commentDraft.isNotBlank()) Color(0xFFE3E3E3) else Color(0xFF6E7175)
                     )
                 }
             },
@@ -2417,7 +2417,7 @@ fun ArtifactViewerDialog(
             },
             confirmButton = {
                 TextButton(onClick = { showPdfOutlineDialog = false }) {
-                    Text("Close", color = Color(0xFFA8C7FA))
+                    Text("Close", color = Color(0xFFE3E3E3))
                 }
             }
         )
@@ -2435,7 +2435,7 @@ fun ArtifactViewerDialog(
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
                             Text(
                                 "Page ${pageIdx + 1}",
-                                color = Color(0xFFA8C7FA),
+                                color = Color(0xFFE3E3E3),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -2453,7 +2453,7 @@ fun ArtifactViewerDialog(
             },
             confirmButton = {
                 TextButton(onClick = { showPdfTextDialog = false }) {
-                    Text("Close", color = Color(0xFFA8C7FA))
+                    Text("Close", color = Color(0xFFE3E3E3))
                 }
             }
         )
@@ -2510,7 +2510,7 @@ fun ArtifactViewerDialog(
                         editingTextOverlay = null
                     }
                 ) {
-                    Text("Apply", color = Color(0xFFA8C7FA))
+                    Text("Apply", color = Color(0xFFE3E3E3))
                 }
             },
             dismissButton = {
@@ -2558,7 +2558,7 @@ private fun DocxPreview(doc: DocxDocument) {
                                         Box(
                                             modifier = Modifier
                                                 .width(170.dp)
-                                                .background(if (isHeader) Color(0xFF1B3A6B) else Color(0xFF141518))
+                                                .background(if (isHeader) Color(0xFF282A2C) else Color(0xFF141518))
                                                 .border(0.5.dp, Color(0xFF2B2E36))
                                                 .padding(horizontal = 8.dp, vertical = 7.dp)
                                         ) {
@@ -2669,7 +2669,7 @@ private fun DocxParagraphView(
                         fontStyle = if (r.italic) FontStyle.Italic else FontStyle.Normal,
                         textDecoration = deco,
                         color = when {
-                            r.linkUrl != null -> Color(0xFFA8C7FA)
+                            r.linkUrl != null -> Color(0xFFE3E3E3)
                             r.colorHex != null -> runCatching {
                                 Color(android.graphics.Color.parseColor("#${r.colorHex}"))
                             }.getOrDefault(Color(0xFFE3E3E3))
@@ -2771,7 +2771,7 @@ private fun TextModeChip(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) Color(0xFF1B3A6B) else Color(0xFF1A1C21),
+        color = if (selected) Color(0xFF282A2C) else Color(0xFF1A1C21),
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
@@ -2785,13 +2785,13 @@ private fun TextModeChip(
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = if (selected) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                    tint = if (selected) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                     modifier = Modifier.size(13.dp)
                 )
             }
             Text(
                 text = label,
-                color = if (selected) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                color = if (selected) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                 fontSize = 12.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
             )

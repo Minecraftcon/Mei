@@ -117,6 +117,8 @@ dependencies {
 
     implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
 
+    implementation("org.mozilla.geckoview:geckoview:135.0.20250216192613")
+
     // Terminal emulator parser for faithful rendering of command output
     // (cursor movements, \r redraws). Experiment on branch `test`.
     implementation(project(":terminal-emulator"))

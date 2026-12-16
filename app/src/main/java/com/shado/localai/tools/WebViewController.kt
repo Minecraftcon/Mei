@@ -3,26 +3,33 @@ package com.shado.localai.tools
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Base64
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.StorageController
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebResponse
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -36,11 +43,27 @@ data class BrowserTabMeta(
 )
 
 object WebViewController : WebBrowserController {
+    private class TabSessionState(
+        val tabId: String,
+        val session: GeckoSession
+    ) {
+        @Volatile var url: String = ""
+        @Volatile var title: String = ""
+        @Volatile var canGoBack: Boolean = false
+        @Volatile var canGoForward: Boolean = false
+        @Volatile var port: WebExtension.Port? = null
+        @Volatile var view: GeckoView? = null
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tabCounter = AtomicInteger(0)
     private val evalCounter = AtomicInteger(0)
-    private val tabWebViews = LinkedHashMap<String, WebView>()
+    private val tabSessions = LinkedHashMap<String, TabSessionState>()
+    private val pendingJsCalls = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
     private var appContext: Context? = null
+    @Volatile private var geckoRuntime: GeckoRuntime? = null
+    @Volatile private var bridgeExtension: WebExtension? = null
+    var onActiveUrlChanged: ((String, String) -> Unit)? = null
 
     var activeTabId by mutableStateOf<String?>(null)
         private set
@@ -51,27 +74,38 @@ object WebViewController : WebBrowserController {
     var desktopMode by mutableStateOf(false)
         private set
 
+    var jsEnabled by mutableStateOf(true)
+        private set
+
+    var domStorageEnabled by mutableStateOf(true)
+        private set
+
     val tabIds = mutableStateListOf<String>()
     val tabPreviews = androidx.compose.runtime.mutableStateMapOf<String, android.graphics.Bitmap>()
     val tabFavicons = androidx.compose.runtime.mutableStateMapOf<String, android.graphics.Bitmap>()
 
     fun captureTabPreview(tabId: String? = activeTabId) {
         val id = tabId ?: return
-        val wv = synchronized(tabWebViews) { tabWebViews[id] } ?: return
-        if (wv.width <= 0 || wv.height <= 0) return
+        val gv = synchronized(tabSessions) { tabSessions[id]?.view } ?: return
+        if (gv.width <= 0 || gv.height <= 0) return
         val runCapture = {
             runCatching {
-                val scale = (360f / wv.width.toFloat()).coerceAtMost(1f)
-                val bw = (wv.width * scale).toInt().coerceAtLeast(1)
-                val bh = (wv.height * scale).toInt().coerceAtLeast(1)
-                val bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.RGB_565)
-                val canvas = android.graphics.Canvas(bmp)
-                canvas.scale(scale, scale)
-                wv.draw(canvas)
-                tabPreviews[id] = bmp
+                gv.capturePixels().accept(
+                    { bmp ->
+                        if (bmp != null) {
+                            val scale = (360f / bmp.width.toFloat()).coerceAtMost(1f)
+                            val bw = (bmp.width * scale).toInt().coerceAtLeast(1)
+                            val bh = (bmp.height * scale).toInt().coerceAtLeast(1)
+                            val scaled = Bitmap.createScaledBitmap(bmp, bw, bh, true)
+                            if (scaled !== bmp) bmp.recycle()
+                            tabPreviews[id] = scaled
+                        }
+                    },
+                    { _ -> }
+                )
             }
         }
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             runCapture()
         } else {
             mainHandler.post { runCapture() }
@@ -86,7 +120,7 @@ object WebViewController : WebBrowserController {
     }
 
     private const val DESKTOP_USER_AGENT =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
 
     fun init(context: Context) {
         if (appContext == null) {
@@ -94,30 +128,145 @@ object WebViewController : WebBrowserController {
             loadPermissions()
             loadDownloadsAndBookmarks()
         }
+        ensureRuntime(context.applicationContext)
     }
 
-    fun attach(webView: WebView, tabId: String? = null): String {
-        val id = tabId ?: activeTabId ?: nextTabId()
-        synchronized(tabWebViews) {
-            tabWebViews[id] = webView
-            if (!tabIds.contains(id)) tabIds.add(id)
+    @Volatile
+    var onionModeEnabled: Boolean = false
+        private set
+
+    fun setOnionMode(enabled: Boolean) {
+        onionModeEnabled = enabled
+        val rt = geckoRuntime
+        if (rt != null) {
+            runCatching {
+                rt.settings.setFingerprintingProtection(enabled)
+                rt.settings.setAllowInsecureConnections(
+                    if (enabled) GeckoRuntimeSettings.HTTPS_ONLY
+                    else GeckoRuntimeSettings.ALLOW_ALL
+                )
+                rt.settings.contentBlocking.setAntiTracking(
+                    if (enabled) org.mozilla.geckoview.ContentBlocking.AntiTracking.STRICT
+                    else org.mozilla.geckoview.ContentBlocking.AntiTracking.DEFAULT
+                )
+                rt.settings.contentBlocking.setCookieBehavior(
+                    if (enabled) org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
+                    else org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
+                )
+            }
         }
-        activeTabId = id
-        hasActiveSession = true
-        return id
+        val ctx = appContext
+        if (ctx != null) {
+            com.shado.localai.tools.browser.TorManager.writeGeckoProxyPrefs(ctx, enabled)
+            if (enabled) {
+                Thread {
+                    kotlinx.coroutines.runBlocking {
+                        com.shado.localai.tools.browser.TorManager.ensureTorRunning(ctx)
+                    }
+                }.start()
+            } else {
+                com.shado.localai.tools.browser.TorManager.stopTor()
+            }
+        }
+        val activeId = activeTabId
+        if (activeId != null) {
+            runOnMainSync(tabId = activeId) { st, _ ->
+                st.session.reload()
+                JSONObject().put("ok", true)
+            }
+        }
+        if (!enabled) {
+            clearCookies()
+        }
+    }
+
+    private fun ensureRuntime(ctx: Context): GeckoRuntime {
+        geckoRuntime?.let { return it }
+        synchronized(this) {
+            geckoRuntime?.let { return it }
+            val settings = GeckoRuntimeSettings.Builder()
+                .javaScriptEnabled(true)
+                .build()
+            val rt = GeckoRuntime.create(ctx.applicationContext, settings)
+            rt.webExtensionController.ensureBuiltIn(
+                "resource://android/assets/mei_bridge/",
+                "mei-bridge@localai.shado"
+            ).accept(
+                { ext ->
+                    android.util.Log.d("MeiGecko", "ensureBuiltIn ok: ${ext?.id}")
+                    bridgeExtension = ext
+                    if (ext != null) {
+                        mainHandler.post {
+                            synchronized(tabSessions) {
+                                tabSessions.values.forEach { attachExtensionToSession(it, ext) }
+                            }
+                        }
+                    }
+                },
+                { err ->
+                    android.util.Log.e("MeiGecko", "ensureBuiltIn failed", err)
+                }
+            )
+            geckoRuntime = rt
+            return rt
+        }
+    }
+
+    private fun attachExtensionToSession(state: TabSessionState, ext: WebExtension) {
+        state.session.webExtensionController.setMessageDelegate(
+            ext,
+            object : WebExtension.MessageDelegate {
+                override fun onConnect(port: WebExtension.Port) {
+                    state.port = port
+                    port.setDelegate(object : WebExtension.PortDelegate {
+                        override fun onPortMessage(message: Any, p: WebExtension.Port) {
+                            val obj = when (message) {
+                                is JSONObject -> message
+                                else -> runCatching { JSONObject(message.toString()) }.getOrNull()
+                            } ?: return
+                            val id = obj.optString("id")
+                            if (id.isBlank()) return
+                            val out = JSONObject()
+                            if (obj.has("error")) {
+                                out.put("error", obj.optString("error"))
+                            } else {
+                                val resStr = obj.optString("result", "null")
+                                val parsed = runCatching {
+                                    val tok = org.json.JSONTokener(resStr).nextValue()
+                                    when (tok) {
+                                        is JSONObject -> tok
+                                        is String -> runCatching { JSONObject(tok) }.getOrElse { JSONObject().put("result", tok) }
+                                        else -> JSONObject().put("result", tok)
+                                    }
+                                }.getOrElse { JSONObject().put("result", resStr) }
+                                parsed.keys().forEach { k -> out.put(k, parsed.get(k)) }
+                            }
+                            pendingJsCalls.remove(id)?.complete(out)
+                        }
+
+                        override fun onDisconnect(p: WebExtension.Port) {
+                            if (state.port === p) state.port = null
+                        }
+                    })
+                }
+            },
+            "mei_bridge"
+        )
     }
 
     private fun nextTabId(): String = "tab_${tabCounter.incrementAndGet()}"
 
     fun closeTab(tabId: String): JSONObject {
-        synchronized(tabWebViews) {
-            val wv = tabWebViews.remove(tabId)
-            (wv?.parent as? ViewGroup)?.removeView(wv)
-            wv?.destroy()
+        synchronized(tabSessions) {
+            val st = tabSessions.remove(tabId)
+            st?.port?.disconnect()
+            (st?.view?.parent as? ViewGroup)?.removeView(st?.view)
+            st?.session?.close()
             tabPreviews.remove(tabId)
             tabFavicons.remove(tabId)
+            tabIds.remove(tabId)
             if (activeTabId == tabId) {
-                activeTabId = tabWebViews.keys.firstOrNull()
+                activeTabId = tabSessions.keys.firstOrNull()
             }
         }
         saveTabsState()
@@ -125,9 +274,8 @@ object WebViewController : WebBrowserController {
     }
 
     fun clearCache(): JSONObject {
-        runOnMainSync { wv, _ ->
-            wv.clearCache(true)
-            JSONObject().put("cache_cleared", true)
+        mainHandler.post {
+            geckoRuntime?.storageController?.clearData(StorageController.ClearFlags.ALL_CACHES)
         }
         return JSONObject().put("cache_cleared", true)
     }
@@ -159,9 +307,9 @@ object WebViewController : WebBrowserController {
     }
 
     fun clearCookies(): JSONObject {
-        val cm = CookieManager.getInstance()
-        cm.removeAllCookies(null)
-        cm.flush()
+        mainHandler.post {
+            geckoRuntime?.storageController?.clearData(StorageController.ClearFlags.COOKIES)
+        }
         return JSONObject().put("cookies_cleared", true)
     }
 
@@ -523,8 +671,6 @@ object WebViewController : WebBrowserController {
                     readTimeout = 30_000
                     instanceFollowRedirects = true
                     if (userAgent.isNotBlank()) setRequestProperty("User-Agent", userAgent)
-                    val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
-                    if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
                 }
                 conn.connect()
                 if (conn.responseCode in 200..299) {
@@ -559,15 +705,24 @@ object WebViewController : WebBrowserController {
         appContext?.getSharedPreferences("mei_browser_history", Context.MODE_PRIVATE)
             ?.edit()?.remove("urls_json")?.apply()
         mainHandler.post {
-            synchronized(tabWebViews) {
-                tabWebViews.values.forEach { wv -> runCatching { wv.clearHistory() } }
-            }
+            geckoRuntime?.storageController?.clearData(StorageController.ClearFlags.SITE_SETTINGS)
         }
         return JSONObject().put("history_cleared", true)
     }
 
-    fun flushCookies() {
-        runCatching { CookieManager.getInstance().flush() }
+    fun flushCookies() = Unit
+
+    fun updateJavaScriptEnabled(enabled: Boolean) {
+        jsEnabled = enabled
+        mainHandler.post {
+            synchronized(tabSessions) {
+                tabSessions.values.forEach { it.session.settings.allowJavascript = enabled }
+            }
+        }
+    }
+
+    fun updateDomStorageEnabled(enabled: Boolean) {
+        domStorageEnabled = enabled
     }
 
     fun saveTabsState() {
@@ -598,53 +753,147 @@ object WebViewController : WebBrowserController {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("tab_id").trim()
                 val url = obj.optString("url").trim()
-                if (id.isNotEmpty() && !tabWebViews.containsKey(id)) {
-                    getOrCreateWebView(ctx, id)
+                if (id.isNotEmpty() && !tabSessions.containsKey(id)) {
+                    getOrCreateSessionState(ctx, id)
                     if (url.isNotEmpty() && url != "about:blank") {
                         navigate(url, tabId = id)
                     }
                 }
             }
-            if (!savedActive.isNullOrBlank() && tabWebViews.containsKey(savedActive)) {
+            if (!savedActive.isNullOrBlank() && tabSessions.containsKey(savedActive)) {
                 activeTabId = savedActive
             }
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    fun getOrCreateWebView(context: Context, tabId: String? = null): WebView {
+    private fun createSessionState(ctx: Context, targetId: String): TabSessionState {
+        val rt = ensureRuntime(ctx.applicationContext)
+        val sessionSettings = GeckoSessionSettings.Builder()
+            .useTrackingProtection(true)
+            .usePrivateMode(onionModeEnabled)
+            .allowJavascript(jsEnabled)
+            .userAgentMode(
+                if (desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            )
+            .apply {
+                if (desktopMode) userAgentOverride(DESKTOP_USER_AGENT)
+            }
+            .build()
+        val session = GeckoSession(sessionSettings)
+        val state = TabSessionState(tabId = targetId, session = session)
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                s: GeckoSession,
+                uri: String?,
+                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
+                val clean = uri.orEmpty()
+                state.url = clean
+                if (activeTabId == targetId && clean.isNotBlank()) {
+                    onActiveUrlChanged?.invoke(targetId, clean)
+                }
+            }
+
+            override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) {
+                state.canGoBack = canGoBack
+            }
+
+            override fun onCanGoForward(s: GeckoSession, canGoForward: Boolean) {
+                state.canGoForward = canGoForward
+            }
+        }
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(s: GeckoSession, title: String?) {
+                state.title = title.orEmpty()
+            }
+
+            override fun onExternalResponse(s: GeckoSession, response: WebResponse) {
+                val length = response.headers["content-length"]?.toLongOrNull() ?: -1L
+                val disp = response.headers["content-disposition"]
+                val mime = response.headers["content-type"]
+                handleDownloadRequest(
+                    url = response.uri,
+                    userAgent = DESKTOP_USER_AGENT,
+                    contentDisposition = disp,
+                    mimetype = mime,
+                    contentLength = length
+                )
+            }
+        }
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStop(s: GeckoSession, success: Boolean) {
+                if (state.url.isNotBlank()) {
+                    recordVisitedUrl(state.url, state.title)
+                }
+                saveTabsState()
+                captureTabPreview(targetId)
+            }
+        }
+        session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                s: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission
+            ): GeckoResult<Int>? {
+                val origin = runCatching { android.net.Uri.parse(perm.uri).host }.getOrNull() ?: perm.uri
+                val allow = when (perm.permission) {
+                    GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> {
+                        if (allowLocation) {
+                            recordAllowedPermission(origin, "Location")
+                            true
+                        } else false
+                    }
+                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> false
+                    else -> true
+                }
+                val v = if (allow) {
+                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                } else {
+                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                }
+                return GeckoResult.fromValue(v)
+            }
+
+            override fun onMediaPermissionRequest(
+                s: GeckoSession,
+                uri: String,
+                video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+                callback: GeckoSession.PermissionDelegate.MediaCallback
+            ) {
+                val origin = runCatching { android.net.Uri.parse(uri).host }.getOrNull() ?: uri
+                val vSrc = if (allowCamera && !video.isNullOrEmpty()) {
+                    recordAllowedPermission(origin, "Camera")
+                    video[0]
+                } else null
+                val aSrc = if (allowMicrophone && !audio.isNullOrEmpty()) {
+                    recordAllowedPermission(origin, "Microphone")
+                    audio[0]
+                } else null
+                if (vSrc != null || aSrc != null) {
+                    callback.grant(vSrc, aSrc)
+                } else {
+                    callback.reject()
+                }
+            }
+        }
+        bridgeExtension?.let { attachExtensionToSession(state, it) }
+        session.open(rt)
+        return state
+    }
+
+    private fun getOrCreateSessionState(context: Context, tabId: String? = null): TabSessionState {
         init(context)
         val targetId = tabId ?: activeTabId ?: nextTabId()
-        synchronized(tabWebViews) {
-            val existing = tabWebViews[targetId]
-            if (existing != null) {
-                (existing.parent as? ViewGroup)?.removeView(existing)
+        synchronized(tabSessions) {
+            tabSessions[targetId]?.let {
                 activeTabId = targetId
                 hasActiveSession = true
-                return existing
+                return it
             }
-            val created = WebView(context.applicationContext).apply {
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.databaseEnabled = true
-                settings.cacheMode = WebSettings.LOAD_DEFAULT
-                settings.javaScriptCanOpenWindowsAutomatically = true
-                settings.setSupportMultipleWindows(false)
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                CookieManager.getInstance().setAcceptCookie(true)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                applyDesktopSettings(this, desktopMode)
-                webViewClient = WebViewClient()
-                webChromeClient = WebChromeClient()
-                val w = if (desktopMode) 1280 else 1080
-                val h = if (desktopMode) 800 else 1920
-                measure(
-                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
-                )
-                layout(0, 0, w, h)
-            }
-            tabWebViews[targetId] = created
+            val created = createSessionState(context.applicationContext, targetId)
+            tabSessions[targetId] = created
             if (!tabIds.contains(targetId)) tabIds.add(targetId)
             activeTabId = targetId
             hasActiveSession = true
@@ -652,78 +901,109 @@ object WebViewController : WebBrowserController {
         }
     }
 
+    fun getOrCreateGeckoView(context: Context, tabId: String? = null): GeckoView {
+        val state = getOrCreateSessionState(context, tabId)
+        val existingView = state.view
+        if (existingView != null) {
+            (existingView.parent as? ViewGroup)?.removeView(existingView)
+            if (existingView.session !== state.session) {
+                existingView.setSession(state.session)
+            }
+            return existingView
+        }
+        val gv = GeckoView(context.applicationContext).apply {
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+            isNestedScrollingEnabled = false
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
+            setSession(state.session)
+        }
+        state.view = gv
+        return gv
+    }
+
+    fun currentUrl(tabId: String? = activeTabId): String {
+        val id = resolveTabId(tabId)
+        return synchronized(tabSessions) { tabSessions[id]?.url.orEmpty() }
+    }
+
+    fun currentTitle(tabId: String? = activeTabId): String {
+        val id = resolveTabId(tabId)
+        return synchronized(tabSessions) { tabSessions[id]?.title.orEmpty() }
+    }
+
     private fun resolveTabId(tabId: String?): String {
         val cleaned = tabId?.trim().orEmpty()
         if (cleaned.isNotEmpty()) return cleaned
-        return activeTabId ?: synchronized(tabWebViews) {
-            tabWebViews.keys.firstOrNull() ?: nextTabId()
+        return activeTabId ?: synchronized(tabSessions) {
+            tabSessions.keys.firstOrNull() ?: nextTabId()
         }
     }
 
-    private fun requireWebView(tabId: String?): WebView? {
+    private fun requireSessionState(tabId: String?): TabSessionState? {
         val id = resolveTabId(tabId)
-        return synchronized(tabWebViews) { tabWebViews[id] }
+        return synchronized(tabSessions) { tabSessions[id] }
     }
 
     private fun <T> runOnMainSync(
         tabId: String? = null,
         timeoutSec: Long = 10,
-        block: (WebView, String) -> T
+        block: (TabSessionState, String) -> T
     ): Result<T> {
         val targetId = resolveTabId(tabId)
-        val existing = requireWebView(targetId)
+        val existing = requireSessionState(targetId)
         val ctx = appContext
         if (existing == null && ctx == null) {
-            return Result.failure(IllegalStateException("No active WebView context initialized."))
+            return Result.failure(IllegalStateException("No active GeckoView context initialized."))
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            val wv = existing ?: getOrCreateWebView(ctx!!, targetId)
-            return runCatching { block(wv, targetId) }
+            val st = existing ?: getOrCreateSessionState(ctx!!, targetId)
+            return runCatching { block(st, targetId) }
         }
         val latch = CountDownLatch(1)
         var result: Result<T> = Result.failure(IllegalStateException("Timed out"))
         mainHandler.post {
-            val wv = requireWebView(targetId) ?: getOrCreateWebView(ctx!!, targetId)
-            result = runCatching { block(wv, targetId) }
+            val st = requireSessionState(targetId) ?: getOrCreateSessionState(ctx!!, targetId)
+            result = runCatching { block(st, targetId) }
             latch.countDown()
         }
         latch.await(timeoutSec, TimeUnit.SECONDS)
         return result
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun applyDesktopSettings(wv: WebView, enabled: Boolean) {
-        wv.settings.userAgentString = if (enabled) DESKTOP_USER_AGENT else null
-        wv.settings.useWideViewPort = enabled
-        wv.settings.loadWithOverviewMode = enabled
+    private fun applyDesktopSettings(st: TabSessionState, enabled: Boolean) {
+        st.session.settings.userAgentMode = if (enabled) {
+            GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+        } else {
+            GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        }
+        st.session.settings.userAgentOverride = if (enabled) DESKTOP_USER_AGENT else null
     }
 
     fun setDesktopMode(enabled: Boolean, tabId: String? = null): JSONObject {
         desktopMode = enabled
-        val existing = requireWebView(tabId)
+        val existing = requireSessionState(tabId)
         if (existing == null) {
             return JSONObject()
                 .put("desktop_mode", enabled)
                 .put("applied_to_future_tabs", true)
         }
-        val res = runOnMainSync(tabId = tabId) { wv, id ->
-            applyDesktopSettings(wv, enabled)
-            val w = if (enabled) 1280 else 1080
-            val h = if (enabled) 800 else 1920
-            if (wv.parent == null) {
-                wv.measure(
-                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
-                )
-                wv.layout(0, 0, w, h)
-            }
-            if (!wv.url.isNullOrBlank()) {
-                wv.reload()
+        val res = runOnMainSync(tabId = tabId) { st, id ->
+            applyDesktopSettings(st, enabled)
+            if (st.url.isNotBlank()) {
+                st.session.reload()
             }
             JSONObject()
                 .put("desktop_mode", enabled)
                 .put("tab_id", id)
-                .put("reloaded", !wv.url.isNullOrBlank())
+                .put("reloaded", st.url.isNotBlank())
         }
         return res.getOrElse { JSONObject().put("error", it.message ?: "Failed to set desktop mode") }
     }
@@ -733,9 +1013,9 @@ object WebViewController : WebBrowserController {
         if (target.isEmpty()) return JSONObject().put("error", "Missing url")
         val newId = nextTabId()
         hasActiveSession = true
-        val res = runOnMainSync(tabId = newId) { wv, id ->
+        val res = runOnMainSync(tabId = newId) { st, id ->
             activeTabId = id
-            wv.loadUrl(target)
+            st.session.loadUri(target)
             JSONObject()
                 .put("tab_id", id)
                 .put("url", target)
@@ -746,7 +1026,7 @@ object WebViewController : WebBrowserController {
 
     override fun switchTab(tabId: String): JSONObject {
         val id = tabId.trim()
-        val exists = synchronized(tabWebViews) { tabWebViews.containsKey(id) }
+        val exists = synchronized(tabSessions) { tabSessions.containsKey(id) }
         if (!exists) return JSONObject().put("error", "Tab not found: $id")
         if (activeTabId != null && activeTabId != id) {
             captureTabPreview(activeTabId)
@@ -756,66 +1036,55 @@ object WebViewController : WebBrowserController {
     }
 
     fun listTabs(): List<BrowserTabMeta> {
-        val ctx = appContext
-        val ids = synchronized(tabWebViews) { tabWebViews.keys.toList() }
-        if (ids.isEmpty() && ctx == null) return emptyList()
-        if (ids.isEmpty()) return emptyList()
         val out = mutableListOf<BrowserTabMeta>()
-        val collect = {
-            synchronized(tabWebViews) {
-                tabWebViews.forEach { (id, wv) ->
-                    out.add(
-                        BrowserTabMeta(
-                            tabId = id,
-                            url = wv.url.orEmpty(),
-                            title = wv.title.orEmpty(),
-                            isActive = id == activeTabId
-                        )
+        synchronized(tabSessions) {
+            tabSessions.forEach { (id, st) ->
+                out.add(
+                    BrowserTabMeta(
+                        tabId = id,
+                        url = st.url,
+                        title = st.title,
+                        isActive = id == activeTabId
                     )
-                }
+                )
             }
         }
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            collect()
-            return out
-        }
-        val latch = CountDownLatch(1)
-        mainHandler.post {
-            collect()
-            latch.countDown()
-        }
-        latch.await(5, TimeUnit.SECONDS)
         return out
     }
 
     private fun evalRawJs(rawScript: String, tabId: String? = null, timeoutSec: Long = 10): JSONObject {
         val targetId = resolveTabId(tabId)
-        val existing = requireWebView(targetId)
-        val ctx = appContext
-        if (existing == null && ctx == null) {
-            return JSONObject().put("error", "No active WebView context initialized.")
+        val st = requireSessionState(targetId)
+            ?: return JSONObject().put("error", "No active GeckoView tab: $targetId")
+
+        val waitEnd = SystemClock.uptimeMillis() + 2500L
+        while (st.port == null && SystemClock.uptimeMillis() < waitEnd) {
+            try {
+                Thread.sleep(50L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                break
+            }
         }
-        val latch = CountDownLatch(1)
-        var rawResult = "null"
+        val port = st.port
+            ?: return JSONObject().put("error", "Page bridge not connected yet (tab $targetId)").put("tab_id", targetId)
+
+        val reqId = "js_${evalCounter.incrementAndGet()}"
+        val deferred = CompletableDeferred<JSONObject>()
+        pendingJsCalls[reqId] = deferred
+        val payload = JSONObject()
+            .put("id", reqId)
+            .put("script", "return ($rawScript);")
         mainHandler.post {
-            val wv = requireWebView(targetId) ?: getOrCreateWebView(ctx!!, targetId)
-            wv.evaluateJavascript(rawScript) { value ->
-                rawResult = value ?: "null"
-                latch.countDown()
+            runCatching { port.postMessage(payload) }.onFailure {
+                pendingJsCalls.remove(reqId)?.complete(JSONObject().put("error", it.message ?: "Bridge post failed"))
             }
         }
-        if (!latch.await(timeoutSec, TimeUnit.SECONDS)) {
-            return JSONObject().put("error", "JavaScript evaluation timed out")
+        val result = runBlocking {
+            withTimeoutOrNull(timeoutSec.coerceIn(1, 30) * 1000L) { deferred.await() }
         }
-        val parsed = runCatching {
-            val unquoted = org.json.JSONTokener(rawResult).nextValue()
-            when (unquoted) {
-                is String -> JSONObject(unquoted)
-                is JSONObject -> unquoted
-                else -> JSONObject().put("result", rawResult)
-            }
-        }.getOrElse { JSONObject().put("result", rawResult) }
-        return parsed.put("tab_id", targetId)
+        pendingJsCalls.remove(reqId)
+        return (result ?: JSONObject().put("error", "JavaScript evaluation timed out")).put("tab_id", targetId)
     }
 
     /**
@@ -905,8 +1174,8 @@ object WebViewController : WebBrowserController {
         if (target.isEmpty()) return JSONObject().put("error", "Missing url")
         hasActiveSession = true
         recordVisitedUrl(target)
-        val res = runOnMainSync(tabId = tabId) { wv, id ->
-            wv.loadUrl(target)
+        val res = runOnMainSync(tabId = tabId) { st, id ->
+            st.session.loadUri(target)
             JSONObject().put("navigated", target).put("tab_id", id)
         }
         return res.getOrElse { JSONObject().put("error", it.message ?: "Navigate failed") }
@@ -1128,17 +1397,17 @@ object WebViewController : WebBrowserController {
     }
 
     fun clickAt(x: Float, y: Float, tabId: String? = null): JSONObject {
-        val res = runOnMainSync(tabId = tabId) { wv, id ->
-            val downTime = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
-            val up = MotionEvent.obtain(downTime, downTime + 40, MotionEvent.ACTION_UP, x, y, 0)
-            wv.dispatchTouchEvent(down)
-            wv.dispatchTouchEvent(up)
-            down.recycle()
-            up.recycle()
-            val cssX = (x / wv.resources.displayMetrics.density).toInt()
-            val cssY = (y / wv.resources.displayMetrics.density).toInt()
-            wv.evaluateJavascript(tapRippleJs(cssX.toString(), cssY.toString()), null)
+        val res = runOnMainSync(tabId = tabId) { st, id ->
+            val gv = st.view
+            if (gv != null) {
+                val downTime = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+                val up = MotionEvent.obtain(downTime, downTime + 40, MotionEvent.ACTION_UP, x, y, 0)
+                gv.dispatchTouchEvent(down)
+                gv.dispatchTouchEvent(up)
+                down.recycle()
+                up.recycle()
+            }
             JSONObject().put("clicked_at", "$x,$y").put("tab_id", id)
         }
         return res.getOrElse { JSONObject().put("error", it.message ?: "click_at failed") }
@@ -1292,9 +1561,9 @@ object WebViewController : WebBrowserController {
     }
 
     fun goBack(tabId: String? = null): JSONObject {
-        val res = runOnMainSync(tabId = tabId) { wv, id ->
-            if (wv.canGoBack()) {
-                wv.goBack()
+        val res = runOnMainSync(tabId = tabId) { st, id ->
+            if (st.canGoBack) {
+                st.session.goBack()
                 JSONObject().put("backed", true).put("tab_id", id)
             } else {
                 JSONObject().put("backed", false).put("error", "Cannot go back")
@@ -1304,9 +1573,9 @@ object WebViewController : WebBrowserController {
     }
 
     fun goForward(tabId: String? = null): JSONObject {
-        val res = runOnMainSync(tabId = tabId) { wv, id ->
-            if (wv.canGoForward()) {
-                wv.goForward()
+        val res = runOnMainSync(tabId = tabId) { st, id ->
+            if (st.canGoForward) {
+                st.session.goForward()
                 JSONObject().put("forwarded", true).put("tab_id", id)
             } else {
                 JSONObject().put("forwarded", false).put("error", "Cannot go forward")
@@ -1316,8 +1585,8 @@ object WebViewController : WebBrowserController {
     }
 
     fun reload(tabId: String? = null): JSONObject {
-        val res = runOnMainSync(tabId = tabId) { wv, id ->
-            wv.reload()
+        val res = runOnMainSync(tabId = tabId) { st, id ->
+            st.session.reload()
             JSONObject().put("reloaded", true).put("tab_id", id)
         }
         return res.getOrElse { JSONObject().put("error", it.message ?: "reload failed") }
@@ -1514,30 +1783,40 @@ object WebViewController : WebBrowserController {
     }
 
     fun screenshot(tabId: String? = null): JSONObject {
-        val res = runOnMainSync(tabId = tabId) { wv, id ->
-            if (wv.width <= 0 || wv.height <= 0) {
-                wv.measure(
-                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
-                )
-                wv.layout(0, 0, 1080, 1920)
-            }
-            val w = wv.width.coerceAtLeast(1)
-            val h = wv.height.coerceAtLeast(1)
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            wv.draw(canvas)
-            val baos = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.PNG, 85, baos)
-            bmp.recycle()
-            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            JSONObject()
-                .put("tab_id", id)
-                .put("mimeType", "image/png")
-                .put("width", w)
-                .put("height", h)
-                .put("base64", b64)
+        val targetId = resolveTabId(tabId)
+        val st = requireSessionState(targetId)
+            ?: return JSONObject().put("error", "No active GeckoView tab: $targetId")
+        val gv = st.view ?: return JSONObject().put("error", "GeckoView not attached to screen")
+        val latch = CountDownLatch(1)
+        var out = JSONObject().put("error", "Screenshot timed out")
+        mainHandler.post {
+            gv.capturePixels().accept(
+                { bmp ->
+                    if (bmp != null) {
+                        val baos = ByteArrayOutputStream()
+                        bmp.compress(Bitmap.CompressFormat.PNG, 85, baos)
+                        val w = bmp.width
+                        val h = bmp.height
+                        bmp.recycle()
+                        val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                        out = JSONObject()
+                            .put("tab_id", targetId)
+                            .put("mimeType", "image/png")
+                            .put("width", w)
+                            .put("height", h)
+                            .put("base64", b64)
+                    } else {
+                        out = JSONObject().put("error", "Empty pixel buffer")
+                    }
+                    latch.countDown()
+                },
+                { err ->
+                    out = JSONObject().put("error", err?.message ?: "Screenshot failed")
+                    latch.countDown()
+                }
+            )
         }
-        return res.getOrElse { JSONObject().put("error", it.message ?: "Screenshot failed") }
+        latch.await(10, TimeUnit.SECONDS)
+        return out
     }
 }

@@ -60,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -104,7 +105,8 @@ internal enum class SettingsPage {
     APPEARANCES,
     STYLES,
     SANDBOX,
-    SANDBOX_STATS
+    SANDBOX_STATS,
+    CONTEXT_MEMORY
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -162,6 +164,7 @@ internal fun SettingsScreen(
             SettingsPage.APPEARANCES -> page = SettingsPage.MAIN
             SettingsPage.SANDBOX -> page = SettingsPage.MAIN
             SettingsPage.SANDBOX_STATS -> page = SettingsPage.SANDBOX
+            SettingsPage.CONTEXT_MEMORY -> page = SettingsPage.MAIN
             SettingsPage.STYLES -> page = SettingsPage.APPEARANCES
             SettingsPage.WEB_SEARCH,
             SettingsPage.NEURAL_VOICE,
@@ -215,6 +218,7 @@ internal fun SettingsScreen(
                             SettingsPage.STYLES -> "Styles"
                             SettingsPage.SANDBOX -> "Sandbox"
                             SettingsPage.SANDBOX_STATS -> "Sandbox Stats"
+                            SettingsPage.CONTEXT_MEMORY -> "Context & Memory"
                         },
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -329,6 +333,132 @@ internal fun SettingsScreen(
                         subtitle = "Style: ${viewModel.uiStyle.displayName}",
                         onClick = { page = SettingsPage.APPEARANCES }
                     )
+                    SettingsRow(
+                        icon = Lucide.Layers,
+                        title = "Context & Memory",
+                        subtitle = "Thinking window & tool-call summaries",
+                        onClick = { page = SettingsPage.CONTEXT_MEMORY }
+                    )
+                }
+
+                SettingsPage.CONTEXT_MEMORY -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Preserve Recent Thinking",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color(0xFFE3E3E3)
+                            )
+                            Text(
+                                text = "Keep <think> reasoning blocks for the last ${viewModel.recentThinkingWindowTurns} assistant turns instead of trimming all past thinking. Uses more tokens.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF8E918F)
+                            )
+                        }
+                        Switch(
+                            checked = viewModel.preserveRecentThinking,
+                            onCheckedChange = { viewModel.setPreserveRecentThinkingEnabled(it) }
+                        )
+                    }
+                    if (viewModel.preserveRecentThinking) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Thinking Window",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFE3E3E3)
+                                )
+                                Text(
+                                    text = "${viewModel.recentThinkingWindowTurns} ${if (viewModel.recentThinkingWindowTurns == 1) "turn" else "turns"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFE3E3E3)
+                                )
+                            }
+                            Slider(
+                                value = viewModel.recentThinkingWindowTurns.toFloat(),
+                                onValueChange = { viewModel.setRecentThinkingWindowTurnsValue(it.roundToInt()) },
+                                valueRange = 1f..6f,
+                                steps = 4,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFFE3E3E3),
+                                    activeTrackColor = Color(0xFFE3E3E3),
+                                    inactiveTrackColor = Color(0xFF282A2C)
+                                )
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Sliding Tool Call Context",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color(0xFFE3E3E3)
+                            )
+                            Text(
+                                text = "Keep full tool call details & outputs for the last ${viewModel.toolCallWindowTurns} assistant turns, and compact summaries for older turns. Off by default to trim tool calls.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF8E918F)
+                            )
+                        }
+                        Switch(
+                            checked = viewModel.includeToolLogsSummary,
+                            onCheckedChange = { viewModel.setIncludeToolLogsSummaryEnabled(it) }
+                        )
+                    }
+                    if (viewModel.includeToolLogsSummary) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Full Tool Context Window",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFE3E3E3)
+                                )
+                                Text(
+                                    text = "${viewModel.toolCallWindowTurns} ${if (viewModel.toolCallWindowTurns == 1) "turn" else "turns"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFE3E3E3)
+                                )
+                            }
+                            Slider(
+                                value = viewModel.toolCallWindowTurns.toFloat(),
+                                onValueChange = { viewModel.setToolCallWindowTurnsValue(it.roundToInt()) },
+                                valueRange = 1f..6f,
+                                steps = 4,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color(0xFFE3E3E3),
+                                    activeTrackColor = Color(0xFFE3E3E3),
+                                    inactiveTrackColor = Color(0xFF282A2C)
+                                )
+                            )
+                        }
+                    }
                 }
 
                 SettingsPage.APPEARANCES -> {
@@ -355,7 +485,7 @@ internal fun SettingsScreen(
                                 Text(
                                     text = style.displayName,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = if (isSelected) Color(0xFFA8C7FA) else Color(0xFFE3E3E3)
+                                    color = if (isSelected) Color(0xFFE3E3E3) else Color(0xFFE3E3E3)
                                 )
                                 Text(
                                     text = style.description,
@@ -367,7 +497,7 @@ internal fun SettingsScreen(
                                 Icon(
                                     Lucide.Check,
                                     contentDescription = "Selected",
-                                    tint = Color(0xFFA8C7FA),
+                                    tint = Color(0xFFE3E3E3),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -398,9 +528,9 @@ internal fun SettingsScreen(
                         Text(
                             text = "Add API",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFFA8C7FA)
+                            color = Color(0xFFE3E3E3)
                         )
-                        Icon(Lucide.Plus, contentDescription = "Add API", tint = Color(0xFFA8C7FA), modifier = Modifier.size(20.dp))
+                        Icon(Lucide.Plus, contentDescription = "Add API", tint = Color(0xFFE3E3E3), modifier = Modifier.size(20.dp))
                     }
 
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -516,8 +646,8 @@ internal fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Define model", color = Color(0xFFA8C7FA), style = MaterialTheme.typography.titleMedium)
-                            Icon(Lucide.Plus, contentDescription = "Define model", tint = Color(0xFFA8C7FA), modifier = Modifier.size(20.dp))
+                            Text("Define model", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.titleMedium)
+                            Icon(Lucide.Plus, contentDescription = "Define model", tint = Color(0xFFE3E3E3), modifier = Modifier.size(20.dp))
                         }
 
                         val savedForApi = viewModel.models.filter { it.apiId == currentApi.id }
@@ -545,7 +675,7 @@ internal fun SettingsScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 m.displayName,
-                                                color = if (isActive) Color(0xFFA8C7FA) else Color(0xFFE3E3E3),
+                                                color = if (isActive) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
                                                 style = MaterialTheme.typography.bodyLarge
                                             )
                                             val flags = buildList {
@@ -557,7 +687,7 @@ internal fun SettingsScreen(
                                             Text("${m.modelId} • $flags", color = Color(0xFF8E918F), style = MaterialTheme.typography.bodySmall)
                                         }
                                         if (isActive) {
-                                            Icon(Lucide.Check, contentDescription = "Active", tint = Color(0xFFA8C7FA), modifier = Modifier.size(18.dp))
+                                            Icon(Lucide.Check, contentDescription = "Active", tint = Color(0xFFE3E3E3), modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(onClick = { editingModel = m }) {
                                             Icon(Lucide.Pencil, contentDescription = "Edit", tint = Color(0xFF8E918F), modifier = Modifier.size(16.dp))
@@ -588,7 +718,7 @@ internal fun SettingsScreen(
 
                             if (viewModel.isFetchingModels) {
                                 item {
-                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(22.dp), strokeWidth = 2.dp, color = Color(0xFFA8C7FA))
+                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(22.dp), strokeWidth = 2.dp, color = Color(0xFFE3E3E3))
                                 }
                             } else if (viewModel.fetchError != null) {
                                 item {
@@ -785,7 +915,7 @@ internal fun SettingsScreen(
                                         }
                                     }
                                 ) {
-                                    Text("Save", color = Color(0xFFA8C7FA))
+                                    Text("Save", color = Color(0xFFE3E3E3))
                                 }
                             },
                             dismissButton = {
@@ -841,8 +971,8 @@ internal fun SettingsScreen(
                                         viewModel.toggleWebSearchProvider(provider)
                                     },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFA8C7FA),
-                                        checkedTrackColor = Color(0xFF1B3A6B)
+                                        checkedThumbColor = Color(0xFFE3E3E3),
+                                        checkedTrackColor = Color(0xFF282A2C)
                                     )
                                 )
                             }
@@ -939,8 +1069,8 @@ internal fun SettingsScreen(
                                 checked = viewModel.ttsAutoSpeak,
                                 onCheckedChange = { viewModel.setTtsAutoSpeakEnabled(it) },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFFA8C7FA),
-                                    checkedTrackColor = Color(0xFF1B3A6B),
+                                    checkedThumbColor = Color(0xFFE3E3E3),
+                                    checkedTrackColor = Color(0xFF282A2C),
                                     uncheckedThumbColor = Color(0xFF8E918F),
                                     uncheckedTrackColor = Color(0xFF232426)
                                 )
@@ -956,15 +1086,15 @@ internal fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Speech Rate", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                Text(String.format("%.2fx", viewModel.ttsRate), style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8C7FA))
+                                Text(String.format("%.2fx", viewModel.ttsRate), style = MaterialTheme.typography.bodySmall, color = Color(0xFFE3E3E3))
                             }
                             Slider(
                                 value = viewModel.ttsRate,
                                 onValueChange = { viewModel.setTtsRateValue(it) },
                                 valueRange = 0.5f..2.0f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFFA8C7FA),
-                                    activeTrackColor = Color(0xFFA8C7FA),
+                                    thumbColor = Color(0xFFE3E3E3),
+                                    activeTrackColor = Color(0xFFE3E3E3),
                                     inactiveTrackColor = Color(0xFF232426)
                                 )
                             )
@@ -974,15 +1104,15 @@ internal fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Pitch", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                Text(String.format("%.2fx", viewModel.ttsPitch), style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8C7FA))
+                                Text(String.format("%.2fx", viewModel.ttsPitch), style = MaterialTheme.typography.bodySmall, color = Color(0xFFE3E3E3))
                             }
                             Slider(
                                 value = viewModel.ttsPitch,
                                 onValueChange = { viewModel.setTtsPitchValue(it) },
                                 valueRange = 0.5f..1.5f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFFA8C7FA),
-                                    activeTrackColor = Color(0xFFA8C7FA),
+                                    thumbColor = Color(0xFFE3E3E3),
+                                    activeTrackColor = Color(0xFFE3E3E3),
                                     inactiveTrackColor = Color(0xFF232426)
                                 )
                             )
@@ -997,7 +1127,7 @@ internal fun SettingsScreen(
                         ) {
                             Text(
                                 text = if (isTesting) "Stop Test" else "Test System TTS",
-                                color = Color(0xFFA8C7FA)
+                                color = Color(0xFFE3E3E3)
                             )
                         }
                     }
@@ -1026,8 +1156,8 @@ internal fun SettingsScreen(
                                     checked = viewModel.defaultedTools,
                                     onCheckedChange = { viewModel.setDefaultedToolsEnabled(it) },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFA8C7FA),
-                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                        checkedThumbColor = Color(0xFFE3E3E3),
+                                        checkedTrackColor = Color(0xFF282A2C),
                                         uncheckedThumbColor = Color(0xFF8E918F),
                                         uncheckedTrackColor = Color(0xFF232426)
                                     )
@@ -1067,8 +1197,8 @@ internal fun SettingsScreen(
                                     checked = viewModel.separateSandboxes,
                                     onCheckedChange = { viewModel.setSeparateSandboxesEnabled(it) },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFA8C7FA),
-                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                        checkedThumbColor = Color(0xFFE3E3E3),
+                                        checkedTrackColor = Color(0xFF282A2C),
                                         uncheckedThumbColor = Color(0xFF8E918F),
                                         uncheckedTrackColor = Color(0xFF232426)
                                     )
@@ -1091,8 +1221,8 @@ internal fun SettingsScreen(
                                     checked = viewModel.mountAndroidDirs,
                                     onCheckedChange = { viewModel.setMountAndroidDirsEnabled(it) },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFA8C7FA),
-                                        checkedTrackColor = Color(0xFF1B3A6B),
+                                        checkedThumbColor = Color(0xFFE3E3E3),
+                                        checkedTrackColor = Color(0xFF282A2C),
                                         uncheckedThumbColor = Color(0xFF8E918F),
                                         uncheckedTrackColor = Color(0xFF232426)
                                     )
@@ -1121,7 +1251,7 @@ internal fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = when {
                                             resetFailed -> MaterialTheme.colorScheme.error
-                                            resetDone -> Color(0xFFA8C7FA)
+                                            resetDone -> Color(0xFFE3E3E3)
                                             else -> Color(0xFF8E918F)
                                         }
                                     )
@@ -1130,7 +1260,7 @@ internal fun SettingsScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = Color(0xFFA8C7FA)
+                                        color = Color(0xFFE3E3E3)
                                     )
                                 } else {
                                     Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
@@ -1202,8 +1332,8 @@ internal fun SettingsScreen(
                                 checked = checked,
                                 onCheckedChange = onChange,
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFFA8C7FA),
-                                    checkedTrackColor = Color(0xFF1B3A6B),
+                                    checkedThumbColor = Color(0xFFE3E3E3),
+                                    checkedTrackColor = Color(0xFF282A2C),
                                     uncheckedThumbColor = Color(0xFF8E918F),
                                     uncheckedTrackColor = Color(0xFF232426)
                                 )
@@ -1237,7 +1367,7 @@ internal fun SettingsScreen(
                             resetStatusText = "Reset failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
                         }
                     }
-                }) { Text("Reset", color = Color(0xFFA8C7FA)) }
+                }) { Text("Reset", color = Color(0xFFE3E3E3)) }
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) {
@@ -1268,7 +1398,7 @@ internal fun SettingsScreen(
                 TextButton(onClick = {
                     viewModel.saveWebSearchKey(provider, keyInput)
                     editingWebSearchProvider = null
-                }) { Text("Save", color = Color(0xFFA8C7FA)) }
+                }) { Text("Save", color = Color(0xFFE3E3E3)) }
             },
             dismissButton = {
                 TextButton(onClick = { editingWebSearchProvider = null }) {
@@ -1336,7 +1466,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 color = Color(0xFF8E918F)
             )
             TextButton(onClick = { refreshKey++ }, enabled = !loading) {
-                Text("Refresh", color = Color(0xFFA8C7FA))
+                Text("Refresh", color = Color(0xFFE3E3E3))
             }
         }
 
@@ -1346,7 +1476,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFFA8C7FA))
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFFE3E3E3))
                 Text("Walking the rootfs...", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
             }
         } else if (loadError != null && stats == null) {
@@ -1357,7 +1487,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 modifier = Modifier.padding(vertical = 12.dp)
             )
             TextButton(onClick = { refreshKey++ }) {
-                Text("Retry", color = Color(0xFFA8C7FA))
+                Text("Retry", color = Color(0xFFE3E3E3))
             }
         }
 
@@ -1496,7 +1626,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 enabled = !guestLoading && s.installed && !viewModel.isGenerating,
                 modifier = Modifier.padding(top = 10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFA8C7FA),
+                    containerColor = Color(0xFFE3E3E3),
                     contentColor = Color(0xFF000000)
                 )
             ) {
@@ -1511,7 +1641,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFA8C7FA))
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFE3E3E3))
                     Text("Running commands in guest...", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
                 }
             }
@@ -1607,7 +1737,7 @@ private fun StatsUsageBar(fraction: Float) {
                 modifier = Modifier
                     .fillMaxWidth(f)
                     .height(6.dp)
-                    .background(Color(0xFFA8C7FA), RoundedCornerShape(999.dp))
+                    .background(Color(0xFFE3E3E3), RoundedCornerShape(999.dp))
             )
         }
     }
@@ -1690,7 +1820,7 @@ private fun SandboxEnvSegmentedPill(
                     .offset(x = indicatorOffset, y = 0.dp)
                     .width(indicatorWidth)
                     .height(trackHeight)
-                    .background(Color(0xFF1B3A6B), RoundedCornerShape(999.dp))
+                    .background(Color(0xFF282A2C), RoundedCornerShape(999.dp))
             )
             Row(
                 modifier = Modifier.onSizeChanged { size ->
@@ -1703,7 +1833,7 @@ private fun SandboxEnvSegmentedPill(
                 options.forEachIndexed { index, option ->
                     val isSelected = option == selected
                     val textColor by animateColorAsState(
-                        targetValue = if (isSelected) Color(0xFFA8C7FA) else Color(0xFF8E918F),
+                        targetValue = if (isSelected) Color(0xFFE3E3E3) else Color(0xFF8E918F),
                         animationSpec = tween(180),
                         label = "sandboxPillText"
                     )
@@ -1799,7 +1929,7 @@ private fun ApiEditorView(
                 )
                 if (initial == null) {
                     TextButton(onClick = { selectedProvider = null }) {
-                        Text("Change", color = Color(0xFFA8C7FA))
+                        Text("Change", color = Color(0xFFE3E3E3))
                     }
                 }
             }
@@ -1852,7 +1982,7 @@ private fun ApiEditorView(
                     )
                 }
             ) {
-                Text("Save", color = Color(0xFFA8C7FA), style = MaterialTheme.typography.titleMedium)
+                Text("Save", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.titleMedium)
             }
         }
     }
@@ -1891,7 +2021,7 @@ private fun ModelEditorDialog(
                     Switch(
                         checked = isMultimodal,
                         onCheckedChange = { isMultimodal = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFA8C7FA), checkedTrackColor = Color(0xFF1B3A6B))
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFE3E3E3), checkedTrackColor = Color(0xFF282A2C))
                     )
                 }
                 Row(
@@ -1903,7 +2033,7 @@ private fun ModelEditorDialog(
                     Switch(
                         checked = supportsTools,
                         onCheckedChange = { supportsTools = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFA8C7FA), checkedTrackColor = Color(0xFF1B3A6B))
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFE3E3E3), checkedTrackColor = Color(0xFF282A2C))
                     )
                 }
                 Row(
@@ -1915,7 +2045,7 @@ private fun ModelEditorDialog(
                     Switch(
                         checked = reasoningControl,
                         onCheckedChange = { reasoningControl = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFA8C7FA), checkedTrackColor = Color(0xFF1B3A6B))
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFE3E3E3), checkedTrackColor = Color(0xFF282A2C))
                     )
                 }
                 if (reasoningControl) {
@@ -1948,7 +2078,7 @@ private fun ModelEditorDialog(
                         )
                     )
                 }
-            }) { Text("Save", color = Color(0xFFA8C7FA)) }
+            }) { Text("Save", color = Color(0xFFE3E3E3)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Color(0xFF8E918F)) } }
     )
@@ -1960,6 +2090,6 @@ private fun minimalFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = Color(0xFFE3E3E3),
     focusedBorderColor = Color(0xFF3A4254),
     unfocusedBorderColor = Color(0xFF232426),
-    focusedLabelColor = Color(0xFFA8C7FA),
+    focusedLabelColor = Color(0xFFE3E3E3),
     unfocusedLabelColor = Color(0xFF8E918F)
 )

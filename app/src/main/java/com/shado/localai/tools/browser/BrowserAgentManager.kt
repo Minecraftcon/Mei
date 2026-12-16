@@ -345,7 +345,7 @@ object BrowserAgentManager : BrowserAgentService {
             .put("tab_id", resolvedTab)
             .put("state", session.state.name)
             .put("steps", session.steps.size)
-            .put("note", "Browser agent started in background. You will be automatically notified via <browser-agent-message> when it finishes or needs input. For long tasks, end your turn with final_message (or set a timer via wait(id='$id', seconds=120)) instead of polling or nagging with send_message.")
+            .put("note", "Browser agent started in background. Finish your turn now with final_message (e.g. 'Started browser agent — I will report back when it finishes.'); you will be notified automatically via <browser-agent-message> when the agent finishes or needs input. Do NOT poll list_agents or call wait.")
     }
 
     private fun generateAiAgentName(session: BrowserAgentSession, taskText: String) {
@@ -494,7 +494,8 @@ object BrowserAgentManager : BrowserAgentService {
                     appendLine("- Use read_text(offset, limit) for long pages, scroll(target='top'|'bottom'|'up'|'down'|y|ref|selector) to jump/scroll, query_elements(selector) to inspect inputs, and batch_actions([...]) to fill multiple fields in one turn.")
                     appendLine("- Use run_workflow(script) to chain conditional actions (if/else if/loops) in one turn using helpers: exists(sel), text(sel), click(sel), type(sel, val), select(sel, val), scroll(dir, amt), scrollTo(selOrY), sleep(ms), waitFor(sel, ms), log(...).")
                     appendLine("- eval_js supports async/await and Promise return values.")
-                    appendLine("- For long tasks or waiting on slow operations, use wait(seconds) or end with final_message when done so you can resume cleanly on follow-up.")
+                    appendLine("- `navigate` only starts loading a URL and does NOT return page content. Always follow `navigate` with `wait` (3–5s if loading) and `snapshot` / `read_text` / `screenshot` to inspect the page before navigating again.")
+                    appendLine("- For long tasks or waiting on slow operations, use larger `wait(seconds)` timers (e.g. 10–15s) or end with final_message when done so you can resume cleanly on follow-up.")
                     appendLine("- Update your checklist with `mark` (done/undone/add/remove) as you complete each step.")
                     if (hasMeiSession) {
                         appendLine("- Use `send_message(recipient='main', message=...)` whenever you need clarification, hit a blocker/CAPTCHA, or want to report a milestone.")
@@ -516,6 +517,8 @@ object BrowserAgentManager : BrowserAgentService {
                 val tools = browserAgentToolsArray(includeMainMessageTool = hasMeiSession)
                 var textOnlyNudges = 0
                 var lastFinalText = ""
+                var consecutiveNavigatesWithoutInspect = 0
+                val recentToolSignatures = ArrayDeque<String>(8)
                 for (round in 0 until 200) {
                     if (!isActive || session.state == BrowserAgentState.PAUSED) break
                     session.roundCount = round + 1
@@ -588,7 +591,7 @@ object BrowserAgentManager : BrowserAgentService {
                             session.messages.removeAt(entryIdx)
                         }
                         val hasPendingSteps = session.steps.any { !it.done }
-                        if (hasPendingSteps && textOnlyNudges < 2) {
+                        if (hasPendingSteps && (hasMeiSession || reply.isBlank()) && textOnlyNudges < 2) {
                             textOnlyNudges++
                             history.add(
                                 ApiMessage(
@@ -644,6 +647,28 @@ object BrowserAgentManager : BrowserAgentService {
                         Log.d("BrowserAgent", "[${session.agentId}] call ${call.name} args=${call.argumentsJson.take(600)}")
                         val resultObj = executeBrowserTool(session, call.name, args)
                         Log.d("BrowserAgent", "[${session.agentId}] result ${call.name} -> ${resultObj.toString().take(1200)}")
+
+                        // Non-blocking loop detector: nudge with guidelines or longer-timer hints
+                        when (call.name) {
+                            "navigate" -> consecutiveNavigatesWithoutInspect++
+                            "snapshot", "read_text", "query_elements", "screenshot" -> consecutiveNavigatesWithoutInspect = 0
+                        }
+                        val sig = "${call.name}:${call.argumentsJson.take(120)}"
+                        if (recentToolSignatures.size >= 8) recentToolSignatures.removeFirst()
+                        recentToolSignatures.addLast(sig)
+                        val repeatCount = recentToolSignatures.count { it == sig }
+
+                        val nudge = when {
+                            call.name == "navigate" && consecutiveNavigatesWithoutInspect >= 2 ->
+                                "You have called `navigate` $consecutiveNavigatesWithoutInspect times without inspecting the page. `navigate` only starts loading—use `wait(seconds=4..8)` if needed and then call `snapshot`, `read_text`, or `screenshot` to see what loaded before navigating again."
+                            repeatCount >= 3 ->
+                                "Repeated `${call.name}` ($repeatCount times in recent rounds). If waiting on slow content/JS, use a bigger `wait(seconds=10..15)` timer; otherwise inspect with `snapshot`/`read_text` or try a different approach."
+                            else -> null
+                        }
+                        if (nudge != null) {
+                            resultObj.put("loop_nudge", nudge)
+                            Log.d("BrowserAgent", "[${session.agentId}] nudge: $nudge")
+                        }
                         if (call.name == "screenshot" && activeIsMultimodal) {
                             val b64 = resultObj.optString("base64").trim()
                             if (b64.isNotEmpty()) {

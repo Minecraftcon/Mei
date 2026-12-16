@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
         setContent {
             val vm: ChatViewModel = viewModel()
-            LocalAITheme(useGeminiStyle = vm.uiStyle == UiStyle.GEMINI) {
+            LocalAITheme(uiStyle = vm.uiStyle) {
                 if (vm.showSandboxSetup) {
                     SandboxSetupScreen(
                         initialNetworking = vm.sandboxNetworking,
