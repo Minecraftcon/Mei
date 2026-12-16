@@ -20,8 +20,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,12 +44,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Stop
+import com.shado.localai.ui.theme.appIcon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -75,11 +82,18 @@ import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Menu
+import com.composables.icons.lucide.MessageCirclePlus
 import com.composables.icons.lucide.Square
+import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.X
 import com.shado.localai.tools.browser.BrowserAgentSession
 import com.shado.localai.tools.browser.BrowserAgentState
+import com.shado.localai.tools.browser.PendingAccessRequest
+import com.shado.localai.tools.browser.PendingTabSwitch
 import org.json.JSONObject
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BrowserAgentPanel(
     session: BrowserAgentSession?,
@@ -90,10 +104,26 @@ fun BrowserAgentPanel(
     agentCount: Int = 1,
     onRotateAgent: () -> Unit = {},
     onCreateAgent: (String) -> Unit = {},
+    userAgents: List<BrowserAgentSession> = emptyList(),
+    activeTabId: String? = null,
+    pendingAccessRequest: PendingAccessRequest? = null,
+    onResolveAccess: (String, Boolean) -> Unit = { _, _ -> },
+    onSwitchTab: (String) -> Unit = {},
+    onDeleteAgents: (List<String>) -> Unit = {},
+    onSelectAgent: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var dragOffset by remember { mutableStateOf(0f) }
     var msgInput by remember { mutableStateOf("") }
+    var showAgentMenu by remember { mutableStateOf(false) }
+    var pendingTabSwitch by remember { mutableStateOf<PendingTabSwitch?>(null) }
+    val selectedAgentIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    LaunchedEffect(isExpanded) {
+        if (!isExpanded) {
+            showAgentMenu = false
+            selectedAgentIds.clear()
+        }
+    }
     val isRunning = session?.state == BrowserAgentState.EXECUTING ||
         session?.state == BrowserAgentState.PLANNING
 
@@ -109,6 +139,7 @@ fun BrowserAgentPanel(
             )
             .then(if (isExpanded) Modifier.height(340.dp) else Modifier)
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth()) {
             AnimatedVisibility(visible = isRunning) {
                 LinearProgressIndicator(
@@ -153,6 +184,16 @@ fun BrowserAgentPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (isExpanded) {
+                        Icon(
+                            imageVector = appIcon(Lucide.Menu, Icons.Rounded.Menu),
+                            contentDescription = "Agents",
+                            tint = Color(0xFF9AA0A6),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { showAgentMenu = true }
+                        )
+                    }
                     if (session == null) {
                         if (!isExpanded) {
                             GeminiStarIcon(size = 18.dp)
@@ -165,21 +206,13 @@ fun BrowserAgentPanel(
                         }
                     } else {
                         Text(
-                            text = session.displayName,
+                            text = session.chatName.ifBlank { session.displayName },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFE3E3E3)
-                        )
-                    }
-                    if (session != null && agentCount > 1) {
-                        Text(
-                            text = "↻ $agentCount",
-                            fontSize = 11.sp,
-                            color = Color(0xFF9FB4FF),
-                            modifier = Modifier
-                                .background(Color(0xFF1A1E2A), RoundedCornerShape(6.dp))
-                                .clickable { onRotateAgent() }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                            color = Color(0xFFE3E3E3),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 170.dp)
                         )
                     }
                     if (session != null) {
@@ -205,7 +238,7 @@ fun BrowserAgentPanel(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Lucide.Square,
+                                    imageVector = appIcon(Lucide.Square, Icons.Rounded.Stop),
                                     contentDescription = "Stop",
                                     tint = Color(0xFFF28B82),
                                     modifier = Modifier.size(11.dp)
@@ -218,7 +251,7 @@ fun BrowserAgentPanel(
                         label = "agentPanelChevron"
                     )
                     Icon(
-                        imageVector = Lucide.ChevronUp,
+                        imageVector = appIcon(Lucide.ChevronUp, Icons.Rounded.ExpandLess),
                         contentDescription = if (isExpanded) "Collapse" else "Expand",
                         tint = Color(0xFF9AA0A6),
                         modifier = Modifier
@@ -229,8 +262,7 @@ fun BrowserAgentPanel(
             }
 
             if (isExpanded) {
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
+                Spacer(Modifier.height(4.dp))
 
                 val listState = androidx.compose.foundation.lazy.rememberLazyListState()
                 val lastEntry = session?.messages?.lastOrNull()
@@ -290,9 +322,8 @@ fun BrowserAgentPanel(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.clickable {
-                                val task = msgInput.trim().ifEmpty { "Inspect this page and await instructions." }
                                 msgInput = ""
-                                onCreateAgent(task)
+                                onCreateAgent("")
                             }
                         ) {
                             GeminiStarIcon(
@@ -314,13 +345,36 @@ fun BrowserAgentPanel(
                         }
                     }
                 } else {
-                androidx.compose.foundation.lazy.LazyColumn(
-                    state = listState,
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxWidth()
                 ) {
+                    if (session.messages.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.Center)
+                                .padding(bottom = 52.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "What's next?",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFE3E3E3)
+                            )
+                        }
+                    } else {
+                        androidx.compose.foundation.lazy.LazyColumn(
+                            state = listState,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                top = 14.dp,
+                                bottom = 72.dp
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                     items(session.messages.size) { idx ->
                         val entry = session.messages[idx]
                             val fromSubagent = entry.sender == session.agentId
@@ -366,7 +420,7 @@ fun BrowserAgentPanel(
                                                 color = Color(0xFF7A7E85)
                                             )
                                             Icon(
-                                                imageVector = if (thoughtExpanded) Lucide.ChevronDown else Lucide.ChevronRight,
+                                                imageVector = if (thoughtExpanded) appIcon(Lucide.ChevronDown, Icons.Rounded.ExpandMore) else appIcon(Lucide.ChevronRight, Icons.Rounded.ChevronRight),
                                                 contentDescription = null,
                                                 tint = Color(0xFF7A7E85),
                                                 modifier = Modifier.size(13.dp)
@@ -418,7 +472,7 @@ fun BrowserAgentPanel(
                                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                     ) {
                                                         Icon(
-                                                            imageVector = Lucide.Globe,
+                                                            imageVector = appIcon(Lucide.Globe, Icons.Rounded.Language),
                                                             contentDescription = null,
                                                             tint = Color(0xFF8AB4F8),
                                                             modifier = Modifier.size(12.dp)
@@ -456,78 +510,281 @@ fun BrowserAgentPanel(
                             }
                         }
                     }
-                }
-
-                if (session != null) {
-                    Row(
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(18.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xFF0A0B0E), Color.Transparent)
+                                    )
+                                )
+                        )
+                    }
+                    Box(
                         modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(80.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        Color(0xFF0A0B0E).copy(alpha = 0.88f),
+                                        Color(0xFF0A0B0E)
+                                    )
+                                )
+                            )
+                    )
+                    if (pendingAccessRequest != null) {
+                        AgentInlinePromptCard(
+                            title = "Let ${pendingAccessRequest.requesterChatName} access this agent?",
+                            subtitle = pendingAccessRequest.agentName,
+                            onNo = { onResolveAccess(pendingAccessRequest.requestId, false) },
+                            onYes = { onResolveAccess(pendingAccessRequest.requestId, true) },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 66.dp)
+                        )
+                    } else if (pendingTabSwitch != null) {
+                        val req = pendingTabSwitch!!
+                        AgentInlinePromptCard(
+                            title = "Switch Tabs ?",
+                            subtitle = req.targetTabTitle.takeIf { it.isNotBlank() },
+                            onNo = { pendingTabSwitch = null },
+                            onYes = {
+                                onSwitchTab(req.targetTabId)
+                                pendingTabSwitch = null
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 66.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color(0xFF1E1F22),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .imePadding()
-                            .padding(top = 4.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(top = 4.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFF1A1B1E),
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 36.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.Bottom
                         ) {
                             BasicTextField(
                                 value = msgInput,
                                 onValueChange = { msgInput = it },
                                 singleLine = false,
-                                maxLines = 4,
+                                maxLines = 6,
                                 cursorBrush = SolidColor(Color(0xFFA8C7FA)),
-                                textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 13.sp),
+                                textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 14.sp),
                                 decorationBox = { inner ->
                                     Box(
                                         contentAlignment = Alignment.CenterStart,
                                         modifier = Modifier
-                                            .heightIn(min = 36.dp)
-                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            .heightIn(min = 40.dp)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
                                     ) {
                                         if (msgInput.isEmpty()) {
                                             Text(
                                                 "Message ${session.displayName}...",
-                                                color = Color(0xFF6B7280),
-                                                fontSize = 13.sp
+                                                color = Color(0xFF8E918F),
+                                                fontSize = 14.sp
                                             )
                                         }
                                         inner()
                                     }
                                 },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.weight(1f)
                             )
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isRunning) Color(0xFF3B1F22)
-                            else if (msgInput.isNotBlank()) Color(0xFFA8C7FA)
-                            else Color(0xFF1F2633),
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clickable {
-                                    if (isRunning) {
-                                        onInterrupt()
-                                    } else {
-                                        val msg = msgInput.trim()
-                                        if (msg.isNotEmpty()) {
-                                            onSendMessage(msg)
-                                            msgInput = ""
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isRunning) Color(0xFF3B1F22)
+                                else if (msgInput.isNotBlank()) Color(0xFFA8C7FA)
+                                else Color(0xFF2B2D31),
+                                modifier = Modifier
+                                    .padding(bottom = 2.dp, end = 2.dp)
+                                    .size(36.dp)
+                                    .clickable {
+                                        if (isRunning) {
+                                            onInterrupt()
+                                        } else {
+                                            val msg = msgInput.trim()
+                                            if (msg.isNotEmpty()) {
+                                                onSendMessage(msg)
+                                                msgInput = ""
+                                            }
                                         }
                                     }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isRunning) appIcon(Lucide.Square, Icons.Rounded.Stop) else appIcon(Lucide.ArrowUp, Icons.Rounded.ArrowUpward),
+                                        contentDescription = if (isRunning) "Interrupt" else "Send",
+                                        tint = if (isRunning) Color(0xFFF28B82)
+                                        else if (msgInput.isNotBlank()) Color(0xFF131314)
+                                        else Color(0xFF8E918F),
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isRunning) Lucide.Square else Lucide.ArrowUp,
-                                    contentDescription = if (isRunning) "Interrupt" else "Send",
-                                    tint = if (isRunning) Color(0xFFF28B82)
-                                    else if (msgInput.isNotBlank()) Color(0xFF062E6F)
-                                    else Color(0xFFA8C7FA),
-                                    modifier = Modifier.size(16.dp)
+                            }
+                        }
+                    }
+                }
+                }
+            }
+        }
+        }
+        if (isExpanded && showAgentMenu) {
+            Column(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xFF0A0B0E))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                val selectionMode = selectedAgentIds.isNotEmpty()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = appIcon(Lucide.X, Icons.Rounded.Close),
+                        contentDescription = if (selectionMode) "Cancel Selection" else "Close",
+                        tint = Color(0xFF9AA0A6),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable {
+                                if (selectionMode) selectedAgentIds.clear()
+                                else showAgentMenu = false
+                            }
+                    )
+                    Text(
+                        text = if (selectionMode) "${selectedAgentIds.size} selected" else "Agents",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFE3E3E3)
+                    )
+                    Spacer(Modifier.weight(1f))
+                    if (selectionMode) {
+                        Icon(
+                            imageVector = appIcon(Lucide.Trash2, Icons.Rounded.Delete),
+                            contentDescription = "Delete Selected",
+                            tint = Color(0xFFF28B82),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable {
+                                    onDeleteAgents(selectedAgentIds.toList())
+                                    selectedAgentIds.clear()
+                                }
+                        )
+                    } else {
+                        Icon(
+                            imageVector = appIcon(Lucide.MessageCirclePlus, Icons.Rounded.AddComment),
+                            contentDescription = "New Chat",
+                            tint = Color(0xFF9AA0A6),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable {
+                                    showAgentMenu = false
+                                    msgInput = ""
+                                    onCreateAgent("")
+                                }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (userAgents.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No agent chats yet",
+                            fontSize = 12.sp,
+                            color = Color(0xFF7A7E85)
+                        )
+                    }
+                } else {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        items(userAgents.size, key = { userAgents[it].agentId }) { idx ->
+                            val item = userAgents[idx]
+                            val selected = item.agentId == session?.agentId
+                            val isChecked = selectedAgentIds.contains(item.agentId)
+                            val title = item.chatName.ifBlank {
+                                item.currentGoal.takeIf { it.isNotBlank() && it != "Assigned task" }
+                                    ?: item.displayName
+                            }
+                            val rightTag = if (item.tabTitle.isNotBlank()) {
+                                "${item.tabTitle.take(12)} · ${item.displayName}"
+                            } else {
+                                item.displayName
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        when {
+                                            isChecked -> Color(0xFF282026)
+                                            selected -> Color(0xFF191D26)
+                                            else -> Color.Transparent
+                                        },
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (selectionMode) {
+                                                if (isChecked) selectedAgentIds.remove(item.agentId)
+                                                else selectedAgentIds.add(item.agentId)
+                                            } else {
+                                                onSelectAgent(item.agentId)
+                                                showAgentMenu = false
+                                                if (item.tabId.isNotBlank() && item.tabId != activeTabId) {
+                                                    pendingTabSwitch = PendingTabSwitch(
+                                                        targetTabId = item.tabId,
+                                                        targetTabTitle = item.tabTitle,
+                                                        targetTabUrl = item.tabUrl
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (isChecked) selectedAgentIds.remove(item.agentId)
+                                            else selectedAgentIds.add(item.agentId)
+                                        }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GeminiStarIcon(size = 13.dp)
+                                Text(
+                                    text = title,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected || isChecked) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isChecked) Color(0xFFF28B82) else Color(0xFFE3E3E3),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = rightTag,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF7A7E85),
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -607,5 +864,88 @@ private fun GeminiStarIcon(
                 )
             )
         )
+    }
+}
+
+@Composable
+private fun AgentInlinePromptCard(
+    title: String,
+    subtitle: String? = null,
+    onNo: () -> Unit,
+    onYes: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF1E1F22),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    color = Color(0xFFE3E3E3),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = Color(0xFF9AA0A6),
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF23262E),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onNo() }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "No",
+                            color = Color(0xFFE3E3E3),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF2B2D31),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onYes() }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "Yes",
+                            color = Color(0xFFE3E3E3),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
     }
 }

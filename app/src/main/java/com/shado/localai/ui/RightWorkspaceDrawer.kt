@@ -7,9 +7,32 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.rounded.AddBox
+import androidx.compose.material.icons.rounded.Settings
+import com.composables.icons.lucide.LayoutGrid
+import com.composables.icons.lucide.Settings
+import com.composables.icons.lucide.SquarePlus
+import com.composables.icons.lucide.X
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -50,14 +73,43 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import com.composables.icons.lucide.Accessibility
+import com.composables.icons.lucide.ArrowRight
+import com.composables.icons.lucide.Bookmark
+import com.composables.icons.lucide.Camera
+import com.composables.icons.lucide.Clipboard
+import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.LayoutGrid
+import com.composables.icons.lucide.MapPin
+import com.composables.icons.lucide.Mic
+import com.composables.icons.lucide.Settings
+import com.composables.icons.lucide.SquarePlus
+import com.composables.icons.lucide.Star
+import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.X
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Refresh
@@ -218,6 +270,11 @@ fun RightWorkspaceDrawer(
     onClose: () -> Unit
 ) {
     BackHandler { onClose() }
+
+    val drawerCtx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        com.shado.localai.tools.browser.BrowserAgentManager.init(drawerCtx)
+    }
 
     val tabs = remember { mutableStateListOf<WorkspaceTab>() }
     var activeKey by remember { mutableStateOf("home") }
@@ -1137,15 +1194,30 @@ private fun WorkspaceBrowserView(initialUrl: String) {
     var webView by remember { mutableStateOf<WebView?>(null) }
 
     var isPanelExpanded by remember { mutableStateOf(false) }
+    var showTabSwitcher by remember { mutableStateOf(false) }
+    var showBrowserSettings by remember { mutableStateOf(false) }
+    var showDownloads by remember { mutableStateOf(false) }
+    var showBookmarks by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     val activeSession = com.shado.localai.tools.browser.BrowserAgentManager.sessionForTab(activeTabId)
+    val pendingAccess = com.shado.localai.tools.browser.BrowserAgentManager.pendingAccessRequest
+    LaunchedEffect(pendingAccess?.requestId) {
+        if (pendingAccess != null) isPanelExpanded = true
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         val tabInfos = com.shado.localai.tools.WebViewController.listTabs()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -1198,30 +1270,39 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             ) {
                 Text(
                     text = "+",
-                    color = Color(0xFFA8C7FA),
+                    color = Color(0xFF9AA0A6),
                     fontSize = 13.sp,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                 )
             }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color(0xFF13151A),
-                modifier = Modifier.clickable {
-                    com.shado.localai.tools.WebViewController.clearCookies()
+        }
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (showTabSwitcher) Color(0xFF2B2D31) else Color(0xFF1E1F22),
+            modifier = Modifier.clickable {
+                if (!showTabSwitcher) {
+                    com.shado.localai.tools.WebViewController.captureTabPreview(activeTabId)
                 }
+                showBrowserSettings = false
+                showTabSwitcher = !showTabSwitcher
+            }
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
             ) {
-                Text(
-                    text = "Clear Cookies",
-                    color = Color(0xFF9AA0A6),
-                    fontSize = 10.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                Icon(
+                    imageVector = appIcon(Lucide.LayoutGrid, Icons.Rounded.AddBox),
+                    contentDescription = "Tabs",
+                    tint = if (showTabSwitcher) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
+        }
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF121316),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF23262E)),
+            color = Color(0xFF131314),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
@@ -1259,21 +1340,6 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
             }
-            IconButton(
-                onClick = {
-                    val next = !com.shado.localai.tools.WebViewController.desktopMode
-                    com.shado.localai.tools.WebViewController.setDesktopMode(next, activeTabId)
-                },
-                modifier = Modifier.size(32.dp)
-            ) {
-                val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
-                Icon(
-                    imageVector = appIcon(Lucide.Monitor, Icons.Rounded.DesktopWindows),
-                    contentDescription = "Toggle Desktop Site",
-                    tint = if (desktopOn) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
             IconButton(onClick = { webView?.reload() }, modifier = Modifier.size(32.dp)) {
                 Icon(
                     imageVector = appIcon(Lucide.RotateCcw, Icons.Rounded.Refresh),
@@ -1282,38 +1348,719 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     modifier = Modifier.size(16.dp)
                 )
             }
+            IconButton(onClick = { showOverflowMenu = !showOverflowMenu }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = appIcon(Lucide.EllipsisVertical, Icons.Rounded.MoreVert),
+                    contentDescription = "Browser Menu",
+                    tint = Color(0xFFE3E3E3),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
-        HorizontalDivider(color = Color(0xFF1D2026), thickness = 1.dp)
         var readyForWebView by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(180)
             readyForWebView = true
         }
         if (readyForWebView) {
-        key(activeTabId ?: "default") {
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                factory = { ctx ->
-                    com.shado.localai.tools.WebViewController.getOrCreateWebView(ctx, activeTabId).apply {
-                        webView = this
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                if (url != null) urlInput = url
-                            }
+        val browserAreaMode = when {
+            showDownloads -> 3
+            showBookmarks -> 4
+            showBrowserSettings -> 2
+            showTabSwitcher -> 1
+            else -> 0
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+        AnimatedContent(
+            targetState = browserAreaMode,
+            transitionSpec = {
+                (scaleIn(initialScale = 0.94f, animationSpec = tween(180)) + fadeIn(tween(180)))
+                    .togetherWith(scaleOut(targetScale = 0.94f, animationSpec = tween(150)) + fadeOut(tween(150)))
+            },
+            label = "browserTabSwitcher",
+            modifier = Modifier.fillMaxSize()
+        ) { mode ->
+            if (mode == 3) {
+                val dlList = com.shado.localai.tools.WebViewController.downloads
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF131314))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
+                            contentDescription = "Back",
+                            tint = Color(0xFFE3E3E3),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { showDownloads = false }
+                        )
+                        Text(
+                            text = "Downloads (${dlList.size})",
+                            color = Color(0xFFE3E3E3),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (dlList.isNotEmpty()) {
+                            Icon(
+                                imageVector = appIcon(Lucide.Trash2, Icons.Rounded.Delete),
+                                contentDescription = "Clear Downloads",
+                                tint = Color(0xFF7A7E85),
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { com.shado.localai.tools.WebViewController.clearDownloads() }
+                            )
                         }
-                        webChromeClient = WebChromeClient()
-                        if (this.url.isNullOrBlank()) {
-                            post { loadUrl(initialUrl) }
-                        } else {
-                            urlInput = this.url ?: initialUrl
+                    }
+                    if (dlList.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No downloads yet", color = Color(0xFF7A7E85), fontSize = 12.sp)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(dlList, key = { it.id }) { dl ->
+                                val sizeLabel = if (dl.contentLength > 0) {
+                                    String.format("%.1f MB", dl.contentLength / (1024f * 1024f))
+                                } else ""
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF1E1F22),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = appIcon(Lucide.Download, Icons.Rounded.Download),
+                                            contentDescription = null,
+                                            tint = Color(0xFF9AA0A6),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = dl.filename,
+                                                color = Color(0xFFE3E3E3),
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = listOf(dl.host, sizeLabel, dl.status).filter { it.isNotBlank() }.joinToString(" · "),
+                                                color = Color(0xFF9AA0A6),
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            )
+            } else if (mode == 4) {
+                val bmList = com.shado.localai.tools.WebViewController.bookmarks
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF131314))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
+                            contentDescription = "Back",
+                            tint = Color(0xFFE3E3E3),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { showBookmarks = false }
+                        )
+                        Text(
+                            text = "Bookmarks (${bmList.size})",
+                            color = Color(0xFFE3E3E3),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (bmList.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No bookmarks yet", color = Color(0xFF7A7E85), fontSize = 12.sp)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(bmList, key = { it.url }) { bm ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF1E1F22),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            webView?.loadUrl(bm.url)
+                                            urlInput = bm.url
+                                            showBookmarks = false
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = appIcon(Lucide.Star, Icons.Rounded.Star),
+                                            contentDescription = null,
+                                            tint = Color(0xFF9AA0A6),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = bm.title,
+                                                color = Color(0xFFE3E3E3),
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = bm.url,
+                                                color = Color(0xFF7A7E85),
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = appIcon(Lucide.X, Icons.Rounded.Close),
+                                            contentDescription = "Remove Bookmark",
+                                            tint = Color(0xFF7A7E85),
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clickable { com.shado.localai.tools.WebViewController.removeBookmark(bm.url) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (mode == 2) {
+                var jsEnabled by remember(webView) { mutableStateOf(webView?.settings?.javaScriptEnabled ?: true) }
+                var domEnabled by remember(webView) { mutableStateOf(webView?.settings?.domStorageEnabled ?: true) }
+                var statusNote by remember { mutableStateOf<String?>(null) }
+                val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF131314))
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
+                            contentDescription = "Back",
+                            tint = Color(0xFFE3E3E3),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable { showBrowserSettings = false }
+                        )
+                        Text(
+                            text = "Browser Settings",
+                            color = Color(0xFFE3E3E3),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (!statusNote.isNullOrBlank()) {
+                        Text(
+                            text = statusNote!!,
+                            color = Color(0xFF9AA0A6),
+                            fontSize = 11.sp
+                        )
+                    }
+                    Text(
+                        text = "Controls",
+                        color = Color(0xFF9AA0A6),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    BrowserSettingToggleRow(
+                        label = "Desktop Site",
+                        checked = desktopOn,
+                        onToggle = {
+                            com.shado.localai.tools.WebViewController.setDesktopMode(!desktopOn, activeTabId)
+                        }
+                    )
+                    BrowserSettingToggleRow(
+                        label = "JavaScript",
+                        checked = jsEnabled,
+                        onToggle = {
+                            jsEnabled = !jsEnabled
+                            webView?.settings?.javaScriptEnabled = jsEnabled
+                            webView?.reload()
+                        }
+                    )
+                    BrowserSettingToggleRow(
+                        label = "DOM Storage",
+                        checked = domEnabled,
+                        onToggle = {
+                            domEnabled = !domEnabled
+                            webView?.settings?.domStorageEnabled = domEnabled
+                        }
+                    )
+                    Text(
+                        text = "Cache & Privacy",
+                        color = Color(0xFF9AA0A6),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                    BrowserSettingActionRow(
+                        label = "Clear Cache",
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.clearCache()
+                            statusNote = "Cache cleared"
+                        }
+                    )
+                    BrowserSettingActionRow(
+                        label = "Clear Cookies",
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.clearCookies()
+                            statusNote = "Cookies cleared"
+                        }
+                    )
+                    BrowserSettingActionRow(
+                        label = "Clear Browsing History",
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.clearHistory()
+                            statusNote = "History cleared"
+                        }
+                    )
+                }
+            } else if (mode == 1) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF131314))
+                        .padding(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "${tabInfos.size} Tabs",
+                            color = Color(0xFFE3E3E3),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            imageVector = appIcon(Lucide.Settings, Icons.Rounded.Settings),
+                            contentDescription = "Browser Settings",
+                            tint = Color(0xFF9AA0A6),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable {
+                                    showTabSwitcher = false
+                                    showBrowserSettings = true
+                                }
+                        )
+                        Icon(
+                            imageVector = appIcon(Lucide.SquarePlus, Icons.Rounded.AddBox),
+                            contentDescription = "New Tab",
+                            tint = Color(0xFF9AA0A6),
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable {
+                                    com.shado.localai.tools.WebViewController.openTab("https://www.google.com")
+                                    showTabSwitcher = false
+                                }
+                        )
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(tabInfos, key = { it.tabId }) { tab ->
+                            val isSelected = tab.tabId == activeTabId
+                            val tileTitle = tab.title.trim()
+                                .takeIf { it.isNotBlank() && it != "about:blank" }
+                                ?: runCatching { android.net.Uri.parse(tab.url).host?.removePrefix("www.") }
+                                    .getOrNull()
+                                    ?.takeIf { !it.isNullOrBlank() }
+                                ?: "New Tab"
+                            val previewBmp = com.shado.localai.tools.WebViewController.tabPreviews[tab.tabId]
+                            val faviconBmp = com.shado.localai.tools.WebViewController.tabFavicons[tab.tabId]
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) Color(0xFF2B2D31) else Color(0xFF1E1F22),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(155.dp)
+                                    .clickable {
+                                        com.shado.localai.tools.WebViewController.switchTab(tab.tabId)
+                                        showTabSwitcher = false
+                                    }
+                            ) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(if (isSelected) Color(0xFF2B2D31) else Color(0xFF1E1F22))
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (faviconBmp != null) {
+                                            Image(
+                                                bitmap = faviconBmp.asImageBitmap(),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Lucide.Globe,
+                                                contentDescription = null,
+                                                tint = Color(0xFF9AA0A6),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = tileTitle,
+                                            color = Color(0xFFE3E3E3),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (tabInfos.size > 1) {
+                                            Icon(
+                                                imageVector = Lucide.X,
+                                                contentDescription = "Close Tab",
+                                                tint = Color(0xFF9AA0A6),
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clickable {
+                                                        com.shado.localai.tools.WebViewController.closeTab(tab.tabId)
+                                                    }
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF101216)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (previewBmp != null) {
+                                            Image(
+                                                bitmap = previewBmp.asImageBitmap(),
+                                                contentDescription = tileTitle,
+                                                contentScale = ContentScale.Crop,
+                                                alignment = Alignment.TopCenter,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = runCatching { android.net.Uri.parse(tab.url).host }.getOrNull()
+                                                    ?: tab.url.ifBlank { "Blank" },
+                                                color = Color(0xFF5F6368),
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(8.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                key(activeTabId ?: "default") {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            com.shado.localai.tools.WebViewController.getOrCreateWebView(ctx, activeTabId).apply {
+                                webView = this
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        if (url != null) urlInput = url
+                                        com.shado.localai.tools.WebViewController.captureTabPreview(activeTabId)
+                                    }
+                                }
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onReceivedIcon(view: WebView?, icon: android.graphics.Bitmap?) {
+                                        com.shado.localai.tools.WebViewController.setTabFavicon(activeTabId, icon)
+                                    }
+                                }
+                                setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+                                    com.shado.localai.tools.WebViewController.handleDownloadRequest(
+                                        url = url.orEmpty(),
+                                        userAgent = userAgent.orEmpty(),
+                                        contentDisposition = contentDisposition,
+                                        mimetype = mimetype,
+                                        contentLength = contentLength
+                                    )
+                                }
+                                if (this.url.isNullOrBlank()) {
+                                    post { loadUrl(initialUrl) }
+                                } else {
+                                    urlInput = this.url ?: initialUrl
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+        val pendingDownload = com.shado.localai.tools.WebViewController.pendingDownloadPrompt
+        androidx.compose.animation.AnimatedVisibility(
+            visible = pendingDownload != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { -it },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            pendingDownload?.let { dlPrompt ->
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF1E1F22),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Download ${dlPrompt.filename}?",
+                                color = Color(0xFFE3E3E3),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = dlPrompt.reason,
+                                color = Color(0xFF9AA0A6),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF2B2D31),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        com.shado.localai.tools.WebViewController.resolveDownloadPrompt(
+                                            allow = false,
+                                            blockHost = dlPrompt.isRepeated
+                                        )
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                                    Text(
+                                        text = if (dlPrompt.isRepeated) "Block" else "No",
+                                        color = Color(0xFFE3E3E3),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF2B2D31),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        com.shado.localai.tools.WebViewController.resolveDownloadPrompt(allow = true)
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                                    Text(
+                                        text = "Allow",
+                                        color = Color(0xFFE3E3E3),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showOverflowMenu,
+            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = tween(140)),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.94f, animationSpec = tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 6.dp, end = 8.dp)
+        ) {
+            val currentUrl = webView?.url ?: urlInput
+            val isStarred = com.shado.localai.tools.WebViewController.isBookmarked(currentUrl)
+            val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF1E1F22),
+                shadowElevation = 8.dp,
+                modifier = Modifier.width(200.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                webView?.goBack()
+                                showOverflowMenu = false
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
+                                contentDescription = "Back",
+                                tint = Color(0xFFE3E3E3),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                webView?.goForward()
+                                showOverflowMenu = false
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(Lucide.ArrowRight, Icons.AutoMirrored.Rounded.ArrowForward),
+                                contentDescription = "Forward",
+                                tint = Color(0xFFE3E3E3),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                com.shado.localai.tools.WebViewController.toggleBookmark(
+                                    url = currentUrl,
+                                    title = webView?.title
+                                )
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(Lucide.Star, Icons.Rounded.Star),
+                                contentDescription = "Bookmark",
+                                tint = if (isStarred) Color(0xFFE3E3E3) else Color(0xFF7A7E85),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = Color(0xFF2B2D31), thickness = 1.dp)
+                    BrowserMenuOptionRow(
+                        label = "Downloads",
+                        icon = appIcon(Lucide.Download, Icons.Rounded.Download),
+                        onClick = {
+                            showOverflowMenu = false
+                            showBookmarks = false
+                            showBrowserSettings = false
+                            showTabSwitcher = false
+                            showDownloads = true
+                        }
+                    )
+                    BrowserMenuOptionRow(
+                        label = "Bookmarks",
+                        icon = appIcon(Lucide.Bookmark, Icons.Rounded.Bookmark),
+                        onClick = {
+                            showOverflowMenu = false
+                            showDownloads = false
+                            showBrowserSettings = false
+                            showTabSwitcher = false
+                            showBookmarks = true
+                        }
+                    )
+                    BrowserMenuOptionRow(
+                        label = "Desktop site",
+                        icon = appIcon(Lucide.Monitor, Icons.Rounded.DesktopWindows),
+                        trailing = if (desktopOn) "On" else "Off",
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.setDesktopMode(!desktopOn, activeTabId)
+                            showOverflowMenu = false
+                        }
+                    )
+                    BrowserMenuOptionRow(
+                        label = "Settings",
+                        icon = appIcon(Lucide.Settings, Icons.Rounded.Settings),
+                        onClick = {
+                            showOverflowMenu = false
+                            showDownloads = false
+                            showBookmarks = false
+                            showTabSwitcher = false
+                            showBrowserSettings = true
+                        }
+                    )
+                }
+            }
+        }
         }
         } else {
             Box(modifier = Modifier.fillMaxWidth().weight(1f))
@@ -1354,6 +2101,21 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     tabId = activeTabId ?: "",
                     task = task
                 )
+            },
+            userAgents = com.shado.localai.tools.browser.BrowserAgentManager.userAgents(),
+            activeTabId = activeTabId,
+            pendingAccessRequest = pendingAccess,
+            onResolveAccess = { reqId, granted ->
+                com.shado.localai.tools.browser.BrowserAgentManager.resolveAccessRequest(reqId, granted)
+            },
+            onSwitchTab = { tabId ->
+                com.shado.localai.tools.WebViewController.switchTab(tabId)
+            },
+            onDeleteAgents = { ids ->
+                ids.forEach { com.shado.localai.tools.browser.BrowserAgentManager.deleteAgent(it) }
+            },
+            onSelectAgent = { agentId ->
+                com.shado.localai.tools.browser.BrowserAgentManager.selectAgentForTab(activeTabId, agentId)
             }
         )
     }
@@ -1578,6 +2340,112 @@ private fun WorkspaceTaskHistoryView(
             items(tasks, key = { it.id }) { task ->
                 WorkspaceTaskRow(task = task, onClick = { onOpenTask(task) })
             }
+        }
+    }
+}
+
+@Composable
+private fun BrowserSettingToggleRow(
+    label: String,
+    checked: Boolean,
+    onToggle: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF1E1F22),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle() }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = Color(0xFFE3E3E3),
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (checked) "On" else "Off",
+                color = if (checked) Color(0xFFE3E3E3) else Color(0xFF7A7E85),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowserSettingActionRow(
+    label: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF1E1F22),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = Color(0xFFE3E3E3),
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = appIcon(Lucide.ChevronRight, Icons.Rounded.ChevronRight),
+                contentDescription = null,
+                tint = Color(0xFF7A7E85),
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowserMenuOptionRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    trailing: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color(0xFF9AA0A6),
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            color = Color(0xFFE3E3E3),
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f)
+        )
+        if (!trailing.isNullOrBlank()) {
+            Text(
+                text = trailing,
+                color = Color(0xFF7A7E85),
+                fontSize = 11.sp
+            )
         }
     }
 }

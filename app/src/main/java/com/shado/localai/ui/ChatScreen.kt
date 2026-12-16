@@ -652,6 +652,38 @@ fun ChatScreen(viewModel: ChatViewModel) {
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
     ) {
+        LaunchedEffect(viewModel.activeConversationId, viewModel.conversations.size) {
+            val cid = viewModel.activeConversationId
+            val title = viewModel.conversations.firstOrNull { it.id == cid }?.title
+            com.shado.localai.tools.browser.BrowserAgentManager.setMainChatContext(cid, title)
+        }
+        LaunchedEffect(Unit) {
+            com.shado.localai.tools.browser.BrowserAgentManager.onOpenAgentPaneRequest = { tabId, agentId ->
+                if (!tabId.isNullOrBlank()) {
+                    com.shado.localai.tools.WebViewController.switchTab(tabId)
+                }
+                if (!agentId.isNullOrBlank() && !tabId.isNullOrBlank()) {
+                    com.shado.localai.tools.browser.BrowserAgentManager.selectAgentForTab(tabId, agentId)
+                }
+                openBrowserTrigger++
+                scope.launch { rightDrawerState.open() }
+            }
+        }
+        LaunchedEffect(viewModel.activeApi, viewModel.activeModel, viewModel.reasoningEffort) {
+            val api = viewModel.activeApi
+            val model = viewModel.activeModel
+            if (api != null && model != null) {
+                com.shado.localai.tools.browser.BrowserAgentManager.setModelContext(
+                    api = api,
+                    modelId = model.modelId,
+                    reasoningEffort = if (model.reasoningControl && !viewModel.reasoningEffort.equals("off", ignoreCase = true)) {
+                        viewModel.reasoningEffort
+                    } else null,
+                    isMultimodal = model.isMultimodal,
+                    contextLimit = model.contextLimit
+                )
+            }
+        }
         ModalNavigationDrawer(
             drawerState = rightDrawerState,
             gesturesEnabled = !showSettings && drawerState.isClosed,
@@ -679,7 +711,39 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    ModalNavigationDrawer(
+                    LaunchedEffect(viewModel.activeConversationId, viewModel.conversations.size) {
+            val cid = viewModel.activeConversationId
+            val title = viewModel.conversations.firstOrNull { it.id == cid }?.title
+            com.shado.localai.tools.browser.BrowserAgentManager.setMainChatContext(cid, title)
+        }
+        LaunchedEffect(Unit) {
+            com.shado.localai.tools.browser.BrowserAgentManager.onOpenAgentPaneRequest = { tabId, agentId ->
+                if (!tabId.isNullOrBlank()) {
+                    com.shado.localai.tools.WebViewController.switchTab(tabId)
+                }
+                if (!agentId.isNullOrBlank() && !tabId.isNullOrBlank()) {
+                    com.shado.localai.tools.browser.BrowserAgentManager.selectAgentForTab(tabId, agentId)
+                }
+                openBrowserTrigger++
+                scope.launch { rightDrawerState.open() }
+            }
+        }
+        LaunchedEffect(viewModel.activeApi, viewModel.activeModel, viewModel.reasoningEffort) {
+            val api = viewModel.activeApi
+            val model = viewModel.activeModel
+            if (api != null && model != null) {
+                com.shado.localai.tools.browser.BrowserAgentManager.setModelContext(
+                    api = api,
+                    modelId = model.modelId,
+                    reasoningEffort = if (model.reasoningControl && !viewModel.reasoningEffort.equals("off", ignoreCase = true)) {
+                        viewModel.reasoningEffort
+                    } else null,
+                    isMultimodal = model.isMultimodal,
+                    contextLimit = model.contextLimit
+                )
+            }
+        }
+        ModalNavigationDrawer(
         modifier = Modifier.padding(start = chatPushDp),
         drawerState = drawerState,
         gesturesEnabled = true,

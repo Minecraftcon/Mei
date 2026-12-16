@@ -47,14 +47,33 @@ data class AgentChatEntry(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
+data class PendingTabSwitch(
+    val targetTabId: String,
+    val targetTabTitle: String,
+    val targetTabUrl: String
+)
+
+data class PendingAccessRequest(
+    val requestId: String,
+    val agentId: String,
+    val agentName: String,
+    val requesterChatName: String
+)
+
 class BrowserAgentSession(
     val agentId: String,
     val tabId: String,
     initialTaskText: String,
     initialName: String = agentId,
+    val origin: String = "main",
     val createdAtMs: Long = System.currentTimeMillis()
 ) {
     var displayName by mutableStateOf(initialName)
+    var chatName by mutableStateOf("")
+    var tabTitle by mutableStateOf("")
+    var tabUrl by mutableStateOf("")
+    var userInteracted by mutableStateOf(false)
+    val grantedConversationIds = mutableSetOf<Long>()
     var state by mutableStateOf(BrowserAgentState.IDLE)
     var finishedAtMs by mutableStateOf<Long?>(null)
     var toolCallCount by mutableStateOf(0)

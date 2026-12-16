@@ -1,17 +1,25 @@
 package com.shado.localai.tools.browser
 
+import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.shado.localai.data.ApiConfig
 import com.shado.localai.data.ApiMessage
 import com.shado.localai.data.LocalAiClient
 import com.shado.localai.tools.WebViewController
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -28,6 +36,29 @@ object BrowserAgentManager : BrowserAgentService {
     val sessions = mutableStateListOf<BrowserAgentSession>()
     private val inboxMap = ConcurrentHashMap<String, ConcurrentLinkedQueue<AgentChatEntry>>()
     private val pendingMainNotifications = ConcurrentLinkedQueue<String>()
+
+    @Volatile
+    private var initialized = false
+
+    fun init(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            BrowserAgentStore.init(context)
+            val saved = BrowserAgentStore.loadAll()
+            var maxIdx = agentCounter.get()
+            for (s in saved) {
+                if (sessions.none { it.agentId == s.agentId }) {
+                    sessions.add(s)
+                    inboxMap.putIfAbsent(s.agentId, ConcurrentLinkedQueue())
+                }
+                val num = s.agentId.removePrefix("browser_agent_").toIntOrNull()
+                if (num != null && num > maxIdx) maxIdx = num
+            }
+            agentCounter.set(maxIdx)
+            initialized = true
+        }
+    }
 
     fun hasPendingMainNotifications(): Boolean = pendingMainNotifications.isNotEmpty()
 
@@ -61,7 +92,23 @@ object BrowserAgentManager : BrowserAgentService {
     private var activeContextLimit: Int = 128_000
 
     @Volatile
+    private var activeConversationId: Long = 0L
+
+    @Volatile
+    private var activeConversationTitle: String = "this chat"
+
+    @Volatile
     private var mainAgentNotifier: ((String) -> Unit)? = null
+
+    var onOpenAgentPaneRequest: ((tabId: String?, agentId: String?) -> Unit)? = null
+    var pendingAccessRequest by mutableStateOf<PendingAccessRequest?>(null)
+        private set
+    private val accessDeferreds = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    fun setMainChatContext(conversationId: Long?, title: String?) {
+        activeConversationId = conversationId ?: 0L
+        activeConversationTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: "this chat"
+    }
 
     fun setModelContext(
         api: ApiConfig?,
@@ -81,7 +128,81 @@ object BrowserAgentManager : BrowserAgentService {
         mainAgentNotifier = notifier
     }
 
-    private val selectedAgentByTab = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val selectedAgentByTab = mutableStateMapOf<String, String>()
+
+    fun userAgents(): List<BrowserAgentSession> =
+        sessions.filter { it.userInteracted && it.messages.isNotEmpty() }.asReversed()
+
+    fun selectAgentForTab(tabId: String?, agentId: String) {
+        pruneEmptyUserAgents(keepAgentId = agentId)
+        val key = tabId?.trim().orEmpty().ifEmpty { "_default" }
+        selectedAgentByTab[key] = agentId
+    }
+
+    fun pruneEmptyUserAgents(keepAgentId: String? = null) {
+        val toRemove = sessions.filter {
+            it.userInteracted && it.messages.isEmpty() && it.agentId != keepAgentId
+        }
+        for (s in toRemove) {
+            s.job?.cancel()
+            sessions.remove(s)
+            inboxMap.remove(s.agentId)
+            selectedAgentByTab.entries.removeAll { it.value == s.agentId }
+            BrowserAgentStore.deleteSession(s.agentId)
+        }
+    }
+
+    fun deleteAgent(agentId: String) {
+        val s = sessions.firstOrNull { it.agentId == agentId } ?: return
+        s.job?.cancel()
+        s.job = null
+        sessions.remove(s)
+        inboxMap.remove(s.agentId)
+        selectedAgentByTab.entries.removeAll { it.value == s.agentId }
+        BrowserAgentStore.deleteSession(s.agentId)
+    }
+
+    fun resolveAccessRequest(requestId: String, granted: Boolean) {
+        if (pendingAccessRequest?.requestId == requestId) {
+            pendingAccessRequest = null
+        }
+        accessDeferreds.remove(requestId)?.complete(granted)
+    }
+
+    fun ensureMainAccess(agentId: String): JSONObject? {
+        val session = sessions.firstOrNull { it.agentId == agentId.trim() }
+            ?: sessions.lastOrNull()
+            ?: return null
+        val convId = activeConversationId
+        if (convId in session.grantedConversationIds) return null
+
+        val reqId = "req_${System.nanoTime()}"
+        val deferred = CompletableDeferred<Boolean>()
+        accessDeferreds[reqId] = deferred
+        pendingAccessRequest = PendingAccessRequest(
+            requestId = reqId,
+            agentId = session.agentId,
+            agentName = session.chatName.ifBlank { session.displayName },
+            requesterChatName = activeConversationTitle
+        )
+        scope.launch(Dispatchers.Main) {
+            onOpenAgentPaneRequest?.invoke(session.tabId, session.agentId)
+        }
+        val granted = runBlocking {
+            withTimeoutOrNull(60_000L) { deferred.await() } ?: false
+        }
+        accessDeferreds.remove(reqId)
+        if (pendingAccessRequest?.requestId == reqId) {
+            pendingAccessRequest = null
+        }
+        return if (granted) {
+            session.grantedConversationIds.add(convId)
+            BrowserAgentStore.saveSession(session)
+            null
+        } else {
+            JSONObject().put("error", "User denied ${activeConversationTitle} access to agent ${session.agentId}")
+        }
+    }
 
     fun sessionsForTab(tabId: String?): List<BrowserAgentSession> {
         val target = tabId?.trim().orEmpty()
@@ -143,6 +264,11 @@ object BrowserAgentManager : BrowserAgentService {
                 JSONObject()
                     .put("agent_id", s.agentId)
                     .put("tab_id", s.tabId)
+                    .put("tab_title", s.tabTitle)
+                    .put("chat_name", s.chatName)
+                    .put("origin", s.origin)
+                    .put("user_interacted", s.userInteracted)
+                    .put("requires_approval", activeConversationId !in s.grantedConversationIds)
                     .put("state", s.state.name)
                     .put("current_goal", s.currentGoal)
                     .put("progress", "$doneCount/${s.steps.size}")
@@ -160,8 +286,7 @@ object BrowserAgentManager : BrowserAgentService {
     override fun assignAgent(tabId: String, task: String, name: String?): JSONObject {
         val resolvedTab = tabId.trim().ifEmpty { WebViewController.activeTabId ?: "tab_1" }
         val taskText = task.trim()
-        if (taskText.isEmpty()) return JSONObject().put("error", "Missing task description")
-        if (activeApi == null || activeModelId.isBlank()) {
+        if (taskText.isNotEmpty() && (activeApi == null || activeModelId.isBlank())) {
             return JSONObject().put("error", "No active model configured for Browser Agent")
         }
 
@@ -170,29 +295,48 @@ object BrowserAgentManager : BrowserAgentService {
         val fallbackNames = listOf("Jerry", "Maya", "Nova", "Atlas", "Cleo", "Leo")
         val initialName = name?.trim()?.takeIf { it.isNotEmpty() }
             ?: fallbackNames[(idx - 1) % fallbackNames.size]
+        val originVal = if (taskText.isEmpty()) "user" else "main"
+        val tabMeta = WebViewController.listTabs().firstOrNull { it.tabId == resolvedTab }
         val session = BrowserAgentSession(
             agentId = id,
             tabId = resolvedTab,
             initialTaskText = taskText,
-            initialName = initialName
-        )
-        val parsed = TaskXmlParser.parseTaskSteps(
-            taskText.replace(Regex("</?task>", RegexOption.IGNORE_CASE), "")
-        )
-        if (parsed.isNotEmpty()) {
-            session.steps.addAll(parsed)
-            session.currentGoal = parsed.first().title
-        } else {
-            session.steps.add(TaskStep(id = "step_1", index = 1, title = taskText.take(100)))
+            initialName = initialName,
+            origin = originVal
+        ).apply {
+            tabTitle = tabMeta?.title?.trim()?.takeIf { it.isNotBlank() && it != "about:blank" }
+                ?: runCatching { android.net.Uri.parse(tabMeta?.url.orEmpty()).host?.removePrefix("www.") }.getOrNull().orEmpty()
+            tabUrl = tabMeta?.url.orEmpty()
+            if (originVal == "main") {
+                grantedConversationIds.add(activeConversationId)
+            }
         }
-        session.state = BrowserAgentState.PLANNING
-        session.messages.add(AgentChatEntry(sender = "main", text = taskText))
-        inboxMap[id] = ConcurrentLinkedQueue()
-        sessions.add(session)
+        if (taskText.isEmpty()) {
+            pruneEmptyUserAgents(keepAgentId = id)
+            session.userInteracted = true
+            session.state = BrowserAgentState.IDLE
+            inboxMap[id] = ConcurrentLinkedQueue()
+            sessions.add(session)
+            selectAgentForTab(resolvedTab, id)
+        } else {
+            val parsed = TaskXmlParser.parseTaskSteps(
+                taskText.replace(Regex("</?task>", RegexOption.IGNORE_CASE), "")
+            )
+            if (parsed.isNotEmpty()) {
+                session.steps.addAll(parsed)
+                session.currentGoal = parsed.first().title
+            } else {
+                session.steps.add(TaskStep(id = "step_1", index = 1, title = taskText.take(100)))
+            }
+            session.state = BrowserAgentState.PLANNING
+            session.messages.add(AgentChatEntry(sender = "main", text = taskText))
+            inboxMap[id] = ConcurrentLinkedQueue()
+            sessions.add(session)
 
-        launchStateMachine(session, taskText)
-        if (name.isNullOrBlank()) {
-            generateAiAgentName(session, taskText)
+            launchStateMachine(session, taskText)
+            if (name.isNullOrBlank()) {
+                generateAiAgentName(session, taskText)
+            }
         }
 
         return JSONObject()
@@ -221,6 +365,30 @@ object BrowserAgentManager : BrowserAgentService {
             }.getOrNull()
             if (!aiName.isNullOrBlank()) {
                 session.displayName = aiName
+                BrowserAgentStore.saveSession(session)
+            }
+        }
+    }
+
+    private fun generateAiChatName(session: BrowserAgentSession, promptText: String) {
+        val api = activeApi ?: return
+        val modelId = activeModelId
+        if (modelId.isBlank()) return
+        scope.launch {
+            val prompt = "Give a concise 2 to 4 word title for this browser chat request. Reply with ONLY the title, no quotes or punctuation:\n${promptText.take(240)}"
+            val title = runCatching {
+                client.sendMessage(
+                    api = api,
+                    modelId = modelId,
+                    history = listOf(com.shado.localai.data.ChatMessage(role = "user", content = prompt))
+                ).trim().lineSequence().firstOrNull()
+                    ?.replace(Regex("[\"'`*]"), "")
+                    ?.trim()
+                    ?.take(40)
+            }.getOrNull()
+            if (!title.isNullOrBlank()) {
+                session.chatName = title
+                BrowserAgentStore.saveSession(session)
             }
         }
     }
@@ -235,10 +403,23 @@ object BrowserAgentManager : BrowserAgentService {
 
         val entry = AgentChatEntry(sender = sender, text = cleaned)
         session.lastSender = sender
+        val isUserTakeover = sender.equals("user", ignoreCase = true)
+        if (isUserTakeover) {
+            val wasUserInteracted = session.userInteracted
+            session.userInteracted = true
+            if (session.chatName.isBlank()) {
+                generateAiChatName(session, cleaned)
+            }
+            if (!wasUserInteracted) {
+                generateAiAgentName(session, cleaned)
+            }
+        }
         session.messages.add(entry)
         inboxMap.getOrPut(session.agentId) { ConcurrentLinkedQueue() }.add(entry)
+        BrowserAgentStore.saveSession(session)
 
-        if (session.state == BrowserAgentState.PAUSED ||
+        if (session.state == BrowserAgentState.IDLE ||
+            session.state == BrowserAgentState.PAUSED ||
             session.state == BrowserAgentState.COMPLETED ||
             session.state == BrowserAgentState.WAITING_MESSAGE
         ) {
@@ -262,6 +443,7 @@ object BrowserAgentManager : BrowserAgentService {
         session.finishedAtMs = System.currentTimeMillis()
         session.currentGoal = "Killed"
         selectedAgentByTab.entries.removeAll { it.value == session.agentId }
+        BrowserAgentStore.saveSession(session)
         return JSONObject()
             .put("killed", true)
             .put("agent_id", session.agentId)
@@ -281,23 +463,44 @@ object BrowserAgentManager : BrowserAgentService {
     }
 
     private fun launchStateMachine(session: BrowserAgentSession, initialPrompt: String) {
-        val api = activeApi ?: return
+        val api = activeApi
         val modelId = activeModelId
+        if (api == null || modelId.isBlank()) {
+            session.state = BrowserAgentState.FAILED
+            session.finishedAtMs = System.currentTimeMillis()
+            session.messages.add(
+                AgentChatEntry(
+                    sender = session.agentId,
+                    text = "No active model configured. Select a model in the main chat first."
+                )
+            )
+            return
+        }
         session.job?.cancel()
         session.job = scope.launch {
             try {
                 session.state = BrowserAgentState.EXECUTING
+                val hasMeiSession = session.origin != "user" || session.grantedConversationIds.isNotEmpty()
                 val systemPrompt = buildString {
                     appendLine("You are the Browser Agent State Machine controlling WebView tab '${session.tabId}'.")
                     appendLine("Operate strictly as a state machine: Task -> Goal -> Tool -> Mark.")
-                    appendLine("Tools: navigate, tabs, snapshot, read_text, query_elements, click, click_at, type, select, press_key, upload_file, drag_and_drop, batch_actions, scroll, wait, set_desktop_mode, run_workflow, screenshot, mark, send_message, final_message.")
+                    val toolList = if (hasMeiSession) {
+                        "navigate, tabs, snapshot, read_text, query_elements, click, click_at, type, select, press_key, upload_file, drag_and_drop, batch_actions, scroll, wait, set_desktop_mode, run_workflow, screenshot, mark, send_message, final_message"
+                    } else {
+                        "navigate, tabs, snapshot, read_text, query_elements, click, click_at, type, select, press_key, upload_file, drag_and_drop, batch_actions, scroll, wait, set_desktop_mode, run_workflow, screenshot, mark, final_message"
+                    }
+                    appendLine("Tools: $toolList.")
                     appendLine("- Use upload_file(ref, filename) for <input type='file'> (reads from browser_uploads/<filename> placed by the main agent).")
                     appendLine("- Use read_text(offset, limit) for long pages, scroll(target='top'|'bottom'|'up'|'down'|y|ref|selector) to jump/scroll, query_elements(selector) to inspect inputs, and batch_actions([...]) to fill multiple fields in one turn.")
                     appendLine("- Use run_workflow(script) to chain conditional actions (if/else if/loops) in one turn using helpers: exists(sel), text(sel), click(sel), type(sel, val), select(sel, val), scroll(dir, amt), scrollTo(selOrY), sleep(ms), waitFor(sel, ms), log(...).")
                     appendLine("- eval_js supports async/await and Promise return values.")
                     appendLine("- For long tasks or waiting on slow operations, use wait(seconds) or end with final_message when done so you can resume cleanly on follow-up.")
                     appendLine("- Update your checklist with `mark` (done/undone/add/remove) as you complete each step.")
-                    appendLine("- Use `send_message(recipient='main', message=...)` whenever you need clarification, hit a blocker/CAPTCHA, or want to report a milestone.")
+                    if (hasMeiSession) {
+                        appendLine("- Use `send_message(recipient='main', message=...)` whenever you need clarification, hit a blocker/CAPTCHA, or want to report a milestone.")
+                    } else {
+                        appendLine("- You are in a direct user browser session (no Mei main-chat session is attached). Reply directly to the user and call `final_message` when done.")
+                    }
                     appendLine("- Call `final_message` ONLY when the assigned task is complete or cannot proceed. Never stop with plain text alone while steps remain.")
                     appendLine("Keep responses concise; never echo full DOMs.")
                 }
@@ -310,7 +513,7 @@ object BrowserAgentManager : BrowserAgentService {
                     history.add(ApiMessage(role = "user", content = initialPrompt))
                 }
 
-                val tools = browserAgentToolsArray()
+                val tools = browserAgentToolsArray(includeMainMessageTool = hasMeiSession)
                 var textOnlyNudges = 0
                 var lastFinalText = ""
                 for (round in 0 until 200) {
@@ -494,13 +697,16 @@ object BrowserAgentManager : BrowserAgentService {
                     session.finishedAtMs = System.currentTimeMillis()
                 }
                 summarizeCompletedTurn(session, history, lastFinalText)
+                BrowserAgentStore.saveSession(session)
             } catch (t: kotlinx.coroutines.CancellationException) {
                 session.state = BrowserAgentState.PAUSED
                 session.finishedAtMs = System.currentTimeMillis()
+                BrowserAgentStore.saveSession(session)
             } catch (t: Throwable) {
                 session.state = BrowserAgentState.FAILED
                 session.finishedAtMs = System.currentTimeMillis()
                 session.logs.add("Error: ${t.message}")
+                BrowserAgentStore.saveSession(session)
                 notifyMain(
                     "<browser-agent-message agent=\"${session.agentId}\" tab=\"${session.tabId}\" status=\"failed\">${t.message}</browser-agent-message>"
                 )
@@ -755,15 +961,22 @@ object BrowserAgentManager : BrowserAgentService {
             "send_message" -> {
                 val msg = args.optString("message").trim()
                 val recipient = args.optString("recipient", "main").trim()
-                if (msg.isNotEmpty()) {
-                    session.messages.add(AgentChatEntry(sender = session.agentId, text = "→ $recipient: $msg"))
-                    if (recipient.equals("main", ignoreCase = true)) {
-                        notifyMain(
-                            "<browser-agent-message agent=\"${session.agentId}\" tab=\"${session.tabId}\">$msg</browser-agent-message>"
-                        )
+                if (recipient.equals("main", ignoreCase = true) &&
+                    session.origin == "user" &&
+                    session.grantedConversationIds.isEmpty()
+                ) {
+                    JSONObject().put("error", "No Mei main-chat session is attached to this user session.")
+                } else {
+                    if (msg.isNotEmpty()) {
+                        session.messages.add(AgentChatEntry(sender = session.agentId, text = "→ $recipient: $msg"))
+                        if (recipient.equals("main", ignoreCase = true)) {
+                            notifyMain(
+                                "<browser-agent-message agent=\"${session.agentId}\" tab=\"${session.tabId}\">$msg</browser-agent-message>"
+                            )
+                        }
                     }
+                    JSONObject().put("sent", true).put("recipient", recipient)
                 }
-                JSONObject().put("sent", true).put("recipient", recipient)
             }
             "final_message" -> {
                 val msg = args.optString("message").trim()
@@ -915,7 +1128,7 @@ object BrowserAgentManager : BrowserAgentService {
         return WebViewController.evalJs(wrapped, tabId = tabId)
     }
 
-    private fun browserAgentToolsArray(): JSONArray = JSONArray().apply {
+    private fun browserAgentToolsArray(includeMainMessageTool: Boolean = true): JSONArray = JSONArray().apply {
         put(toolDef("navigate", "Load a URL or navigate history ('back', 'forward', 'reload')", obj("url" to prop("string", "URL or 'back'|'forward'|'reload'")), listOf("url")))
         put(toolDef("tabs", "List, open, or switch browser tabs", obj(
             "action" to prop("string", "list|open|switch (default list)"),
@@ -975,10 +1188,12 @@ object BrowserAgentManager : BrowserAgentService {
             "step_id" to prop("string", "Step id (e.g. step_1) or number"),
             "text" to prop("string", "Step text for add")
         ), listOf("action")))
-        put(toolDef("send_message", "Send message to main agent or user", obj(
-            "recipient" to prop("string", "main|user"),
-            "message" to prop("string", "Message content")
-        ), listOf("recipient", "message")))
+        if (includeMainMessageTool) {
+            put(toolDef("send_message", "Send message to main agent or user", obj(
+                "recipient" to prop("string", "main|user"),
+                "message" to prop("string", "Message content")
+            ), listOf("recipient", "message")))
+        }
         put(toolDef("final_message", "Finish task and send final summary", obj(
             "message" to prop("string", "Final summary")
         ), listOf("message")))

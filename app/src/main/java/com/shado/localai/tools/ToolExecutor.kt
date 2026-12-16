@@ -35,6 +35,7 @@ data class ToolExecutionResult(
 class ToolExecutor(context: Context) {
     init {
         WebViewController.init(context)
+        com.shado.localai.tools.browser.BrowserAgentManager.init(context)
     }
     private val appContext = context.applicationContext
 

@@ -411,6 +411,7 @@ private object MarkwonCache {
             appCtx.resources.displayMetrics
         )
         val builder = Markwon.builder(appCtx)
+            .usePlugin(io.noties.markwon.SoftBreakAddsNewLinePlugin.create())
             .usePlugin(MarkwonInlineParserPlugin.create())
             .usePlugin(StrikethroughPlugin.create())
             .usePlugin(HtmlPlugin.create())

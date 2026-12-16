@@ -52,6 +52,38 @@ object WebViewController : WebBrowserController {
         private set
 
     val tabIds = mutableStateListOf<String>()
+    val tabPreviews = androidx.compose.runtime.mutableStateMapOf<String, android.graphics.Bitmap>()
+    val tabFavicons = androidx.compose.runtime.mutableStateMapOf<String, android.graphics.Bitmap>()
+
+    fun captureTabPreview(tabId: String? = activeTabId) {
+        val id = tabId ?: return
+        val wv = synchronized(tabWebViews) { tabWebViews[id] } ?: return
+        if (wv.width <= 0 || wv.height <= 0) return
+        val runCapture = {
+            runCatching {
+                val scale = (360f / wv.width.toFloat()).coerceAtMost(1f)
+                val bw = (wv.width * scale).toInt().coerceAtLeast(1)
+                val bh = (wv.height * scale).toInt().coerceAtLeast(1)
+                val bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.RGB_565)
+                val canvas = android.graphics.Canvas(bmp)
+                canvas.scale(scale, scale)
+                wv.draw(canvas)
+                tabPreviews[id] = bmp
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            runCapture()
+        } else {
+            mainHandler.post { runCapture() }
+        }
+    }
+
+    fun setTabFavicon(tabId: String?, icon: android.graphics.Bitmap?) {
+        val id = tabId ?: return
+        if (icon != null) {
+            tabFavicons[id] = icon
+        }
+    }
 
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -59,6 +91,8 @@ object WebViewController : WebBrowserController {
     fun init(context: Context) {
         if (appContext == null) {
             appContext = context.applicationContext
+            loadPermissions()
+            loadDownloadsAndBookmarks()
         }
     }
 
@@ -80,6 +114,8 @@ object WebViewController : WebBrowserController {
             val wv = tabWebViews.remove(tabId)
             (wv?.parent as? ViewGroup)?.removeView(wv)
             wv?.destroy()
+            tabPreviews.remove(tabId)
+            tabFavicons.remove(tabId)
             if (activeTabId == tabId) {
                 activeTabId = tabWebViews.keys.firstOrNull()
             }
@@ -127,6 +163,407 @@ object WebViewController : WebBrowserController {
         cm.removeAllCookies(null)
         cm.flush()
         return JSONObject().put("cookies_cleared", true)
+    }
+
+    data class BrowserPermissionGrant(
+        val origin: String,
+        val permission: String,
+        val grantedAtMs: Long
+    )
+
+    var allowCamera by mutableStateOf(false)
+        private set
+    var allowMicrophone by mutableStateOf(false)
+        private set
+    var allowLocation by mutableStateOf(false)
+        private set
+    var allowClipboard by mutableStateOf(true)
+        private set
+    val allowedPermissionHistory = mutableStateListOf<BrowserPermissionGrant>()
+
+    private fun loadPermissions() {
+        val ctx = appContext ?: return
+        val prefs = ctx.getSharedPreferences("mei_browser_permissions", Context.MODE_PRIVATE)
+        allowCamera = prefs.getBoolean("allow_camera", false)
+        allowMicrophone = prefs.getBoolean("allow_mic", false)
+        allowLocation = prefs.getBoolean("allow_location", false)
+        allowClipboard = prefs.getBoolean("allow_clipboard", true)
+        val arr = runCatching { JSONArray(prefs.getString("grants_json", "[]")) }.getOrNull() ?: return
+        allowedPermissionHistory.clear()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            allowedPermissionHistory.add(
+                BrowserPermissionGrant(
+                    origin = obj.optString("origin"),
+                    permission = obj.optString("permission"),
+                    grantedAtMs = obj.optLong("grantedAtMs", 0L)
+                )
+            )
+        }
+    }
+
+    fun setPermissionEnabled(kind: String, enabled: Boolean) {
+        when (kind) {
+            "camera" -> allowCamera = enabled
+            "mic" -> allowMicrophone = enabled
+            "location" -> allowLocation = enabled
+            "clipboard" -> allowClipboard = enabled
+        }
+        appContext?.getSharedPreferences("mei_browser_permissions", Context.MODE_PRIVATE)?.edit()
+            ?.putBoolean("allow_camera", allowCamera)
+            ?.putBoolean("allow_mic", allowMicrophone)
+            ?.putBoolean("allow_location", allowLocation)
+            ?.putBoolean("allow_clipboard", allowClipboard)
+            ?.apply()
+    }
+
+    fun recordAllowedPermission(origin: String, permission: String) {
+        val cleanOrigin = origin.trim().ifBlank { "unknown" }
+        val entry = BrowserPermissionGrant(cleanOrigin, permission, System.currentTimeMillis())
+        mainHandler.post {
+            allowedPermissionHistory.add(0, entry)
+            if (allowedPermissionHistory.size > 100) {
+                allowedPermissionHistory.removeAt(allowedPermissionHistory.lastIndex)
+            }
+            savePermissionHistory()
+        }
+    }
+
+    fun clearPermissionHistory() {
+        allowedPermissionHistory.clear()
+        savePermissionHistory()
+    }
+
+    private fun savePermissionHistory() {
+        val ctx = appContext ?: return
+        val arr = JSONArray()
+        allowedPermissionHistory.forEach { g ->
+            arr.put(
+                JSONObject()
+                    .put("origin", g.origin)
+                    .put("permission", g.permission)
+                    .put("grantedAtMs", g.grantedAtMs)
+            )
+        }
+        ctx.getSharedPreferences("mei_browser_permissions", Context.MODE_PRIVATE)
+            .edit()
+            .putString("grants_json", arr.toString())
+            .apply()
+    }
+
+    data class BrowserDownloadItem(
+        val id: String,
+        val filename: String,
+        val url: String,
+        val host: String,
+        val contentLength: Long,
+        val status: String,
+        val localPath: String = "",
+        val timestampMs: Long = System.currentTimeMillis()
+    )
+
+    data class PendingDownloadPrompt(
+        val id: String,
+        val filename: String,
+        val url: String,
+        val host: String,
+        val userAgent: String,
+        val mimetype: String,
+        val contentLength: Long,
+        val reason: String,
+        val isRepeated: Boolean
+    )
+
+    data class BrowserBookmark(
+        val url: String,
+        val title: String,
+        val addedAtMs: Long = System.currentTimeMillis()
+    )
+
+    val downloads = mutableStateListOf<BrowserDownloadItem>()
+    val bookmarks = mutableStateListOf<BrowserBookmark>()
+    var pendingDownloadPrompt by mutableStateOf<PendingDownloadPrompt?>(null)
+        private set
+    private val blockedDownloadHosts = mutableSetOf<String>()
+    private val recentHostDownloads = HashMap<String, MutableList<Long>>()
+    private val FIVE_MB_BYTES = 5L * 1024L * 1024L
+
+    private fun loadDownloadsAndBookmarks() {
+        val ctx = appContext ?: return
+        val dlPrefs = ctx.getSharedPreferences("mei_browser_downloads", Context.MODE_PRIVATE)
+        val dlArr = runCatching { JSONArray(dlPrefs.getString("downloads_json", "[]")) }.getOrNull()
+        if (dlArr != null) {
+            downloads.clear()
+            for (i in 0 until dlArr.length()) {
+                val o = dlArr.optJSONObject(i) ?: continue
+                downloads.add(
+                    BrowserDownloadItem(
+                        id = o.optString("id"),
+                        filename = o.optString("filename"),
+                        url = o.optString("url"),
+                        host = o.optString("host"),
+                        contentLength = o.optLong("contentLength", -1L),
+                        status = o.optString("status", "Done"),
+                        localPath = o.optString("localPath"),
+                        timestampMs = o.optLong("timestampMs", 0L)
+                    )
+                )
+            }
+        }
+        val bmPrefs = ctx.getSharedPreferences("mei_browser_bookmarks", Context.MODE_PRIVATE)
+        val bmArr = runCatching { JSONArray(bmPrefs.getString("bookmarks_json", "[]")) }.getOrNull()
+        if (bmArr != null) {
+            bookmarks.clear()
+            for (i in 0 until bmArr.length()) {
+                val o = bmArr.optJSONObject(i) ?: continue
+                val u = o.optString("url").trim()
+                if (u.isNotEmpty()) {
+                    bookmarks.add(
+                        BrowserBookmark(
+                            url = u,
+                            title = o.optString("title", u),
+                            addedAtMs = o.optLong("addedAtMs", 0L)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun saveDownloads() {
+        val ctx = appContext ?: return
+        val arr = JSONArray()
+        downloads.take(100).forEach { d ->
+            arr.put(
+                JSONObject()
+                    .put("id", d.id)
+                    .put("filename", d.filename)
+                    .put("url", d.url)
+                    .put("host", d.host)
+                    .put("contentLength", d.contentLength)
+                    .put("status", d.status)
+                    .put("localPath", d.localPath)
+                    .put("timestampMs", d.timestampMs)
+            )
+        }
+        ctx.getSharedPreferences("mei_browser_downloads", Context.MODE_PRIVATE)
+            .edit().putString("downloads_json", arr.toString()).apply()
+    }
+
+    private fun saveBookmarks() {
+        val ctx = appContext ?: return
+        val arr = JSONArray()
+        bookmarks.forEach { b ->
+            arr.put(
+                JSONObject()
+                    .put("url", b.url)
+                    .put("title", b.title)
+                    .put("addedAtMs", b.addedAtMs)
+            )
+        }
+        ctx.getSharedPreferences("mei_browser_bookmarks", Context.MODE_PRIVATE)
+            .edit().putString("bookmarks_json", arr.toString()).apply()
+    }
+
+    fun isBookmarked(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (clean.isEmpty()) return false
+        return bookmarks.any { it.url == clean }
+    }
+
+    fun toggleBookmark(url: String?, title: String?) {
+        val clean = url?.trim().orEmpty()
+        if (clean.isEmpty() || clean == "about:blank") return
+        val existingIdx = bookmarks.indexOfFirst { it.url == clean }
+        if (existingIdx >= 0) {
+            bookmarks.removeAt(existingIdx)
+        } else {
+            val label = title?.trim()?.takeIf { it.isNotBlank() }
+                ?: runCatching { android.net.Uri.parse(clean).host }.getOrNull()
+                ?: clean
+            bookmarks.add(0, BrowserBookmark(url = clean, title = label))
+        }
+        saveBookmarks()
+    }
+
+    fun removeBookmark(url: String) {
+        bookmarks.removeAll { it.url == url }
+        saveBookmarks()
+    }
+
+    fun clearDownloads() {
+        downloads.clear()
+        saveDownloads()
+    }
+
+    fun handleDownloadRequest(
+        url: String,
+        userAgent: String,
+        contentDisposition: String?,
+        mimetype: String?,
+        contentLength: Long
+    ) {
+        val host = runCatching { android.net.Uri.parse(url).host?.removePrefix("www.") }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: "unknown"
+        val guessed = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype)
+            .ifBlank { "download_${System.currentTimeMillis()}" }
+
+        val now = System.currentTimeMillis()
+        val recent = recentHostDownloads.getOrPut(host) { mutableListOf() }
+        recent.removeAll { now - it > 20_000L }
+        val isRepeated = host in blockedDownloadHosts || recent.isNotEmpty()
+        val isLarge = contentLength > FIVE_MB_BYTES
+
+        if (host in blockedDownloadHosts) {
+            downloads.add(
+                0,
+                BrowserDownloadItem(
+                    id = "dl_${System.nanoTime()}",
+                    filename = guessed,
+                    url = url,
+                    host = host,
+                    contentLength = contentLength,
+                    status = "Blocked"
+                )
+            )
+            saveDownloads()
+            pendingDownloadPrompt = PendingDownloadPrompt(
+                id = "dlp_${System.nanoTime()}",
+                filename = guessed,
+                url = url,
+                host = host,
+                userAgent = userAgent,
+                mimetype = mimetype.orEmpty(),
+                contentLength = contentLength,
+                reason = "Blocked repeated downloads from $host",
+                isRepeated = true
+            )
+            return
+        }
+
+        recent.add(now)
+        if (isRepeated || isLarge) {
+            val sizeMb = if (contentLength > 0) String.format("%.1f MB", contentLength / (1024f * 1024f)) else "Unknown size"
+            val reason = when {
+                isRepeated && isLarge -> "Repeated download ($sizeMb) from $host"
+                isRepeated -> "Repeated download from $host"
+                else -> "Large file ($sizeMb > 5 MB)"
+            }
+            pendingDownloadPrompt = PendingDownloadPrompt(
+                id = "dlp_${System.nanoTime()}",
+                filename = guessed,
+                url = url,
+                host = host,
+                userAgent = userAgent,
+                mimetype = mimetype.orEmpty(),
+                contentLength = contentLength,
+                reason = reason,
+                isRepeated = isRepeated
+            )
+        } else {
+            startDownload(guessed, url, host, userAgent, contentLength)
+        }
+    }
+
+    fun resolveDownloadPrompt(allow: Boolean, blockHost: Boolean = false) {
+        val prompt = pendingDownloadPrompt ?: return
+        pendingDownloadPrompt = null
+        if (allow) {
+            blockedDownloadHosts.remove(prompt.host)
+            startDownload(prompt.filename, prompt.url, prompt.host, prompt.userAgent, prompt.contentLength)
+        } else {
+            if (blockHost || prompt.isRepeated) {
+                blockedDownloadHosts.add(prompt.host)
+            }
+            downloads.add(
+                0,
+                BrowserDownloadItem(
+                    id = "dl_${System.nanoTime()}",
+                    filename = prompt.filename,
+                    url = prompt.url,
+                    host = prompt.host,
+                    contentLength = prompt.contentLength,
+                    status = "Blocked"
+                )
+            )
+            saveDownloads()
+        }
+    }
+
+    private fun startDownload(
+        filename: String,
+        url: String,
+        host: String,
+        userAgent: String,
+        contentLength: Long
+    ) {
+        val id = "dl_${System.nanoTime()}"
+        downloads.add(
+            0,
+            BrowserDownloadItem(
+                id = id,
+                filename = filename,
+                url = url,
+                host = host,
+                contentLength = contentLength,
+                status = "Downloading"
+            )
+        )
+        saveDownloads()
+        val ctx = appContext ?: return
+        Thread {
+            var finalStatus = "Failed"
+            var savedPath = ""
+            var totalBytes = contentLength
+            try {
+                val dir = java.io.File(ctx.filesDir, "browser_downloads").apply { mkdirs() }
+                val outFile = java.io.File(dir, filename)
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    instanceFollowRedirects = true
+                    if (userAgent.isNotBlank()) setRequestProperty("User-Agent", userAgent)
+                    val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+                    if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+                }
+                conn.connect()
+                if (conn.responseCode in 200..299) {
+                    if (totalBytes <= 0 && conn.contentLengthLong > 0) totalBytes = conn.contentLengthLong
+                    conn.inputStream.use { inp ->
+                        outFile.outputStream().use { out ->
+                            inp.copyTo(out)
+                        }
+                    }
+                    savedPath = outFile.absolutePath
+                    finalStatus = "Done"
+                }
+                conn.disconnect()
+            } catch (_: Throwable) {
+                finalStatus = "Failed"
+            }
+            mainHandler.post {
+                val idx = downloads.indexOfFirst { it.id == id }
+                if (idx >= 0) {
+                    downloads[idx] = downloads[idx].copy(
+                        status = finalStatus,
+                        localPath = savedPath,
+                        contentLength = totalBytes
+                    )
+                    saveDownloads()
+                }
+            }
+        }.start()
+    }
+
+    fun clearHistory(): JSONObject {
+        appContext?.getSharedPreferences("mei_browser_history", Context.MODE_PRIVATE)
+            ?.edit()?.remove("urls_json")?.apply()
+        mainHandler.post {
+            synchronized(tabWebViews) {
+                tabWebViews.values.forEach { wv -> runCatching { wv.clearHistory() } }
+            }
+        }
+        return JSONObject().put("history_cleared", true)
     }
 
     fun flushCookies() {
@@ -311,6 +748,9 @@ object WebViewController : WebBrowserController {
         val id = tabId.trim()
         val exists = synchronized(tabWebViews) { tabWebViews.containsKey(id) }
         if (!exists) return JSONObject().put("error", "Tab not found: $id")
+        if (activeTabId != null && activeTabId != id) {
+            captureTabPreview(activeTabId)
+        }
         activeTabId = id
         return JSONObject().put("active_tab", id)
     }

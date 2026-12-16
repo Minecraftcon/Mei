@@ -39,12 +39,20 @@ object BrowserAgentMcp : BuiltinMcpServer {
                     name = args.optString("name").ifBlank { null }
                 )
             }
-            "send_message" -> BrowserAgentManager.sendMessage(
-                agentId = args.optString("agent_id"),
-                sender = "main",
-                text = args.optString("message")
-            )
-            "kill" -> BrowserAgentManager.kill(args.optString("agent_id"))
+            "send_message" -> {
+                val aid = args.optString("agent_id")
+                BrowserAgentManager.ensureMainAccess(aid)?.let { return it }
+                BrowserAgentManager.sendMessage(
+                    agentId = aid,
+                    sender = "main",
+                    text = args.optString("message")
+                )
+            }
+            "kill" -> {
+                val aid = args.optString("agent_id")
+                BrowserAgentManager.ensureMainAccess(aid)?.let { return it }
+                BrowserAgentManager.kill(aid)
+            }
             "set_desktop_mode" -> WebViewController.setDesktopMode(
                 enabled = args.optBoolean("enabled", true),
                 tabId = args.optString("tab_id").ifBlank { null }
