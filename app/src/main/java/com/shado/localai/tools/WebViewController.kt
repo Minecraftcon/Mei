@@ -1070,8 +1070,11 @@ object WebViewController : WebBrowserController {
             return existingView
         }
         val gv = GeckoView(context.applicationContext).apply {
+            setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+            setDynamicToolbarMaxHeight(0)
             overScrollMode = android.view.View.OVER_SCROLL_NEVER
             isNestedScrollingEnabled = false
+            coverUntilFirstPaint(android.graphics.Color.parseColor("#131314"))
             setOnTouchListener { v, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->

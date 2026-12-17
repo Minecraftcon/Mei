@@ -33,7 +33,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -127,6 +129,9 @@ fun BrowserAgentPanel(
     val isRunning = session?.state == BrowserAgentState.EXECUTING ||
         session?.state == BrowserAgentState.PLANNING
 
+    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val expandedHeight = if (imeOpen) 250.dp else 340.dp
+
     Surface(
         color = Color.Transparent,
         modifier = modifier
@@ -137,7 +142,7 @@ fun BrowserAgentPanel(
                     stiffness = Spring.StiffnessMediumLow
                 )
             )
-            .then(if (isExpanded) Modifier.height(340.dp) else Modifier)
+            .then(if (isExpanded) Modifier.height(expandedHeight) else Modifier)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -556,7 +561,6 @@ fun BrowserAgentPanel(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .imePadding()
                             .padding(top = 4.dp)
                     ) {
                         Row(
