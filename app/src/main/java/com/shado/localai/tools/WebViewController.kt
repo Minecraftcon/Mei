@@ -125,36 +125,126 @@ object WebViewController : WebBrowserController {
     fun init(context: Context) {
         if (appContext == null) {
             appContext = context.applicationContext
+            loadPrivacySettings()
             loadPermissions()
             loadDownloadsAndBookmarks()
         }
         ensureRuntime(context.applicationContext)
     }
 
-    @Volatile
-    var onionModeEnabled: Boolean = false
+    var onionModeEnabled by mutableStateOf(false)
         private set
+
+    var strictTrackingEnabled by mutableStateOf(false)
+        private set
+
+    var cookiePolicy by mutableStateOf("non_trackers") // "non_trackers", "first_party", "none"
+        private set
+
+    var fingerprintingProtectionEnabled by mutableStateOf(false)
+        private set
+
+    var httpsOnlyEnabled by mutableStateOf(false)
+        private set
+
+    var downloadGuardEnabled by mutableStateOf(true)
+        private set
+
+    val blockedDownloadHostsList = mutableStateListOf<String>()
+
+    var activeLoadProgress by mutableStateOf(100)
+        private set
+
+    var activeDisplayUrl by mutableStateOf("")
+        private set
+
+    private fun loadPrivacySettings() {
+        val ctx = appContext ?: return
+        val prefs = ctx.getSharedPreferences("mei_browser_privacy", Context.MODE_PRIVATE)
+        onionModeEnabled = prefs.getBoolean("onion_mode", false)
+        strictTrackingEnabled = prefs.getBoolean("strict_tracking", false)
+        cookiePolicy = prefs.getString("cookie_policy", "non_trackers") ?: "non_trackers"
+        fingerprintingProtectionEnabled = prefs.getBoolean("rfp", false)
+        httpsOnlyEnabled = prefs.getBoolean("https_only", false)
+        downloadGuardEnabled = prefs.getBoolean("download_guard", true)
+    }
+
+    private fun savePrivacySettings() {
+        appContext?.getSharedPreferences("mei_browser_privacy", Context.MODE_PRIVATE)?.edit()
+            ?.putBoolean("onion_mode", onionModeEnabled)
+            ?.putBoolean("strict_tracking", strictTrackingEnabled)
+            ?.putString("cookie_policy", cookiePolicy)
+            ?.putBoolean("rfp", fingerprintingProtectionEnabled)
+            ?.putBoolean("https_only", httpsOnlyEnabled)
+            ?.putBoolean("download_guard", downloadGuardEnabled)
+            ?.apply()
+    }
+
+    private fun applyPrivacyRuntimeSettings() {
+        val rt = geckoRuntime ?: return
+        val strict = onionModeEnabled || strictTrackingEnabled
+        val rfp = onionModeEnabled || fingerprintingProtectionEnabled
+        val httpsOnly = onionModeEnabled || httpsOnlyEnabled
+        val cookies = when {
+            onionModeEnabled || cookiePolicy == "first_party" ->
+                org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
+            cookiePolicy == "none" ->
+                org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_NONE
+            else ->
+                org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
+        }
+        runCatching {
+            rt.settings.setFingerprintingProtection(rfp)
+            rt.settings.setAllowInsecureConnections(
+                if (httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY
+                else GeckoRuntimeSettings.ALLOW_ALL
+            )
+            rt.settings.contentBlocking.setAntiTracking(
+                if (strict) org.mozilla.geckoview.ContentBlocking.AntiTracking.STRICT
+                else org.mozilla.geckoview.ContentBlocking.AntiTracking.DEFAULT
+            )
+            rt.settings.contentBlocking.setCookieBehavior(cookies)
+        }
+    }
+
+    fun setStrictTrackingProtection(enabled: Boolean) {
+        strictTrackingEnabled = enabled
+        savePrivacySettings()
+        applyPrivacyRuntimeSettings()
+    }
+
+    fun updateCookiePolicy(policy: String) {
+        cookiePolicy = policy
+        savePrivacySettings()
+        applyPrivacyRuntimeSettings()
+    }
+
+    fun updateFingerprintingProtection(enabled: Boolean) {
+        fingerprintingProtectionEnabled = enabled
+        savePrivacySettings()
+        applyPrivacyRuntimeSettings()
+    }
+
+    fun setHttpsOnlyModeEnabled(enabled: Boolean) {
+        httpsOnlyEnabled = enabled
+        savePrivacySettings()
+        applyPrivacyRuntimeSettings()
+    }
+
+    fun updateDownloadGuardEnabled(enabled: Boolean) {
+        downloadGuardEnabled = enabled
+        savePrivacySettings()
+    }
+
+    fun unblockDownloadHost(host: String) {
+        blockedDownloadHosts.remove(host)
+        blockedDownloadHostsList.remove(host)
+    }
 
     fun setOnionMode(enabled: Boolean) {
         onionModeEnabled = enabled
-        val rt = geckoRuntime
-        if (rt != null) {
-            runCatching {
-                rt.settings.setFingerprintingProtection(enabled)
-                rt.settings.setAllowInsecureConnections(
-                    if (enabled) GeckoRuntimeSettings.HTTPS_ONLY
-                    else GeckoRuntimeSettings.ALLOW_ALL
-                )
-                rt.settings.contentBlocking.setAntiTracking(
-                    if (enabled) org.mozilla.geckoview.ContentBlocking.AntiTracking.STRICT
-                    else org.mozilla.geckoview.ContentBlocking.AntiTracking.DEFAULT
-                )
-                rt.settings.contentBlocking.setCookieBehavior(
-                    if (enabled) org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
-                    else org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
-                )
-            }
-        }
+        savePrivacySettings()
+        applyPrivacyRuntimeSettings()
         val ctx = appContext
         if (ctx != null) {
             com.shado.localai.tools.browser.TorManager.writeGeckoProxyPrefs(ctx, enabled)
@@ -162,20 +252,21 @@ object WebViewController : WebBrowserController {
                 Thread {
                     kotlinx.coroutines.runBlocking {
                         com.shado.localai.tools.browser.TorManager.ensureTorRunning(ctx)
+                        navigate("https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/", activeTabId)
                     }
                 }.start()
             } else {
                 com.shado.localai.tools.browser.TorManager.stopTor()
             }
         }
-        val activeId = activeTabId
-        if (activeId != null) {
-            runOnMainSync(tabId = activeId) { st, _ ->
-                st.session.reload()
-                JSONObject().put("ok", true)
-            }
-        }
         if (!enabled) {
+            val activeId = activeTabId
+            if (activeId != null) {
+                runOnMainSync(tabId = activeId) { st, _ ->
+                    st.session.reload()
+                    JSONObject().put("ok", true)
+                }
+            }
             clearCookies()
         }
     }
@@ -184,8 +275,22 @@ object WebViewController : WebBrowserController {
         geckoRuntime?.let { return it }
         synchronized(this) {
             geckoRuntime?.let { return it }
+            val proxyConfigPath = com.shado.localai.tools.browser.TorManager.writeGeckoProxyPrefs(
+                ctx.applicationContext,
+                onionModeEnabled
+            )
+            if (onionModeEnabled) {
+                Thread {
+                    kotlinx.coroutines.runBlocking {
+                        com.shado.localai.tools.browser.TorManager.ensureTorRunning(ctx.applicationContext)
+                    }
+                }.start()
+            }
             val settings = GeckoRuntimeSettings.Builder()
                 .javaScriptEnabled(true)
+                .apply {
+                    if (proxyConfigPath != null) configFilePath(proxyConfigPath)
+                }
                 .build()
             val rt = GeckoRuntime.create(ctx.applicationContext, settings)
             rt.webExtensionController.ensureBuiltIn(
@@ -208,6 +313,7 @@ object WebViewController : WebBrowserController {
                 }
             )
             geckoRuntime = rt
+            applyPrivacyRuntimeSettings()
             return rt
         }
     }
@@ -308,7 +414,9 @@ object WebViewController : WebBrowserController {
 
     fun clearCookies(): JSONObject {
         mainHandler.post {
-            geckoRuntime?.storageController?.clearData(StorageController.ClearFlags.COOKIES)
+            geckoRuntime?.storageController?.clearData(
+                StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.SITE_DATA
+            )
         }
         return JSONObject().put("cookies_cleared", true)
     }
@@ -316,7 +424,8 @@ object WebViewController : WebBrowserController {
     data class BrowserPermissionGrant(
         val origin: String,
         val permission: String,
-        val grantedAtMs: Long
+        val grantedAtMs: Long,
+        val allowed: Boolean = true
     )
 
     var allowCamera by mutableStateOf(false)
@@ -324,6 +433,8 @@ object WebViewController : WebBrowserController {
     var allowMicrophone by mutableStateOf(false)
         private set
     var allowLocation by mutableStateOf(false)
+        private set
+    var allowNotifications by mutableStateOf(false)
         private set
     var allowClipboard by mutableStateOf(true)
         private set
@@ -335,6 +446,7 @@ object WebViewController : WebBrowserController {
         allowCamera = prefs.getBoolean("allow_camera", false)
         allowMicrophone = prefs.getBoolean("allow_mic", false)
         allowLocation = prefs.getBoolean("allow_location", false)
+        allowNotifications = prefs.getBoolean("allow_notifications", false)
         allowClipboard = prefs.getBoolean("allow_clipboard", true)
         val arr = runCatching { JSONArray(prefs.getString("grants_json", "[]")) }.getOrNull() ?: return
         allowedPermissionHistory.clear()
@@ -344,7 +456,8 @@ object WebViewController : WebBrowserController {
                 BrowserPermissionGrant(
                     origin = obj.optString("origin"),
                     permission = obj.optString("permission"),
-                    grantedAtMs = obj.optLong("grantedAtMs", 0L)
+                    grantedAtMs = obj.optLong("grantedAtMs", 0L),
+                    allowed = obj.optBoolean("allowed", true)
                 )
             )
         }
@@ -355,26 +468,46 @@ object WebViewController : WebBrowserController {
             "camera" -> allowCamera = enabled
             "mic" -> allowMicrophone = enabled
             "location" -> allowLocation = enabled
+            "notifications" -> allowNotifications = enabled
             "clipboard" -> allowClipboard = enabled
         }
         appContext?.getSharedPreferences("mei_browser_permissions", Context.MODE_PRIVATE)?.edit()
             ?.putBoolean("allow_camera", allowCamera)
             ?.putBoolean("allow_mic", allowMicrophone)
             ?.putBoolean("allow_location", allowLocation)
+            ?.putBoolean("allow_notifications", allowNotifications)
             ?.putBoolean("allow_clipboard", allowClipboard)
             ?.apply()
     }
 
-    fun recordAllowedPermission(origin: String, permission: String) {
-        val cleanOrigin = origin.trim().ifBlank { "unknown" }
-        val entry = BrowserPermissionGrant(cleanOrigin, permission, System.currentTimeMillis())
+    fun removeSitePermission(origin: String, permission: String) {
         mainHandler.post {
+            allowedPermissionHistory.removeAll { it.origin == origin && it.permission == permission }
+            savePermissionHistory()
+        }
+    }
+
+    fun recordAllowedPermission(origin: String, permission: String, allowed: Boolean = true) {
+        val cleanOrigin = origin.trim().ifBlank { "unknown" }
+        val entry = BrowserPermissionGrant(cleanOrigin, permission, System.currentTimeMillis(), allowed)
+        mainHandler.post {
+            allowedPermissionHistory.removeAll { it.origin == cleanOrigin && it.permission == permission }
             allowedPermissionHistory.add(0, entry)
             if (allowedPermissionHistory.size > 100) {
                 allowedPermissionHistory.removeAt(allowedPermissionHistory.lastIndex)
             }
             savePermissionHistory()
         }
+    }
+
+    fun setSitePermission(origin: String, permission: String, allowed: Boolean) {
+        recordAllowedPermission(origin, permission, allowed)
+    }
+
+    fun isSitePermissionAllowed(origin: String, permission: String, defaultAllow: Boolean): Boolean {
+        val cleanOrigin = origin.trim().ifBlank { "unknown" }
+        val existing = allowedPermissionHistory.firstOrNull { it.origin == cleanOrigin && it.permission == permission }
+        return existing?.allowed ?: defaultAllow
     }
 
     fun clearPermissionHistory() {
@@ -391,6 +524,7 @@ object WebViewController : WebBrowserController {
                     .put("origin", g.origin)
                     .put("permission", g.permission)
                     .put("grantedAtMs", g.grantedAtMs)
+                    .put("allowed", g.allowed)
             )
         }
         ctx.getSharedPreferences("mei_browser_permissions", Context.MODE_PRIVATE)
@@ -590,7 +724,7 @@ object WebViewController : WebBrowserController {
         }
 
         recent.add(now)
-        if (isRepeated || isLarge) {
+        if (downloadGuardEnabled && (isRepeated || isLarge)) {
             val sizeMb = if (contentLength > 0) String.format("%.1f MB", contentLength / (1024f * 1024f)) else "Unknown size"
             val reason = when {
                 isRepeated && isLarge -> "Repeated download ($sizeMb) from $host"
@@ -622,6 +756,9 @@ object WebViewController : WebBrowserController {
         } else {
             if (blockHost || prompt.isRepeated) {
                 blockedDownloadHosts.add(prompt.host)
+                if (prompt.host !in blockedDownloadHostsList) {
+                    blockedDownloadHostsList.add(prompt.host)
+                }
             }
             downloads.add(
                 0,
@@ -792,6 +929,7 @@ object WebViewController : WebBrowserController {
                 val clean = uri.orEmpty()
                 state.url = clean
                 if (activeTabId == targetId && clean.isNotBlank()) {
+                    activeDisplayUrl = clean
                     onActiveUrlChanged?.invoke(targetId, clean)
                 }
             }
@@ -823,7 +961,22 @@ object WebViewController : WebBrowserController {
             }
         }
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (activeTabId == targetId) {
+                    activeLoadProgress = progress.coerceIn(0, 100)
+                }
+            }
+
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (activeTabId == targetId) {
+                    activeLoadProgress = 10
+                }
+            }
+
             override fun onPageStop(s: GeckoSession, success: Boolean) {
+                if (activeTabId == targetId) {
+                    activeLoadProgress = 100
+                }
                 if (state.url.isNotBlank()) {
                     recordVisitedUrl(state.url, state.title)
                 }
@@ -839,12 +992,15 @@ object WebViewController : WebBrowserController {
                 val origin = runCatching { android.net.Uri.parse(perm.uri).host }.getOrNull() ?: perm.uri
                 val allow = when (perm.permission) {
                     GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> {
-                        if (allowLocation) {
-                            recordAllowedPermission(origin, "Location")
-                            true
-                        } else false
+                        val decision = isSitePermissionAllowed(origin, "Location", allowLocation)
+                        recordAllowedPermission(origin, "Location", decision)
+                        decision
                     }
-                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> false
+                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> {
+                        val decision = isSitePermissionAllowed(origin, "Notifications", allowNotifications)
+                        recordAllowedPermission(origin, "Notifications", decision)
+                        decision
+                    }
                     else -> true
                 }
                 val v = if (allow) {
@@ -863,13 +1019,15 @@ object WebViewController : WebBrowserController {
                 callback: GeckoSession.PermissionDelegate.MediaCallback
             ) {
                 val origin = runCatching { android.net.Uri.parse(uri).host }.getOrNull() ?: uri
-                val vSrc = if (allowCamera && !video.isNullOrEmpty()) {
-                    recordAllowedPermission(origin, "Camera")
-                    video[0]
+                val camAllowed = isSitePermissionAllowed(origin, "Camera", allowCamera)
+                val micAllowed = isSitePermissionAllowed(origin, "Microphone", allowMicrophone)
+                val vSrc = if (!video.isNullOrEmpty()) {
+                    recordAllowedPermission(origin, "Camera", camAllowed)
+                    if (camAllowed) video[0] else null
                 } else null
-                val aSrc = if (allowMicrophone && !audio.isNullOrEmpty()) {
-                    recordAllowedPermission(origin, "Microphone")
-                    audio[0]
+                val aSrc = if (!audio.isNullOrEmpty()) {
+                    recordAllowedPermission(origin, "Microphone", micAllowed)
+                    if (micAllowed) audio[0] else null
                 } else null
                 if (vSrc != null || aSrc != null) {
                     callback.grant(vSrc, aSrc)

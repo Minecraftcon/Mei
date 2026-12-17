@@ -17,7 +17,7 @@ object TorManager {
     private var torProcess: Process? = null
 
     @Volatile
-    var activeSocksPort: Int = 9050
+    var activeSocksPort: Int = 19050
         private set
 
     fun isBundledTorAvailable(context: Context): Boolean {
@@ -73,30 +73,33 @@ object TorManager {
     }
 
     /**
-     * Writes GeckoView profile `user.js` proxy preferences for `.onion` SOCKS5h routing.
-     * Note: GeckoRuntime reads profile prefs on runtime startup.
+     * Writes GeckoView `geckoview-config.yaml` proxy preferences for `.onion` SOCKS5h routing
+     * and returns the config file path when enabled (or null when disabled).
      */
-    fun writeGeckoProxyPrefs(context: Context, enabled: Boolean, socksPort: Int = activeSocksPort) {
-        runCatching {
-            val profileDir = File(context.filesDir, "mozilla").apply { mkdirs() }
-            val userJs = File(profileDir, "user.js")
+    fun writeGeckoProxyPrefs(context: Context, enabled: Boolean, socksPort: Int = activeSocksPort): String? {
+        return runCatching {
+            val torDir = File(context.filesDir, "tor").apply { mkdirs() }
+            val cfg = File(torDir, "geckoview-config.yaml")
             if (enabled) {
-                userJs.writeText(
+                cfg.writeText(
                     """
-                    user_pref("network.proxy.type", 1);
-                    user_pref("network.proxy.socks", "127.0.0.1");
-                    user_pref("network.proxy.socks_port", $socksPort);
-                    user_pref("network.proxy.socks_version", 5);
-                    user_pref("network.proxy.socks_remote_dns", true);
-                    user_pref("network.dns.blockDotOnion", false);
+                    prefs:
+                      network.proxy.type: 1
+                      network.proxy.socks: "127.0.0.1"
+                      network.proxy.socks_port: $socksPort
+                      network.proxy.socks_version: 5
+                      network.proxy.socks_remote_dns: true
+                      network.dns.blockDotOnion: false
                     """.trimIndent() + "\n"
                 )
+                cfg.absolutePath
             } else {
-                if (userJs.exists()) userJs.delete()
+                if (cfg.exists()) cfg.delete()
+                null
             }
         }.onFailure {
-            Log.w(TAG, "Failed to update Gecko proxy prefs: ${it.message}")
-        }
+            Log.w(TAG, "Failed to update Gecko proxy config: ${it.message}")
+        }.getOrNull()
     }
 
     private fun isPortOpen(host: String, port: Int): Boolean {

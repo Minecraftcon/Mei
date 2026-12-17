@@ -246,18 +246,6 @@ fun BrowserAgentPanel(
                             }
                         }
                     }
-                    val chevronRot by animateFloatAsState(
-                        targetValue = if (isExpanded) 180f else 0f,
-                        label = "agentPanelChevron"
-                    )
-                    Icon(
-                        imageVector = appIcon(Lucide.ChevronUp, Icons.Rounded.ExpandLess),
-                        contentDescription = if (isExpanded) "Collapse" else "Expand",
-                        tint = Color(0xFF9AA0A6),
-                        modifier = Modifier
-                            .size(16.dp)
-                            .graphicsLayer { rotationZ = chevronRot }
-                    )
                 }
             }
 

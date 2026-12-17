@@ -6,7 +6,10 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1192,9 +1195,10 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             com.shado.localai.tools.WebViewController.currentUrl(activeTabId).ifBlank { initialUrl }
         )
     }
-    LaunchedEffect(Unit) {
-        com.shado.localai.tools.WebViewController.onActiveUrlChanged = { _, uri ->
-            urlInput = uri
+    val syncedUrl = com.shado.localai.tools.WebViewController.activeDisplayUrl
+    LaunchedEffect(syncedUrl) {
+        if (syncedUrl.isNotBlank()) {
+            urlInput = syncedUrl
         }
     }
 
@@ -1211,7 +1215,9 @@ private fun WorkspaceBrowserView(initialUrl: String) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        val tabInfos = com.shado.localai.tools.WebViewController.listTabs()
+        val tabInfos = remember(tabIds, activeTabId, urlInput) {
+            com.shado.localai.tools.WebViewController.listTabs()
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1250,7 +1256,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         Text(
                             text = label,
                             color = if (selected) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             maxLines = 1
                         )
                         if (tabInfos.size > 1) {
@@ -1334,16 +1340,36 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 color = Color(0xFF1A1B1E),
                 modifier = Modifier.weight(1f)
             ) {
-                BasicTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    singleLine = true,
-                    cursorBrush = SolidColor(Color(0xFFE3E3E3)),
-                    textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 13.sp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { com.shado.localai.tools.WebViewController.navigate(urlInput.trim(), activeTabId) }),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (com.shado.localai.tools.WebViewController.onionModeEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = Color(0xFF282A2C)
+                        ) {
+                            Text(
+                                text = "ONION",
+                                color = Color(0xFFE3E3E3),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    BasicTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        singleLine = true,
+                        cursorBrush = SolidColor(Color(0xFFE3E3E3)),
+                        textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 14.sp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { com.shado.localai.tools.WebViewController.navigate(urlInput.trim(), activeTabId) }),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
             IconButton(onClick = { com.shado.localai.tools.WebViewController.reload(activeTabId) }, modifier = Modifier.size(32.dp)) {
                 Icon(
@@ -1362,12 +1388,22 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 )
             }
         }
-        var readyForWebView by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(180)
-            readyForWebView = true
+        val loadProgress = com.shado.localai.tools.WebViewController.activeLoadProgress
+        if (loadProgress in 1..99) {
+            val animProgress by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = loadProgress / 100f,
+                animationSpec = tween(140),
+                label = "browserLoadProgress"
+            )
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { animProgress },
+                color = Color(0xFFE3E3E3),
+                trackColor = Color(0xFF1E1F22),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+            )
         }
-        if (readyForWebView) {
         val browserAreaMode = when {
             showDownloads -> 3
             showBookmarks -> 4
@@ -1380,11 +1416,31 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 .fillMaxWidth()
                 .weight(1f)
         ) {
+        key(activeTabId ?: "default") {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    com.shado.localai.tools.WebViewController.getOrCreateGeckoView(ctx, activeTabId).also {
+                        val existingUrl = com.shado.localai.tools.WebViewController.currentUrl(activeTabId)
+                        if (existingUrl.isBlank()) {
+                            com.shado.localai.tools.WebViewController.navigate(initialUrl, activeTabId)
+                        } else {
+                            urlInput = existingUrl
+                        }
+                    }
+                }
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = browserAreaMode != 0,
+            enter = scaleIn(initialScale = 0.96f, animationSpec = tween(160)) + fadeIn(tween(160)),
+            exit = scaleOut(targetScale = 0.96f, animationSpec = tween(130)) + fadeOut(tween(130)),
+            modifier = Modifier.fillMaxSize()
+        ) {
         AnimatedContent(
             targetState = browserAreaMode,
             transitionSpec = {
-                (scaleIn(initialScale = 0.94f, animationSpec = tween(180)) + fadeIn(tween(180)))
-                    .togetherWith(scaleOut(targetScale = 0.94f, animationSpec = tween(150)) + fadeOut(tween(150)))
+                fadeIn(tween(140)).togetherWith(fadeOut(tween(120)))
             },
             label = "browserTabSwitcher",
             modifier = Modifier.fillMaxSize()
@@ -1577,8 +1633,45 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             } else if (mode == 2) {
                 val jsEnabled = com.shado.localai.tools.WebViewController.jsEnabled
                 val domEnabled = com.shado.localai.tools.WebViewController.domStorageEnabled
+                val onionOn = com.shado.localai.tools.WebViewController.onionModeEnabled
+                val strictTrackOn = com.shado.localai.tools.WebViewController.strictTrackingEnabled
+                val cookiePolicy = com.shado.localai.tools.WebViewController.cookiePolicy
+                val rfpOn = com.shado.localai.tools.WebViewController.fingerprintingProtectionEnabled
+                val httpsOnlyOn = com.shado.localai.tools.WebViewController.httpsOnlyEnabled
+                val downloadGuardOn = com.shado.localai.tools.WebViewController.downloadGuardEnabled
+                val allowCam = com.shado.localai.tools.WebViewController.allowCamera
+                val allowMic = com.shado.localai.tools.WebViewController.allowMicrophone
+                val allowLoc = com.shado.localai.tools.WebViewController.allowLocation
+                val allowNotif = com.shado.localai.tools.WebViewController.allowNotifications
+                val allowClip = com.shado.localai.tools.WebViewController.allowClipboard
+                val permHistory = com.shado.localai.tools.WebViewController.allowedPermissionHistory
+                val blockedHosts = com.shado.localai.tools.WebViewController.blockedDownloadHostsList
+                var settingsPage by remember { mutableStateOf("root") }
                 var statusNote by remember { mutableStateOf<String?>(null) }
                 val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
+
+                val stepBack: () -> Unit = {
+                    when {
+                        settingsPage.startsWith("perm_") -> settingsPage = "site_permissions"
+                        settingsPage == "blocked_hosts" -> settingsPage = "content_controls"
+                        settingsPage != "root" -> settingsPage = "root"
+                        else -> showBrowserSettings = false
+                    }
+                }
+                androidx.activity.compose.BackHandler(enabled = showBrowserSettings) {
+                    stepBack()
+                }
+
+                val pageTitle = when {
+                    settingsPage == "site_permissions" -> "Site permissions"
+                    settingsPage.startsWith("perm_") -> settingsPage.removePrefix("perm_")
+                    settingsPage == "privacy_security" -> "Privacy & security"
+                    settingsPage == "content_controls" -> "Site controls"
+                    settingsPage == "blocked_hosts" -> "Blocked downloads"
+                    settingsPage == "clear_data" -> "Clear browsing data"
+                    else -> "Browser settings"
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1598,79 +1691,367 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             tint = Color(0xFFE3E3E3),
                             modifier = Modifier
                                 .size(18.dp)
-                                .clickable { showBrowserSettings = false }
+                                .clickable { stepBack() }
                         )
                         Text(
-                            text = "Browser Settings",
+                            text = pageTitle,
                             color = Color(0xFFE3E3E3),
-                            fontSize = 13.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    if (!statusNote.isNullOrBlank()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !statusNote.isNullOrBlank(),
+                        enter = fadeIn(tween(150)) + androidx.compose.animation.expandVertically(tween(150)),
+                        exit = fadeOut(tween(120)) + androidx.compose.animation.shrinkVertically(tween(120))
+                    ) {
                         Text(
-                            text = statusNote!!,
+                            text = statusNote.orEmpty(),
                             color = Color(0xFF9AA0A6),
                             fontSize = 11.sp
                         )
                     }
-                    Text(
-                        text = "Controls",
-                        color = Color(0xFF9AA0A6),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                    BrowserSettingToggleRow(
-                        label = "Desktop Site",
-                        checked = desktopOn,
-                        onToggle = {
-                            com.shado.localai.tools.WebViewController.setDesktopMode(!desktopOn, activeTabId)
+
+                    fun settingsDepth(p: String): Int = when {
+                        p == "root" -> 0
+                        p.startsWith("perm_") || p == "blocked_hosts" -> 2
+                        else -> 1
+                    }
+                    AnimatedContent(
+                        targetState = settingsPage,
+                        transitionSpec = {
+                            val forward = settingsDepth(targetState) >= settingsDepth(initialState)
+                            if (forward) {
+                                (slideInHorizontally(tween(180)) { it / 4 } + fadeIn(tween(180)))
+                                    .togetherWith(slideOutHorizontally(tween(150)) { -it / 4 } + fadeOut(tween(150)))
+                            } else {
+                                (slideInHorizontally(tween(180)) { -it / 4 } + fadeIn(tween(180)))
+                                    .togetherWith(slideOutHorizontally(tween(150)) { it / 4 } + fadeOut(tween(150)))
+                            }
+                        },
+                        label = "browserSettingsSubPage",
+                        modifier = Modifier.fillMaxWidth()
+                    ) { page ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                    when {
+                        page == "root" -> {
+                            BrowserSettingToggleRow(
+                                label = "Desktop site",
+                                checked = desktopOn,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.setDesktopMode(!desktopOn, activeTabId)
+                                }
+                            )
+                            val siteCount = remember(permHistory.size, permHistory.toList()) {
+                                permHistory.map { it.origin }.distinct().size
+                            }
+                            BrowserSettingNavRow(
+                                label = "Site permissions",
+                                subtitle = if (siteCount > 0) "$siteCount sites" else "Camera · Mic · Location",
+                                onClick = { settingsPage = "site_permissions" }
+                            )
+                            BrowserSettingNavRow(
+                                label = "Privacy & security",
+                                subtitle = when {
+                                    onionOn -> "Onion · Strict"
+                                    strictTrackOn -> "Strict tracking"
+                                    else -> "Standard"
+                                },
+                                onClick = { settingsPage = "privacy_security" }
+                            )
+                            BrowserSettingNavRow(
+                                label = "Site controls",
+                                subtitle = "JS ${if (jsEnabled) "On" else "Off"} · Downloads",
+                                onClick = { settingsPage = "content_controls" }
+                            )
+                            BrowserSettingNavRow(
+                                label = "Clear browsing data",
+                                subtitle = "Cache · Cookies · History",
+                                onClick = { settingsPage = "clear_data" }
+                            )
                         }
-                    )
-                    BrowserSettingToggleRow(
-                        label = "JavaScript",
-                        checked = jsEnabled,
-                        onToggle = {
-                            com.shado.localai.tools.WebViewController.updateJavaScriptEnabled(!jsEnabled)
-                            com.shado.localai.tools.WebViewController.reload(activeTabId)
+
+                        page == "site_permissions" -> {
+                            val distinctSites = remember(permHistory.size, permHistory.toList()) {
+                                permHistory.map { it.origin }.distinct().size
+                            }
+                            BrowserSettingNavRow(
+                                label = "Camera",
+                                subtitle = if (allowCam) "Allowed" else "Blocked",
+                                onClick = { settingsPage = "perm_Camera" }
+                            )
+                            BrowserSettingNavRow(
+                                label = "Microphone",
+                                subtitle = if (allowMic) "Allowed" else "Blocked",
+                                onClick = { settingsPage = "perm_Microphone" }
+                            )
+                            BrowserSettingNavRow(
+                                label = "Location",
+                                subtitle = if (allowLoc) "Allowed" else "Blocked",
+                                onClick = { settingsPage = "perm_Location" }
+                            )
+                            BrowserSettingNavRow(
+                                label = "Notifications",
+                                subtitle = if (allowNotif) "Allowed" else "Blocked",
+                                onClick = { settingsPage = "perm_Notifications" }
+                            )
+                            if (distinctSites > 0) {
+                                BrowserSettingNavRow(
+                                    label = "All sites",
+                                    subtitle = "$distinctSites sites",
+                                    onClick = { settingsPage = "perm_All sites" }
+                                )
+                            }
+                            BrowserSettingToggleRow(
+                                label = "Clipboard access",
+                                checked = allowClip,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.setPermissionEnabled("clipboard", !allowClip)
+                                }
+                            )
                         }
-                    )
-                    BrowserSettingToggleRow(
-                        label = "DOM Storage",
-                        checked = domEnabled,
-                        onToggle = {
-                            com.shado.localai.tools.WebViewController.updateDomStorageEnabled(!domEnabled)
+
+                        page == "perm_All sites" -> {
+                            val groupedSites = remember(permHistory.size, permHistory.toList()) {
+                                permHistory.groupBy { it.origin }
+                            }
+                            if (groupedSites.isEmpty()) {
+                                Text(
+                                    text = "No site permissions recorded yet.",
+                                    color = Color(0xFF9AA0A6),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            } else {
+                                groupedSites.forEach { (siteName, entries) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFF1E1F22),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = siteName,
+                                                color = Color(0xFFE3E3E3),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                            entries.forEach { grant ->
+                                                SitePermissionAllowDenyRow(
+                                                    label = grant.permission,
+                                                    allowed = grant.allowed,
+                                                    onSetAllowed = { allow ->
+                                                        com.shado.localai.tools.WebViewController.setSitePermission(
+                                                            siteName,
+                                                            grant.permission,
+                                                            allow
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    )
-                    Text(
-                        text = "Cache & Privacy",
-                        color = Color(0xFF9AA0A6),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                    BrowserSettingActionRow(
-                        label = "Clear Cache",
-                        onClick = {
-                            com.shado.localai.tools.WebViewController.clearCache()
-                            statusNote = "Cache cleared"
+
+                        page.startsWith("perm_") -> {
+                            val permName = page.removePrefix("perm_")
+                            val (permKey, currentGlobalAllow) = when (permName) {
+                                "Camera" -> "camera" to allowCam
+                                "Microphone" -> "mic" to allowMic
+                                "Location" -> "location" to allowLoc
+                                else -> "notifications" to allowNotif
+                            }
+                            BrowserSettingToggleRow(
+                                label = "Allow sites to use $permName",
+                                checked = currentGlobalAllow,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.setPermissionEnabled(permKey, !currentGlobalAllow)
+                                }
+                            )
+                            val matchingSites = remember(permName, permHistory.size, permHistory.toList()) {
+                                permHistory.filter { it.permission == permName }
+                            }
+                            Text(
+                                text = "Sites (${matchingSites.size})",
+                                color = Color(0xFF9AA0A6),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            if (matchingSites.isEmpty()) {
+                                Text(
+                                    text = "No sites have requested $permName yet.",
+                                    color = Color(0xFF7A7E85),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                            } else {
+                                matchingSites.forEach { grant ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFF1E1F22),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                            SitePermissionAllowDenyRow(
+                                                label = grant.origin,
+                                                allowed = grant.allowed,
+                                                onSetAllowed = { allow ->
+                                                    com.shado.localai.tools.WebViewController.setSitePermission(
+                                                        grant.origin,
+                                                        permName,
+                                                        allow
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    )
-                    BrowserSettingActionRow(
-                        label = "Clear Cookies",
-                        onClick = {
-                            com.shado.localai.tools.WebViewController.clearCookies()
-                            statusNote = "Cookies cleared"
+
+                        page == "privacy_security" -> {
+                            BrowserSettingToggleRow(
+                                label = "Onion browser (Tor)",
+                                checked = onionOn,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.setOnionMode(!onionOn)
+                                }
+                            )
+                            BrowserSettingOptionRow(
+                                label = "Tracking protection",
+                                value = if (onionOn || strictTrackOn) "Strict" else "Standard",
+                                onClick = {
+                                    com.shado.localai.tools.WebViewController.setStrictTrackingProtection(!strictTrackOn)
+                                }
+                            )
+                            val cookieLabel = when {
+                                onionOn || cookiePolicy == "first_party" -> "First-party"
+                                cookiePolicy == "none" -> "Block all"
+                                else -> "Block trackers"
+                            }
+                            BrowserSettingOptionRow(
+                                label = "Cookies",
+                                value = cookieLabel,
+                                onClick = {
+                                    val next = when (cookiePolicy) {
+                                        "non_trackers" -> "first_party"
+                                        "first_party" -> "none"
+                                        else -> "non_trackers"
+                                    }
+                                    com.shado.localai.tools.WebViewController.updateCookiePolicy(next)
+                                }
+                            )
+                            BrowserSettingToggleRow(
+                                label = "HTTPS-Only mode",
+                                checked = onionOn || httpsOnlyOn,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.setHttpsOnlyModeEnabled(!httpsOnlyOn)
+                                }
+                            )
+                            BrowserSettingToggleRow(
+                                label = "Fingerprinting resistance",
+                                checked = onionOn || rfpOn,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.updateFingerprintingProtection(!rfpOn)
+                                }
+                            )
                         }
-                    )
-                    BrowserSettingActionRow(
-                        label = "Clear Browsing History",
-                        onClick = {
-                            com.shado.localai.tools.WebViewController.clearHistory()
-                            statusNote = "History cleared"
+
+                        page == "content_controls" -> {
+                            BrowserSettingToggleRow(
+                                label = "JavaScript",
+                                checked = jsEnabled,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.updateJavaScriptEnabled(!jsEnabled)
+                                    com.shado.localai.tools.WebViewController.reload(activeTabId)
+                                }
+                            )
+                            BrowserSettingToggleRow(
+                                label = "DOM storage",
+                                checked = domEnabled,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.updateDomStorageEnabled(!domEnabled)
+                                }
+                            )
+                            BrowserSettingToggleRow(
+                                label = "Download guard (>5 MB / repeat)",
+                                checked = downloadGuardOn,
+                                onToggle = {
+                                    com.shado.localai.tools.WebViewController.updateDownloadGuardEnabled(!downloadGuardOn)
+                                }
+                            )
+                            BrowserSettingNavRow(
+                                label = "Blocked download hosts",
+                                subtitle = if (blockedHosts.isEmpty()) "None" else "${blockedHosts.size} blocked",
+                                onClick = { settingsPage = "blocked_hosts" }
+                            )
                         }
-                    )
+
+                        page == "blocked_hosts" -> {
+                            if (blockedHosts.isEmpty()) {
+                                Text(
+                                    text = "No download hosts are currently blocked.",
+                                    color = Color(0xFF9AA0A6),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            } else {
+                                blockedHosts.forEach { host ->
+                                    BrowserSettingOptionRow(
+                                        label = host,
+                                        value = "Unblock",
+                                        onClick = {
+                                            com.shado.localai.tools.WebViewController.unblockDownloadHost(host)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        page == "clear_data" -> {
+                            BrowserSettingActionRow(
+                                label = "Clear cache",
+                                onClick = {
+                                    com.shado.localai.tools.WebViewController.clearCache()
+                                    statusNote = "Cache cleared"
+                                }
+                            )
+                            BrowserSettingActionRow(
+                                label = "Clear cookies & site data",
+                                onClick = {
+                                    com.shado.localai.tools.WebViewController.clearCookies()
+                                    statusNote = "Cookies & site data cleared"
+                                }
+                            )
+                            BrowserSettingActionRow(
+                                label = "Clear browsing history",
+                                onClick = {
+                                    com.shado.localai.tools.WebViewController.clearHistory()
+                                    statusNote = "History cleared"
+                                }
+                            )
+                            BrowserSettingActionRow(
+                                label = "Clear site permissions",
+                                onClick = {
+                                    com.shado.localai.tools.WebViewController.clearPermissionHistory()
+                                    statusNote = "Site permissions cleared"
+                                }
+                            )
+                        }
+                    }
+                    }
+                    }
                 }
             } else if (mode == 1) {
                 Column(
@@ -1769,7 +2150,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                         Text(
                                             text = tileTitle,
                                             color = Color(0xFFE3E3E3),
-                                            fontSize = 11.sp,
+                                            fontSize = 12.sp,
                                             maxLines = 1,
                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
@@ -1819,22 +2200,9 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     }
                 }
             } else {
-                key(activeTabId ?: "default") {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            com.shado.localai.tools.WebViewController.getOrCreateGeckoView(ctx, activeTabId).also {
-                                val existingUrl = com.shado.localai.tools.WebViewController.currentUrl(activeTabId)
-                                if (existingUrl.isBlank()) {
-                                    com.shado.localai.tools.WebViewController.navigate(initialUrl, activeTabId)
-                                } else {
-                                    urlInput = existingUrl
-                                }
-                            }
-                        }
-                    )
-                }
+                Box(modifier = Modifier.fillMaxSize())
             }
+        }
         }
         val pendingDownload = com.shado.localai.tools.WebViewController.pendingDownloadPrompt
         androidx.compose.animation.AnimatedVisibility(
@@ -1870,7 +2238,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             Text(
                                 text = dlPrompt.reason,
                                 color = Color(0xFF9AA0A6),
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
@@ -1895,7 +2263,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                     Text(
                                         text = if (dlPrompt.isRepeated) "Block" else "No",
                                         color = Color(0xFFE3E3E3),
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
@@ -1913,7 +2281,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                     Text(
                                         text = "Allow",
                                         color = Color(0xFFE3E3E3),
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -2053,13 +2421,12 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             }
         }
         }
-        } else {
-            Box(modifier = Modifier.fillMaxWidth().weight(1f))
-        }
             }
         }
 
-        val tabAgents = com.shado.localai.tools.browser.BrowserAgentManager.sessionsForTab(activeTabId)
+        val tabAgents = remember(activeTabId, com.shado.localai.tools.browser.BrowserAgentManager.sessions.size) {
+            com.shado.localai.tools.browser.BrowserAgentManager.sessionsForTab(activeTabId)
+        }
         BrowserAgentPanel(
             session = activeSession,
             isExpanded = isPanelExpanded,
@@ -2330,6 +2697,151 @@ private fun WorkspaceTaskHistoryView(
         } else {
             items(tasks, key = { it.id }) { task ->
                 WorkspaceTaskRow(task = task, onClick = { onOpenTask(task) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowserSettingNavRow(
+    label: String,
+    subtitle: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                color = Color(0xFFE3E3E3),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = Color(0xFF8E918F),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+        }
+        Icon(
+            imageVector = appIcon(Lucide.ChevronRight, Icons.Rounded.ChevronRight),
+            contentDescription = null,
+            tint = Color(0xFF9AA0A6),
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun BrowserSettingOptionRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFF1E1F22),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = Color(0xFFE3E3E3),
+                fontSize = 14.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = value,
+                color = Color(0xFFE3E3E3),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun SitePermissionAllowDenyRow(
+    label: String,
+    allowed: Boolean,
+    onSetAllowed: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFFE3E3E3),
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        val allowBg by animateColorAsState(
+            targetValue = if (allowed) Color(0xFFE3E3E3) else Color(0xFF282A2C),
+            animationSpec = tween(140),
+            label = "permAllowBg"
+        )
+        val allowFg by animateColorAsState(
+            targetValue = if (allowed) Color(0xFF000000) else Color(0xFF9AA0A6),
+            animationSpec = tween(140),
+            label = "permAllowFg"
+        )
+        val denyBg by animateColorAsState(
+            targetValue = if (!allowed) Color(0xFFE3E3E3) else Color(0xFF282A2C),
+            animationSpec = tween(140),
+            label = "permDenyBg"
+        )
+        val denyFg by animateColorAsState(
+            targetValue = if (!allowed) Color(0xFF000000) else Color(0xFF9AA0A6),
+            animationSpec = tween(140),
+            label = "permDenyFg"
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = allowBg,
+                modifier = Modifier.clickable { onSetAllowed(true) }
+            ) {
+                Text(
+                    text = "Allow",
+                    color = allowFg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = denyBg,
+                modifier = Modifier.clickable { onSetAllowed(false) }
+            ) {
+                Text(
+                    text = "Deny",
+                    color = denyFg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
         }
     }

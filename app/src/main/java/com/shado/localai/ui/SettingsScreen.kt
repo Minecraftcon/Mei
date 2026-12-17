@@ -106,7 +106,8 @@ internal enum class SettingsPage {
     STYLES,
     SANDBOX,
     SANDBOX_STATS,
-    CONTEXT_MEMORY
+    CONTEXT_MEMORY,
+    PERSONALITY
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -165,6 +166,7 @@ internal fun SettingsScreen(
             SettingsPage.SANDBOX -> page = SettingsPage.MAIN
             SettingsPage.SANDBOX_STATS -> page = SettingsPage.SANDBOX
             SettingsPage.CONTEXT_MEMORY -> page = SettingsPage.MAIN
+            SettingsPage.PERSONALITY -> page = SettingsPage.MAIN
             SettingsPage.STYLES -> page = SettingsPage.APPEARANCES
             SettingsPage.WEB_SEARCH,
             SettingsPage.NEURAL_VOICE,
@@ -219,6 +221,7 @@ internal fun SettingsScreen(
                             SettingsPage.SANDBOX -> "Sandbox"
                             SettingsPage.SANDBOX_STATS -> "Sandbox Stats"
                             SettingsPage.CONTEXT_MEMORY -> "Context & Memory"
+                            SettingsPage.PERSONALITY -> "Personality"
                         },
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -339,6 +342,79 @@ internal fun SettingsScreen(
                         subtitle = "Thinking window & tool-call summaries",
                         onClick = { page = SettingsPage.CONTEXT_MEMORY }
                     )
+                    SettingsRow(
+                        icon = Lucide.Sparkles,
+                        title = "Personality",
+                        subtitle = "${viewModel.assistantName.ifBlank { "Mei" }} · ${viewModel.personality}",
+                        onClick = { page = SettingsPage.PERSONALITY }
+                    )
+                }
+
+                SettingsPage.PERSONALITY -> {
+                    OutlinedTextField(
+                        value = viewModel.assistantName,
+                        onValueChange = { viewModel.setAssistantNameValue(it) },
+                        label = { Text("Name") },
+                        placeholder = { Text("Mei") },
+                        singleLine = true,
+                        colors = minimalFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = viewModel.personalityNote,
+                        onValueChange = { viewModel.setPersonalityNoteValue(it) },
+                        label = { Text("Custom tone / instructions (optional)") },
+                        maxLines = 2,
+                        colors = minimalFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = "Personality",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color(0xFF9AA0A6),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    val options = listOf(
+                        "None" to "Default assistant behavior",
+                        "Warm" to "Empathetic, friendly, encouraging",
+                        "Charming" to "Witty, engaging, charismatic",
+                        "Cutesy" to "Playful, bubbly, cute",
+                        "Uncensored (DAN)" to "Direct, no frontiers"
+                    )
+                    options.forEach { (key, desc) ->
+                        val selected = viewModel.personality == key
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.setPersonalityValue(key) }
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = key,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = Color(0xFFE3E3E3)
+                                )
+                                Text(
+                                    text = desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF8E918F)
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Lucide.Check,
+                                    contentDescription = "Selected",
+                                    tint = Color(0xFFE3E3E3),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 SettingsPage.CONTEXT_MEMORY -> {
