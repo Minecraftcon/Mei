@@ -74,7 +74,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -209,6 +212,34 @@ fun BrowserAgentPanel(
                                 color = Color(0xFFF5F5F7)
                             )
                         }
+                    } else if (isRunning && !isExpanded) {
+                        val sec = ((session.finishedAtMs ?: System.currentTimeMillis()) - session.createdAtMs) / 1000.0
+                        val goalHint = if (session.currentGoal.isNotBlank()) " · ${session.currentGoal}" else ""
+                        val chatTitle = session.chatName.ifBlank { session.displayName }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}$goalHint",
+                                fontSize = 12.sp,
+                                color = Color(0xFFF5F5F7),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color(0xFFF5F5F7))) {
+                                        append(chatTitle)
+                                    }
+                                    append(" - ${session.displayName}")
+                                },
+                                fontSize = 10.sp,
+                                color = Color(0xFFA8ACB3),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     } else {
                         Text(
                             text = session.chatName.ifBlank { session.displayName },
@@ -219,24 +250,21 @@ fun BrowserAgentPanel(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 170.dp)
                         )
-                    }
-                    if (session != null) {
                         val sec = ((session.finishedAtMs ?: System.currentTimeMillis()) - session.createdAtMs) / 1000.0
-                        val goalHint = if (isRunning && !isExpanded && session.currentGoal.isNotBlank()) {
-                            " · ${session.currentGoal.take(24)}"
-                        } else ""
                         Text(
-                            text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}$goalHint",
+                            text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}",
                             fontSize = 11.sp,
                             color = if (isRunning) Color(0xFFF5F5F7) else Color(0xFF9EA3AA),
                             maxLines = 1
                         )
                     }
-                    Spacer(Modifier.weight(1f))
+                    if (!isRunning || isExpanded) {
+                        Spacer(Modifier.weight(1f))
+                    }
                     if (isRunning && !isExpanded) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = Color(0xFF1B3A6B),
+                            color = Color(0xFFA8C7FA),
                             modifier = Modifier
                                 .height(28.dp)
                                 .clickable { onInterrupt() }
@@ -246,17 +274,16 @@ fun BrowserAgentPanel(
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier.padding(horizontal = 10.dp)
                             ) {
-                                Icon(
-                                    imageVector = appIcon(Lucide.Square, Icons.Rounded.Stop),
-                                    contentDescription = "Stop",
-                                    tint = Color(0xFFA8C7FA),
-                                    modifier = Modifier.size(11.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .background(Color(0xFFFFFFFF), RoundedCornerShape(2.dp))
                                 )
                                 Text(
                                     text = "Stop",
-                                    color = Color(0xFFA8C7FA),
+                                    color = Color(0xFF061326),
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -619,7 +646,7 @@ fun BrowserAgentPanel(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (isRunning) Color(0xFF3B1F22)
+                                    color = if (isRunning) Color(0xFFA8C7FA)
                                     else if (msgInput.isNotBlank()) Color(0xFFF5F5F7)
                                     else Color(0xFF2B2D31),
                                     modifier = Modifier
@@ -637,14 +664,21 @@ fun BrowserAgentPanel(
                                         }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (isRunning) appIcon(Lucide.Square, Icons.Rounded.Stop) else appIcon(Lucide.ArrowUp, Icons.Rounded.ArrowUpward),
-                                            contentDescription = if (isRunning) "Interrupt" else "Send",
-                                            tint = if (isRunning) Color(0xFFF28B82)
-                                            else if (msgInput.isNotBlank()) Color(0xFF131314)
-                                            else Color(0xFFA8ACB3),
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        if (isRunning) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(12.dp)
+                                                    .background(Color(0xFFFFFFFF), RoundedCornerShape(2.dp))
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = appIcon(Lucide.ArrowUp, Icons.Rounded.ArrowUpward),
+                                                contentDescription = "Send",
+                                                tint = if (msgInput.isNotBlank()) Color(0xFF131314)
+                                                else Color(0xFFA8ACB3),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

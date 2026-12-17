@@ -10,8 +10,19 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -1187,6 +1198,133 @@ private fun WorkspaceSoraEditorView(file: File) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
+private fun BrowserWorkingOverlay(
+    visible: Boolean,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(240)),
+        exit = fadeOut(tween(180)),
+        modifier = modifier
+    ) {
+        val infiniteTransition = rememberInfiniteTransition(label = "browserWorkingAura")
+        val phase = infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "auraPhase"
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val angle = phase.value
+                    val rad = Math.toRadians(angle.toDouble())
+                    val edgeThickness = 22.dp.toPx()
+                    val cornerRadiusPx = 54.dp.toPx()
+
+                    val topAlpha = (0.42f + 0.28f * kotlin.math.sin(rad).toFloat()).coerceIn(0.2f, 0.72f)
+                    val rightAlpha = (0.42f + 0.28f * kotlin.math.cos(rad).toFloat()).coerceIn(0.2f, 0.72f)
+                    val bottomAlpha = (0.42f - 0.28f * kotlin.math.sin(rad).toFloat()).coerceIn(0.2f, 0.72f)
+                    val leftAlpha = (0.42f - 0.28f * kotlin.math.cos(rad).toFloat()).coerceIn(0.2f, 0.72f)
+
+                    val blueCore = Color(0xFF5A9BFF)
+                    val blueSoft = Color(0xFFA8C7FA)
+
+                    // Top edge inward aura
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(blueCore.copy(alpha = topAlpha), blueSoft.copy(alpha = topAlpha * 0.35f), Color.Transparent),
+                            startY = 0f,
+                            endY = edgeThickness
+                        ),
+                        size = androidx.compose.ui.geometry.Size(size.width, edgeThickness)
+                    )
+                    // Bottom edge inward aura
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, blueSoft.copy(alpha = bottomAlpha * 0.35f), blueCore.copy(alpha = bottomAlpha)),
+                            startY = size.height - edgeThickness,
+                            endY = size.height
+                        ),
+                        topLeft = Offset(0f, size.height - edgeThickness),
+                        size = androidx.compose.ui.geometry.Size(size.width, edgeThickness)
+                    )
+                    // Left edge inward aura
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(blueCore.copy(alpha = leftAlpha), blueSoft.copy(alpha = leftAlpha * 0.35f), Color.Transparent),
+                            startX = 0f,
+                            endX = edgeThickness
+                        ),
+                        size = androidx.compose.ui.geometry.Size(edgeThickness, size.height)
+                    )
+                    // Right edge inward aura
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, blueSoft.copy(alpha = rightAlpha * 0.35f), blueCore.copy(alpha = rightAlpha)),
+                            startX = size.width - edgeThickness,
+                            endX = size.width
+                        ),
+                        topLeft = Offset(size.width - edgeThickness, 0f),
+                        size = androidx.compose.ui.geometry.Size(edgeThickness, size.height)
+                    )
+
+                    // Moving corner blooms
+                    val corners = listOf(
+                        Offset(0f, 0f) to ((topAlpha + leftAlpha) * 0.55f),
+                        Offset(size.width, 0f) to ((topAlpha + rightAlpha) * 0.55f),
+                        Offset(size.width, size.height) to ((bottomAlpha + rightAlpha) * 0.55f),
+                        Offset(0f, size.height) to ((bottomAlpha + leftAlpha) * 0.55f)
+                    )
+                    corners.forEach { (pt, cAlpha) ->
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(blueCore.copy(alpha = cAlpha.coerceIn(0.25f, 0.78f)), Color.Transparent),
+                                center = pt,
+                                radius = cornerRadiusPx
+                            ),
+                            radius = cornerRadiusPx,
+                            center = pt
+                        )
+                    }
+
+                    // Crisp moving perimeter highlight
+                    val shader = android.graphics.SweepGradient(
+                        center.x,
+                        center.y,
+                        intArrayOf(
+                            0x335A9BFF,
+                            0x99A8C7FA.toInt(),
+                            0xFF5A9BFF.toInt(),
+                            0x44A8C7FA,
+                            0xCC5A9BFF.toInt(),
+                            0x335A9BFF
+                        ),
+                        floatArrayOf(0.0f, 0.2f, 0.4f, 0.6f, 0.8f, 1.0f)
+                    )
+                    val matrix = android.graphics.Matrix()
+                    matrix.setRotate(angle, center.x, center.y)
+                    shader.setLocalMatrix(matrix)
+                    val inset = 1.5.dp.toPx()
+                    drawRoundRect(
+                        brush = androidx.compose.ui.graphics.ShaderBrush(shader),
+                        topLeft = Offset(inset, inset),
+                        size = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                }
+        )
+    }
+}
+
+@Composable
 private fun WorkspaceBrowserView(initialUrl: String) {
     val activeTabId = com.shado.localai.tools.WebViewController.activeTabId
     val tabIds = com.shado.localai.tools.WebViewController.tabIds
@@ -1411,6 +1549,8 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             showTabSwitcher -> 1
             else -> 0
         }
+        val isAgentWorking = activeSession?.state == com.shado.localai.tools.browser.BrowserAgentState.EXECUTING ||
+            activeSession?.state == com.shado.localai.tools.browser.BrowserAgentState.PLANNING
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1431,6 +1571,10 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 }
             )
         }
+        BrowserWorkingOverlay(
+            visible = isAgentWorking && browserAreaMode == 0,
+            modifier = Modifier.fillMaxSize()
+        )
         androidx.compose.animation.AnimatedVisibility(
             visible = browserAreaMode != 0,
             enter = scaleIn(initialScale = 0.96f, animationSpec = tween(160)) + fadeIn(tween(160)),
