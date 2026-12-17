@@ -235,18 +235,28 @@ fun BrowserAgentPanel(
                     Spacer(Modifier.weight(1f))
                     if (isRunning && !isExpanded) {
                         Surface(
-                            shape = CircleShape,
-                            color = Color(0xFF3B1F22),
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF1B3A6B),
                             modifier = Modifier
-                                .size(26.dp)
+                                .height(28.dp)
                                 .clickable { onInterrupt() }
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
                                 Icon(
                                     imageVector = appIcon(Lucide.Square, Icons.Rounded.Stop),
                                     contentDescription = "Stop",
-                                    tint = Color(0xFFF28B82),
+                                    tint = Color(0xFFA8C7FA),
                                     modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "Stop",
+                                    color = Color(0xFFA8C7FA),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
@@ -556,7 +566,7 @@ fun BrowserAgentPanel(
                         )
                     }
                     Surface(
-                        shape = RoundedCornerShape(28.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = Color(0xFF1E1F22),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -569,13 +579,19 @@ fun BrowserAgentPanel(
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.Bottom
                         ) {
+                            val agentInputStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = Color(0xFFE3E3E3),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                            )
                             BasicTextField(
                                 value = msgInput,
                                 onValueChange = { msgInput = it },
                                 singleLine = false,
                                 maxLines = 6,
                                 cursorBrush = SolidColor(Color(0xFFE3E3E3)),
-                                textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 14.sp),
+                                textStyle = agentInputStyle,
                                 decorationBox = { inner ->
                                     Box(
                                         contentAlignment = Alignment.CenterStart,
@@ -586,8 +602,8 @@ fun BrowserAgentPanel(
                                         if (msgInput.isEmpty()) {
                                             Text(
                                                 "Message ${session.displayName}...",
-                                                color = Color(0xFF8E918F),
-                                                fontSize = 14.sp
+                                                style = agentInputStyle,
+                                                color = Color(0xFF8E918F)
                                             )
                                         }
                                         inner()
@@ -595,35 +611,41 @@ fun BrowserAgentPanel(
                                 },
                                 modifier = Modifier.weight(1f)
                             )
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isRunning) Color(0xFF3B1F22)
-                                else if (msgInput.isNotBlank()) Color(0xFFE3E3E3)
-                                else Color(0xFF2B2D31),
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .padding(bottom = 2.dp, end = 2.dp)
-                                    .size(36.dp)
-                                    .clickable {
-                                        if (isRunning) {
-                                            onInterrupt()
-                                        } else {
-                                            val msg = msgInput.trim()
-                                            if (msg.isNotEmpty()) {
-                                                onSendMessage(msg)
-                                                msgInput = ""
+                                    .padding(end = 2.dp)
+                                    .height(40.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isRunning) Color(0xFF3B1F22)
+                                    else if (msgInput.isNotBlank()) Color(0xFFE3E3E3)
+                                    else Color(0xFF2B2D31),
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clickable {
+                                            if (isRunning) {
+                                                onInterrupt()
+                                            } else {
+                                                val msg = msgInput.trim()
+                                                if (msg.isNotEmpty()) {
+                                                    onSendMessage(msg)
+                                                    msgInput = ""
+                                                }
                                             }
                                         }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isRunning) appIcon(Lucide.Square, Icons.Rounded.Stop) else appIcon(Lucide.ArrowUp, Icons.Rounded.ArrowUpward),
+                                            contentDescription = if (isRunning) "Interrupt" else "Send",
+                                            tint = if (isRunning) Color(0xFFF28B82)
+                                            else if (msgInput.isNotBlank()) Color(0xFF131314)
+                                            else Color(0xFF8E918F),
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (isRunning) appIcon(Lucide.Square, Icons.Rounded.Stop) else appIcon(Lucide.ArrowUp, Icons.Rounded.ArrowUpward),
-                                        contentDescription = if (isRunning) "Interrupt" else "Send",
-                                        tint = if (isRunning) Color(0xFFF28B82)
-                                        else if (msgInput.isNotBlank()) Color(0xFF131314)
-                                        else Color(0xFF8E918F),
-                                        modifier = Modifier.size(16.dp)
-                                    )
                                 }
                             }
                         }

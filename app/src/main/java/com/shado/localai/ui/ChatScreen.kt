@@ -1675,88 +1675,104 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Bottom
                         ) {
-                            IconButton(
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    scope.launch {
-                                        delay(450)
-                                        showAttachSheet = true
-                                    }
-                                },
-                                modifier = Modifier
-                                    .padding(bottom = 8.dp)
-                                    .size(40.dp)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.height(56.dp)
                             ) {
-                                Icon(
-                                    Lucide.Plus,
-                                    contentDescription = "Attach",
-                                    tint = Color(0xFFE3E3E3),
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        scope.launch {
+                                            delay(450)
+                                            showAttachSheet = true
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        Lucide.Plus,
+                                        contentDescription = "Attach",
+                                        tint = Color(0xFFE3E3E3),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                            TextField(
+                            val inputTextStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = Color(0xFFE3E3E3),
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp,
+                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
+                            )
+                            androidx.compose.foundation.text.BasicTextField(
                                 value = inputText,
                                 onValueChange = { inputText = it },
-                                placeholder = {
-                                    Text(
-                                        "Ask LocalAI...",
-                                        color = Color(0xFF8E918F)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp, max = 164.dp),
                                 singleLine = false,
                                 maxLines = 6,
-                                colors = TextFieldDefaults.colors(
-                                    focusedTextColor = Color(0xFFE3E3E3),
-                                    unfocusedTextColor = Color(0xFFE3E3E3),
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    disabledIndicatorColor = Color.Transparent
-                                )
-                            )
-                            FilledIconButton(
-                                onClick = {
-                                    if (viewModel.isGenerating) {
-                                        viewModel.stopGeneration()
-                                    } else {
-                                        val imgs = if (viewModel.activeModel?.isMultimodal == true) {
-                                            pendingAttachments.mapNotNull { it.imageBase64 }
-                                        } else emptyList()
-                                        val paths = pendingAttachments.map { it.path }
-                                        viewModel.sendPrompt(inputText, imgs, paths)
-                                        inputText = ""
-                                        pendingAttachments.clear()
-                                    }
-                                },
-                                enabled = viewModel.isGenerating || inputText.isNotBlank() || pendingAttachments.isNotEmpty(),
-                                colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = Color(0xFF1B3A6B),
-                                    contentColor = Color(0xFFA8C7FA),
-                                    disabledContainerColor = Color(0xFF2B2D30),
-                                    disabledContentColor = Color(0xFF6E7175)
-                                ),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFA8C7FA)),
+                                textStyle = inputTextStyle,
                                 modifier = Modifier
-                                    .padding(bottom = 6.dp)
-                                    .size(44.dp)
-                            ) {
-                                if (viewModel.isGenerating) {
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp, max = 164.dp),
+                                decorationBox = { innerTextField ->
                                     Box(
+                                        contentAlignment = Alignment.CenterStart,
                                         modifier = Modifier
-                                            .size(14.dp)
-                                            .clip(RoundedCornerShape(3.dp))
-                                            .background(Color(0xFFA8C7FA))
-                                    )
-                                } else {
-                                    Icon(
-                                        Lucide.ArrowUp,
-                                        contentDescription = "Send",
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                            .fillMaxWidth()
+                                            .heightIn(min = 56.dp)
+                                            .padding(horizontal = 8.dp, vertical = 16.dp)
+                                    ) {
+                                        if (inputText.isEmpty()) {
+                                            Text(
+                                                text = "Ask LocalAI...",
+                                                style = inputTextStyle,
+                                                color = Color(0xFF8E918F)
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                }
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.height(56.dp)
+                            ) {
+                                FilledIconButton(
+                                    onClick = {
+                                        if (viewModel.isGenerating) {
+                                            viewModel.stopGeneration()
+                                        } else {
+                                            val imgs = if (viewModel.activeModel?.isMultimodal == true) {
+                                                pendingAttachments.mapNotNull { it.imageBase64 }
+                                            } else emptyList()
+                                            val paths = pendingAttachments.map { it.path }
+                                            viewModel.sendPrompt(inputText, imgs, paths)
+                                            inputText = ""
+                                            pendingAttachments.clear()
+                                        }
+                                    },
+                                    enabled = viewModel.isGenerating || inputText.isNotBlank() || pendingAttachments.isNotEmpty(),
+                                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = Color(0xFF1B3A6B),
+                                        contentColor = Color(0xFFA8C7FA),
+                                        disabledContainerColor = Color(0xFF2B2D30),
+                                        disabledContentColor = Color(0xFF6E7175)
+                                    ),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    if (viewModel.isGenerating) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(14.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(Color(0xFFA8C7FA))
+                                        )
+                                    } else {
+                                        Icon(
+                                            Lucide.ArrowUp,
+                                            contentDescription = "Send",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
