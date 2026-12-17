@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
                     SandboxSetupScreen(
                         initialNetworking = vm.sandboxNetworking,
                         initialStorage = vm.mountAndroidDirs,
+                        initialUserName = vm.userName,
+                        onUserNameSet = { vm.setUserNameValue(it) },
                         onSkip = { vm.skipSandboxSetup() },
                         onComplete = { networking, storageAccess, success ->
                             vm.completeSandboxSetup(networking, storageAccess, success)

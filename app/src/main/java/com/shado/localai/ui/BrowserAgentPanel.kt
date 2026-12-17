@@ -148,7 +148,7 @@ fun BrowserAgentPanel(
         Column(modifier = Modifier.fillMaxWidth()) {
             AnimatedVisibility(visible = isRunning) {
                 LinearProgressIndicator(
-                    color = Color(0xFFE3E3E3),
+                    color = Color(0xFFF5F5F7),
                     trackColor = Color(0xFF1A1D24),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -206,7 +206,7 @@ fun BrowserAgentPanel(
                                 text = "No agent assigned",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFE3E3E3)
+                                color = Color(0xFFF5F5F7)
                             )
                         }
                     } else {
@@ -214,7 +214,7 @@ fun BrowserAgentPanel(
                             text = session.chatName.ifBlank { session.displayName },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.widthIn(max = 170.dp)
@@ -228,7 +228,7 @@ fun BrowserAgentPanel(
                         Text(
                             text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}$goalHint",
                             fontSize = 11.sp,
-                            color = if (isRunning) Color(0xFFE3E3E3) else Color(0xFF7A7E85),
+                            color = if (isRunning) Color(0xFFF5F5F7) else Color(0xFF9EA3AA),
                             maxLines = 1
                         )
                     }
@@ -342,7 +342,7 @@ fun BrowserAgentPanel(
                                 text = "Assign agent",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFFE3E3E3),
+                                color = Color(0xFFF5F5F7),
                                 modifier = Modifier.alpha(assignAlpha)
                             )
                         }
@@ -365,7 +365,7 @@ fun BrowserAgentPanel(
                                 text = "What's next?",
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFFE3E3E3)
+                                color = Color(0xFFF5F5F7)
                             )
                         }
                     } else {
@@ -394,7 +394,7 @@ fun BrowserAgentPanel(
                                         Text(
                                             text = entry.text,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFFE3E3E3),
+                                            color = Color(0xFFF5F5F7),
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
@@ -420,12 +420,12 @@ fun BrowserAgentPanel(
                                                     "Thought"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color(0xFF7A7E85)
+                                                color = Color(0xFF9EA3AA)
                                             )
                                             Icon(
                                                 imageVector = if (thoughtExpanded) appIcon(Lucide.ChevronDown, Icons.Rounded.ExpandMore) else appIcon(Lucide.ChevronRight, Icons.Rounded.ChevronRight),
                                                 contentDescription = null,
-                                                tint = Color(0xFF7A7E85),
+                                                tint = Color(0xFF9EA3AA),
                                                 modifier = Modifier.size(13.dp)
                                             )
                                         }
@@ -488,7 +488,7 @@ fun BrowserAgentPanel(
                                                         if (cleanDetail.isNotBlank()) {
                                                             Text(
                                                                 text = cleanDetail,
-                                                                color = Color(0xFF7A7E85),
+                                                                color = Color(0xFF9EA3AA),
                                                                 fontSize = 11.sp,
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis,
@@ -580,7 +580,7 @@ fun BrowserAgentPanel(
                             verticalAlignment = Alignment.Bottom
                         ) {
                             val agentInputStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = Color(0xFFE3E3E3),
+                                color = Color(0xFFF5F5F7),
                                 fontSize = 14.sp,
                                 lineHeight = 20.sp,
                                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
@@ -590,7 +590,7 @@ fun BrowserAgentPanel(
                                 onValueChange = { msgInput = it },
                                 singleLine = false,
                                 maxLines = 6,
-                                cursorBrush = SolidColor(Color(0xFFE3E3E3)),
+                                cursorBrush = SolidColor(Color(0xFFF5F5F7)),
                                 textStyle = agentInputStyle,
                                 decorationBox = { inner ->
                                     Box(
@@ -603,7 +603,7 @@ fun BrowserAgentPanel(
                                             Text(
                                                 "Message ${session.displayName}...",
                                                 style = agentInputStyle,
-                                                color = Color(0xFF8E918F)
+                                                color = Color(0xFFA8ACB3)
                                             )
                                         }
                                         inner()
@@ -620,7 +620,7 @@ fun BrowserAgentPanel(
                                 Surface(
                                     shape = CircleShape,
                                     color = if (isRunning) Color(0xFF3B1F22)
-                                    else if (msgInput.isNotBlank()) Color(0xFFE3E3E3)
+                                    else if (msgInput.isNotBlank()) Color(0xFFF5F5F7)
                                     else Color(0xFF2B2D31),
                                     modifier = Modifier
                                         .size(36.dp)
@@ -642,7 +642,7 @@ fun BrowserAgentPanel(
                                             contentDescription = if (isRunning) "Interrupt" else "Send",
                                             tint = if (isRunning) Color(0xFFF28B82)
                                             else if (msgInput.isNotBlank()) Color(0xFF131314)
-                                            else Color(0xFF8E918F),
+                                            else Color(0xFFA8ACB3),
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -683,7 +683,7 @@ fun BrowserAgentPanel(
                         text = if (selectionMode) "${selectedAgentIds.size} selected" else "Agents",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE3E3E3)
+                        color = Color(0xFFF5F5F7)
                     )
                     Spacer(Modifier.weight(1f))
                     if (selectionMode) {
@@ -724,7 +724,7 @@ fun BrowserAgentPanel(
                         Text(
                             text = "No agent chats yet",
                             fontSize = 12.sp,
-                            color = Color(0xFF7A7E85)
+                            color = Color(0xFF9EA3AA)
                         )
                     }
                 } else {
@@ -789,7 +789,7 @@ fun BrowserAgentPanel(
                                     text = title,
                                     fontSize = 13.sp,
                                     fontWeight = if (selected || isChecked) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isChecked) Color(0xFFF28B82) else Color(0xFFE3E3E3),
+                                    color = if (isChecked) Color(0xFFF28B82) else Color(0xFFF5F5F7),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -797,7 +797,7 @@ fun BrowserAgentPanel(
                                 Text(
                                     text = rightTag,
                                     fontSize = 11.sp,
-                                    color = Color(0xFF7A7E85),
+                                    color = Color(0xFF9EA3AA),
                                     maxLines = 1
                                 )
                             }
@@ -850,7 +850,7 @@ private fun GeminiStarIcon(
             brush = Brush.radialGradient(
                 colors = listOf(
                     Color(0xFF7CACF8).copy(alpha = 0.42f * pulse),
-                    Color(0xFFE3E3E3).copy(alpha = 0.16f * pulse),
+                    Color(0xFFF5F5F7).copy(alpha = 0.16f * pulse),
                     Color.Transparent
                 ),
                 center = androidx.compose.ui.geometry.Offset(cx, cy),
@@ -874,7 +874,7 @@ private fun GeminiStarIcon(
                 colors = listOf(
                     Color(0xFFD3E3FD),
                     Color(0xFF8AB4F8),
-                    Color(0xFFE3E3E3)
+                    Color(0xFFF5F5F7)
                 )
             )
         )
@@ -903,7 +903,7 @@ private fun AgentInlinePromptCard(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
-                    color = Color(0xFFE3E3E3),
+                    color = Color(0xFFF5F5F7),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -934,7 +934,7 @@ private fun AgentInlinePromptCard(
                     ) {
                         Text(
                             text = "No",
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -953,7 +953,7 @@ private fun AgentInlinePromptCard(
                     ) {
                         Text(
                             text = "Yes",
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )

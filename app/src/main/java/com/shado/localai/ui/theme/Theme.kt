@@ -27,6 +27,26 @@ private val DarkColorScheme = darkColorScheme(
     error = ErrorRed,
 )
 
+private val XColorScheme = darkColorScheme(
+    primary = androidx.compose.ui.graphics.Color(0xFFA8C7FA),
+    onPrimary = androidx.compose.ui.graphics.Color(0xFF061326),
+    primaryContainer = androidx.compose.ui.graphics.Color(0xFF152742),
+    onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFFD9E6FF),
+    secondary = androidx.compose.ui.graphics.Color(0xFFF5F5F7),
+    onSecondary = androidx.compose.ui.graphics.Color(0xFF000000),
+    secondaryContainer = androidx.compose.ui.graphics.Color(0xFF1A1B1E),
+    onSecondaryContainer = androidx.compose.ui.graphics.Color(0xFFF5F5F7),
+    background = androidx.compose.ui.graphics.Color(0xFF000000),
+    onBackground = androidx.compose.ui.graphics.Color(0xFFF5F5F7),
+    surface = androidx.compose.ui.graphics.Color(0xFF0D0E10),
+    onSurface = androidx.compose.ui.graphics.Color(0xFFF5F5F7),
+    surfaceVariant = androidx.compose.ui.graphics.Color(0xFF16181C),
+    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFA8ACB3),
+    surfaceContainerHigh = androidx.compose.ui.graphics.Color(0xFF1F2023),
+    outline = androidx.compose.ui.graphics.Color(0xFF2F3136),
+    error = ErrorRed,
+)
+
 private fun androidx.compose.ui.text.TextStyle.scaled(factor: Float): androidx.compose.ui.text.TextStyle =
     copy(
         fontSize = if (fontSize.isSpecified) fontSize * factor else fontSize,
@@ -84,14 +104,16 @@ fun LocalAITheme(
     content: @Composable () -> Unit
 ) {
     val useGeminiStyle = uiStyle == com.shado.localai.ui.UiStyle.GEMINI
+    val colorScheme = if (uiStyle == com.shado.localai.ui.UiStyle.X) XColorScheme else DarkColorScheme
     val typography = when (uiStyle) {
         com.shado.localai.ui.UiStyle.DEFAULT -> DefaultTypography
         com.shado.localai.ui.UiStyle.GEMINI -> GeminiTypography
         com.shado.localai.ui.UiStyle.CLASSIC -> MonoTypography
+        com.shado.localai.ui.UiStyle.X -> DefaultTypography
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalUseGeminiStyle provides useGeminiStyle) {
         MaterialTheme(
-            colorScheme = DarkColorScheme,
+            colorScheme = colorScheme,
             typography = typography,
             content = content
         )

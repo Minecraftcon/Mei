@@ -9,6 +9,9 @@ import android.util.LruCache
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -377,7 +380,7 @@ private fun GhostToggleIcon(
         label = "ghostEyeScaleY"
     )
     val tint by androidx.compose.animation.animateColorAsState(
-        targetValue = if (isIncognito) Color(0xFFE3E3E3) else Color(0xFF8E918F),
+        targetValue = if (isIncognito) Color(0xFFF5F5F7) else Color(0xFFA8ACB3),
         animationSpec = tween(220),
         label = "ghostTint"
     )
@@ -753,7 +756,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 drawerShape = androidx.compose.ui.graphics.RectangleShape,
                 drawerContainerColor = Color(0xFF000000),
-                drawerContentColor = Color(0xFFE3E3E3)
+                drawerContentColor = Color(0xFFF5F5F7)
             ) {
                 Column(
                     modifier = Modifier
@@ -787,13 +790,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 Icon(
                                     Lucide.MessageCirclePlus,
                                     contentDescription = "New chat",
-                                    tint = Color(0xFFE3E3E3),
+                                    tint = Color(0xFFF5F5F7),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "New chat",
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = Color(0xFFE3E3E3)
+                                    color = Color(0xFFF5F5F7)
                                 )
                             }
                     }
@@ -815,13 +818,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         Icon(
                             Lucide.Terminal,
                             contentDescription = "Terminal",
-                            tint = Color(0xFFE3E3E3),
+                            tint = Color(0xFFF5F5F7),
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "Terminal",
                             style = MaterialTheme.typography.titleSmall,
-                            color = Color(0xFFE3E3E3)
+                            color = Color(0xFFF5F5F7)
                         )
                     }
 
@@ -893,14 +896,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             Icon(
                                                 Lucide.MessageSquare,
                                                 contentDescription = null,
-                                                tint = if (selected) Color(0xFFE3E3E3) else Color(0xFF6E7175),
+                                                tint = if (selected) Color(0xFFF5F5F7) else Color(0xFF6E7175),
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
                                                 text = conv.title,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                color = if (selected) Color(0xFFE3E3E3) else Color(0xFFBDC1C6),
+                                                color = if (selected) Color(0xFFF5F5F7) else Color(0xFFBDC1C6),
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 modifier = Modifier.weight(1f)
                                             )
@@ -913,9 +916,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                         containerColor = Color(0xFF14161B)
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("Rename", color = Color(0xFFE3E3E3)) },
+                                            text = { Text("Rename", color = Color(0xFFF5F5F7)) },
                                             leadingIcon = {
-                                                Icon(Lucide.Pencil, contentDescription = null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(16.dp))
+                                                Icon(Lucide.Pencil, contentDescription = null, tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
                                             },
                                             onClick = {
                                                 menuForConvId = null
@@ -923,9 +926,9 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Fork", color = Color(0xFFE3E3E3)) },
+                                            text = { Text("Fork", color = Color(0xFFF5F5F7)) },
                                             leadingIcon = {
-                                                Icon(Lucide.GitFork, contentDescription = null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(16.dp))
+                                                Icon(Lucide.GitFork, contentDescription = null, tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
                                             },
                                             onClick = {
                                                 menuForConvId = null
@@ -976,13 +979,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 Icon(
                                     Lucide.Settings,
                                     contentDescription = "Settings",
-                                    tint = Color(0xFFE3E3E3),
+                                    tint = Color(0xFFF5F5F7),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "Settings",
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = Color(0xFFE3E3E3)
+                                    color = Color(0xFFF5F5F7)
                                 )
                             }
                             viewModel.activeApi?.let { api ->
@@ -1029,14 +1032,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
-                        titleContentColor = Color(0xFFE3E3E3)
+                        titleContentColor = Color(0xFFF5F5F7)
                     ),
                     navigationIcon = {
                         IconButton(
                             onClick = { scope.launch { drawerState.open() } },
                             modifier = tutorialAnchors.modifier("menu")
                         ) {
-                            Icon(Lucide.Menu, contentDescription = "Menu", tint = Color(0xFFE3E3E3))
+                            Icon(Lucide.Menu, contentDescription = "Menu", tint = Color(0xFFF5F5F7))
                         }
                     },
                     title = {
@@ -1058,16 +1061,17 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             ) {
                                 Text(
                                     text = shortModel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF8E918F),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Normal,
+                                    color = Color(0xFFA8ACB3),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 180.dp)
+                                    modifier = Modifier.widthIn(max = 190.dp)
                                 )
                                 Icon(
                                     Lucide.ChevronDown,
                                     contentDescription = "Select model",
-                                    tint = Color(0xFF8E918F),
+                                    tint = Color(0xFFA8ACB3),
                                     modifier = Modifier
                                         .size(14.dp)
                                         .graphicsLayer { rotationZ = chevronRotationState.value }
@@ -1099,7 +1103,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     Text(
                                         text = "No providers",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFF8E918F),
+                                        color = Color(0xFFA8ACB3),
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                     )
                                 } else {
@@ -1123,7 +1127,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 Text(
                                                     text = api.name,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = if (isSelectedApi) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
+                                                    color = if (isSelectedApi) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                                 )
@@ -1162,7 +1166,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 Text(
                                                     text = m.displayName.substringAfterLast('/'),
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = if (isSelected) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
+                                                    color = if (isSelected) Color(0xFFF5F5F7) else Color(0xFFF5F5F7),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
@@ -1171,7 +1175,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                     Icon(
                                                         Lucide.Check,
                                                         contentDescription = "Active",
-                                                        tint = Color(0xFFE3E3E3),
+                                                        tint = Color(0xFFF5F5F7),
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                 }
@@ -1206,14 +1210,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             reasoningLevels.forEach { level ->
                                                 val isChosen = level.equals(viewModel.reasoningEffort, ignoreCase = true)
                                                 Surface(
-                                                    onClick = { viewModel.reasoningEffort = level },
+                                                    onClick = { viewModel.setReasoningEffortValue(level) },
                                                     shape = CircleShape,
                                                     color = if (isChosen) Color(0xFF282A2C) else Color(0xFF141518)
                                                 ) {
                                                     Text(
                                                         text = level,
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (isChosen) Color(0xFFE3E3E3) else Color(0xFFBDC1C6),
+                                                        color = if (isChosen) Color(0xFFF5F5F7) else Color(0xFFBDC1C6),
                                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                                     )
                                                 }
@@ -1233,15 +1237,15 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                     Text(
                                         text = "Web Search",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFE3E3E3)
+                                        color = Color(0xFFF5F5F7)
                                     )
                                     Switch(
                                         checked = viewModel.enableWebSearch,
                                         onCheckedChange = { viewModel.setWebSearchEnabled(it) },
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color(0xFFE3E3E3),
+                                            checkedThumbColor = Color(0xFFF5F5F7),
                                             checkedTrackColor = Color(0xFF282A2C),
-                                            uncheckedThumbColor = Color(0xFF8E918F),
+                                            uncheckedThumbColor = Color(0xFFA8ACB3),
                                             uncheckedTrackColor = Color(0xFF232426)
                                         )
                                     )
@@ -1264,15 +1268,15 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                         Text(
                                             text = "Tools",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFFE3E3E3)
+                                            color = Color(0xFFF5F5F7)
                                         )
                                         Switch(
                                             checked = viewModel.enableTools,
                                             onCheckedChange = { viewModel.enableTools = it },
                                             colors = SwitchDefaults.colors(
-                                                checkedThumbColor = Color(0xFFE3E3E3),
+                                                checkedThumbColor = Color(0xFFF5F5F7),
                                                 checkedTrackColor = Color(0xFF282A2C),
-                                                uncheckedThumbColor = Color(0xFF8E918F),
+                                                uncheckedThumbColor = Color(0xFFA8ACB3),
                                                 uncheckedTrackColor = Color(0xFF232426)
                                             )
                                         )
@@ -1304,22 +1308,22 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                     Text(
                                                         text = "Sandbox",
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        color = if (viewModel.enableSandbox) Color(0xFFE3E3E3) else Color(0xFFE3E3E3)
+                                                        color = if (viewModel.enableSandbox) Color(0xFFF5F5F7) else Color(0xFFF5F5F7)
                                                     )
                                                     Text(
                                                         text = if (viewModel.enableSandbox) "Alpine" else "System utils",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (viewModel.enableSandbox) Color(0xFFE3E3E3).copy(alpha = 0.8f) else Color(0xFF8E918F)
+                                                        color = if (viewModel.enableSandbox) Color(0xFFF5F5F7).copy(alpha = 0.8f) else Color(0xFFA8ACB3)
                                                     )
                                                 }
                                                 Surface(
                                                     shape = CircleShape,
-                                                    color = if (viewModel.enableSandbox) Color(0xFFE3E3E3) else Color(0xFF232426)
+                                                    color = if (viewModel.enableSandbox) Color(0xFFF5F5F7) else Color(0xFF232426)
                                                 ) {
                                                     Text(
                                                         text = if (viewModel.enableSandbox) "Alpine" else "SYS",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (viewModel.enableSandbox) Color(0xFF0A1B4D) else Color(0xFF8E918F),
+                                                        color = if (viewModel.enableSandbox) Color(0xFF0A1B4D) else Color(0xFFA8ACB3),
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                     )
                                                 }
@@ -1343,21 +1347,21 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                     Text(
                                                         text = "Storage Access",
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        color = Color(0xFFE3E3E3)
+                                                        color = Color(0xFFF5F5F7)
                                                     )
                                                     Text(
                                                         text = if (viewModel.mountAndroidDirs) "Storage mounted in /mnt" else "Isolated (/mnt empty)",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = Color(0xFF8E918F)
+                                                        color = Color(0xFFA8ACB3)
                                                     )
                                                 }
                                                 Switch(
                                                     checked = viewModel.mountAndroidDirs,
                                                     onCheckedChange = { viewModel.setMountAndroidDirsEnabled(it) },
                                                     colors = SwitchDefaults.colors(
-                                                        checkedThumbColor = Color(0xFFE3E3E3),
+                                                        checkedThumbColor = Color(0xFFF5F5F7),
                                                         checkedTrackColor = Color(0xFF282A2C),
-                                                        uncheckedThumbColor = Color(0xFF8E918F),
+                                                        uncheckedThumbColor = Color(0xFFA8ACB3),
                                                         uncheckedTrackColor = Color(0xFF232426)
                                                     )
                                                 )
@@ -1406,7 +1410,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 Icon(
                                     Lucide.MessageCirclePlus,
                                     contentDescription = "New chat",
-                                    tint = Color(0xFFE3E3E3),
+                                    tint = Color(0xFFF5F5F7),
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -1582,18 +1586,34 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         }
                     }
                 }
+                var inputFocused by remember { mutableStateOf(false) }
+                val imeOpen = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+                LaunchedEffect(imeOpen) {
+                    if (!imeOpen && inputFocused) {
+                        focusManager.clearFocus()
+                    }
+                }
+                val pillSideInset by animateDpAsState(
+                    targetValue = if ((inputFocused && imeOpen) || inputText.isNotEmpty() || pendingAttachments.isNotEmpty()) 0.dp else 18.dp,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "chatPillInset"
+                )
                 Surface(
-                    shape = RoundedCornerShape(36.dp),
+                    shape = RoundedCornerShape(42.dp),
                     color = Color(0xFF1E1F20),
                     tonalElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 64.dp, max = 260.dp)
+                        .padding(horizontal = pillSideInset)
+                        .heightIn(min = 84.dp, max = 280.dp)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                            .padding(start = 16.dp, end = 20.dp, top = 12.dp, bottom = 12.dp)
                     ) {
                         if (pendingAttachments.isNotEmpty()) {
                             LazyRow(
@@ -1627,7 +1647,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 Icon(
                                                     Lucide.X,
                                                     contentDescription = "Remove attachment",
-                                                    tint = Color(0xFFE3E3E3),
+                                                    tint = Color(0xFFF5F5F7),
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                             }
@@ -1645,13 +1665,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 Icon(
                                                     Lucide.FileText,
                                                     contentDescription = null,
-                                                    tint = Color(0xFFE3E3E3),
+                                                    tint = Color(0xFFF5F5F7),
                                                     modifier = Modifier.size(15.dp)
                                                 )
                                                 Text(
                                                     text = att.displayName,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFFE3E3E3),
+                                                    color = Color(0xFFF5F5F7),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.widthIn(max = 140.dp)
@@ -1659,7 +1679,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 Icon(
                                                     Lucide.X,
                                                     contentDescription = "Remove attachment",
-                                                    tint = Color(0xFF8E918F),
+                                                    tint = Color(0xFFA8ACB3),
                                                     modifier = Modifier
                                                         .size(14.dp)
                                                         .clickable { pendingAttachments.removeAt(index) }
@@ -1677,7 +1697,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.height(56.dp)
+                                modifier = Modifier.height(60.dp)
                             ) {
                                 IconButton(
                                     onClick = {
@@ -1687,18 +1707,18 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             showAttachSheet = true
                                         }
                                     },
-                                    modifier = Modifier.size(40.dp)
+                                    modifier = Modifier.size(44.dp)
                                 ) {
                                     Icon(
                                         Lucide.Plus,
                                         contentDescription = "Attach",
-                                        tint = Color(0xFFE3E3E3),
-                                        modifier = Modifier.size(20.dp)
+                                        tint = Color(0xFFF5F5F7),
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                             }
                             val inputTextStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = Color(0xFFE3E3E3),
+                                color = Color(0xFFF5F5F7),
                                 fontSize = 16.sp,
                                 lineHeight = 22.sp,
                                 platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)
@@ -1712,20 +1732,21 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 textStyle = inputTextStyle,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 56.dp, max = 164.dp),
+                                    .onFocusChanged { inputFocused = it.isFocused }
+                                    .heightIn(min = 60.dp, max = 180.dp),
                                 decorationBox = { innerTextField ->
                                     Box(
                                         contentAlignment = Alignment.CenterStart,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(min = 56.dp)
-                                            .padding(horizontal = 8.dp, vertical = 16.dp)
+                                            .heightIn(min = 60.dp)
+                                            .padding(horizontal = 8.dp, vertical = 18.dp)
                                     ) {
                                         if (inputText.isEmpty()) {
                                             Text(
-                                                text = "Ask LocalAI...",
+                                                text = "Ask ${viewModel.assistantName.ifBlank { "Mei" }}...",
                                                 style = inputTextStyle,
-                                                color = Color(0xFF8E918F)
+                                                color = Color(0xFFA8ACB3)
                                             )
                                         }
                                         innerTextField()
@@ -1734,7 +1755,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             )
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.height(56.dp)
+                                modifier = Modifier.height(60.dp)
                             ) {
                                 FilledIconButton(
                                     onClick = {
@@ -1748,6 +1769,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             viewModel.sendPrompt(inputText, imgs, paths)
                                             inputText = ""
                                             pendingAttachments.clear()
+                                            focusManager.clearFocus()
                                         }
                                     },
                                     enabled = viewModel.isGenerating || inputText.isNotBlank() || pendingAttachments.isNotEmpty(),
@@ -1914,14 +1936,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             drawRect(color = Color(0xFF9AA0A6), topLeft = pt, size = dotDim)
                                         }
                                         drawLine(
-                                            color = Color(0xFFE3E3E3),
+                                            color = Color(0xFFF5F5F7),
                                             start = leftStart,
                                             end = leftEnd,
                                             strokeWidth = eyeStroke,
                                             cap = androidx.compose.ui.graphics.StrokeCap.Round
                                         )
                                         drawLine(
-                                            color = Color(0xFFE3E3E3),
+                                            color = Color(0xFFF5F5F7),
                                             start = rightStart,
                                             end = rightEnd,
                                             strokeWidth = eyeStroke,
@@ -1939,7 +1961,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         Text(
                             text = "What can I help you with?",
                             style = MaterialTheme.typography.headlineSmall,
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                         if (viewModel.activeApi == null) {
@@ -2037,7 +2059,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         Icon(
                             Lucide.ArrowDown,
                             contentDescription = "Scroll to bottom",
-                            tint = Color(0xFFE3E3E3),
+                            tint = Color(0xFFF5F5F7),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -2110,7 +2132,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
             onDismissRequest = { showAttachSheet = false },
             sheetState = sheetState,
             containerColor = Color(0xFF1E1F20),
-            contentColor = Color(0xFFE3E3E3)
+            contentColor = Color(0xFFF5F5F7)
         ) {
             Column(
                 modifier = Modifier
@@ -2148,13 +2170,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             Icon(
                                 Lucide.Camera,
                                 contentDescription = "Camera",
-                                tint = Color(0xFFE3E3E3),
+                                tint = Color(0xFFF5F5F7),
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
                                 text = "Camera",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFE3E3E3)
+                                color = Color(0xFFF5F5F7)
                             )
                         }
                     }
@@ -2175,13 +2197,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             Icon(
                                 Lucide.Image,
                                 contentDescription = "Gallery",
-                                tint = Color(0xFFE3E3E3),
+                                tint = Color(0xFFF5F5F7),
                                 modifier = Modifier.size(22.dp)
                             )
                             Text(
                                 text = "Gallery",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFFE3E3E3)
+                                color = Color(0xFFF5F5F7)
                             )
                         }
                     }
@@ -2206,13 +2228,13 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         Icon(
                             Lucide.FileText,
                             contentDescription = "Add an attachment",
-                            tint = Color(0xFFE3E3E3),
+                            tint = Color(0xFFF5F5F7),
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = "Add an attachment",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFE3E3E3)
+                            color = Color(0xFFF5F5F7)
                         )
                     }
                 }
@@ -2268,7 +2290,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         Icon(
                             imageVector = Lucide.ArrowLeft,
                             contentDescription = "Back",
-                            tint = Color(0xFFE3E3E3),
+                            tint = Color(0xFFF5F5F7),
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -2277,7 +2299,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         text = "Edit message",
                         fontSize = 28.sp,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        color = Color(0xFFE3E3E3)
+                        color = Color(0xFFF5F5F7)
                     )
                     Spacer(modifier = Modifier.height(20.dp))
                     Box(
@@ -2290,11 +2312,11 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             value = editDraft,
                             onValueChange = { editDraft = it },
                             textStyle = androidx.compose.ui.text.TextStyle(
-                                color = Color(0xFFE3E3E3),
+                                color = Color(0xFFF5F5F7),
                                 fontSize = 22.sp,
                                 lineHeight = 30.sp
                             ),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFE3E3E3)),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFF5F5F7)),
                             modifier = Modifier.fillMaxWidth(),
                             decorationBox = { innerTextField ->
                                 if (editDraft.isEmpty()) {
@@ -2342,7 +2364,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 Icon(
                                                     Lucide.X,
                                                     contentDescription = "Remove",
-                                                    tint = Color(0xFFE3E3E3),
+                                                    tint = Color(0xFFF5F5F7),
                                                     modifier = Modifier.size(10.dp)
                                                 )
                                             }
@@ -2360,14 +2382,14 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                         ) {
                                             Text(
                                                 text = att.displayName,
-                                                color = Color(0xFFE3E3E3),
+                                                color = Color(0xFFF5F5F7),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1
                                             )
                                             Icon(
                                                 Lucide.X,
                                                 contentDescription = "Remove",
-                                                tint = Color(0xFF8E918F),
+                                                tint = Color(0xFFA8ACB3),
                                                 modifier = Modifier
                                                     .size(12.dp)
                                                     .clickable { pendingAttachments.removeAt(index) }
@@ -2391,7 +2413,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             Icon(
                                 Lucide.Plus,
                                 contentDescription = "Attach",
-                                tint = Color(0xFF8E918F),
+                                tint = Color(0xFFA8ACB3),
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -2403,7 +2425,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                             enabled = canSave,
                             shape = RoundedCornerShape(50),
                             colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFE3E3E3),
+                                containerColor = Color(0xFFF5F5F7),
                                 contentColor = Color(0xFF000000),
                                 disabledContainerColor = Color(0xFF1A1B1E),
                                 disabledContentColor = Color(0xFF6E7175)
@@ -2429,7 +2451,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
         AlertDialog(
             containerColor = Color(0xFF121316),
             onDismissRequest = { renamingConv = null },
-            title = { Text("Rename Chat", color = Color(0xFFE3E3E3)) },
+            title = { Text("Rename Chat", color = Color(0xFFF5F5F7)) },
             text = {
                 OutlinedTextField(
                     value = titleDraft,
@@ -2437,8 +2459,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFFE3E3E3),
-                        unfocusedTextColor = Color(0xFFE3E3E3),
+                        focusedTextColor = Color(0xFFF5F5F7),
+                        unfocusedTextColor = Color(0xFFF5F5F7),
                         focusedBorderColor = Color(0xFF3A4254),
                         unfocusedBorderColor = Color(0xFF232426)
                     )
@@ -2451,12 +2473,12 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         renamingConv = null
                     }
                 ) {
-                    Text("Save", color = Color(0xFFE3E3E3))
+                    Text("Save", color = Color(0xFFF5F5F7))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { renamingConv = null }) {
-                    Text("Cancel", color = Color(0xFF8E918F))
+                    Text("Cancel", color = Color(0xFFA8ACB3))
                 }
             }
         )
@@ -2659,13 +2681,13 @@ private fun MessageBubble(
                                 Icon(
                                     Lucide.FileText,
                                     contentDescription = null,
-                                    tint = Color(0xFFE3E3E3),
+                                    tint = Color(0xFFF5F5F7),
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = fileName,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFE3E3E3),
+                                    color = Color(0xFFF5F5F7),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.widthIn(max = 200.dp)
@@ -2686,7 +2708,7 @@ private fun MessageBubble(
 
                 Surface(
                     color = Color(0xFF1E1F20),
-                    contentColor = Color(0xFFE3E3E3),
+                    contentColor = Color(0xFFF5F5F7),
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .widthIn(max = 310.dp)
@@ -2721,7 +2743,7 @@ private fun MessageBubble(
                                 Icon(
                                     Lucide.ChevronDown,
                                     contentDescription = if (isUserTextExpanded) "Collapse" else "Expand",
-                                    tint = Color(0xFFE3E3E3),
+                                    tint = Color(0xFFF5F5F7),
                                     modifier = Modifier
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                         .size(14.dp)
@@ -2756,7 +2778,7 @@ private fun MessageBubble(
                 Text(
                     text = "This request failed",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF8E918F),
+                    color = Color(0xFFA8ACB3),
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
@@ -2862,7 +2884,7 @@ private fun MessageBubble(
                         Icon(
                             Lucide.Copy,
                             contentDescription = "Copy",
-                            tint = Color(0xFF8E918F),
+                            tint = Color(0xFFA8ACB3),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -2904,7 +2926,7 @@ private fun MessageBubble(
                         Icon(
                             Lucide.Pencil,
                             contentDescription = "Edit",
-                            tint = Color(0xFF8E918F),
+                            tint = Color(0xFFA8ACB3),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -2913,7 +2935,7 @@ private fun MessageBubble(
                     Icon(
                         Lucide.RotateCcw,
                         contentDescription = "Regenerate",
-                        tint = Color(0xFF8E918F),
+                        tint = Color(0xFFA8ACB3),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -2922,7 +2944,7 @@ private fun MessageBubble(
                         Icon(
                             imageVector = if (isSpeaking) Lucide.Square else Lucide.Volume2,
                             contentDescription = if (isSpeaking) "Stop speaking" else "Speak",
-                            tint = if (isSpeaking) Color(0xFFE3E3E3) else Color(0xFF8E918F),
+                            tint = if (isSpeaking) Color(0xFFF5F5F7) else Color(0xFFA8ACB3),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -2963,7 +2985,7 @@ private fun MessageBubble(
                                         text = prompt,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-                                        color = Color(0xFFE3E3E3),
+                                        color = Color(0xFFF5F5F7),
                                         maxLines = 2
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
@@ -3271,7 +3293,7 @@ internal fun ReasoningBuffer(
                         Text(
                             text = item.text,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF8E918F),
+                            color = Color(0xFFA8ACB3),
                             modifier = Modifier.padding(start = 20.dp)
                         )
                     }
@@ -3301,7 +3323,7 @@ internal fun ReasoningBuffer(
                                             else -> Lucide.Terminal
                                         },
                                         contentDescription = null,
-                                        tint = Color(0xFFE3E3E3),
+                                        tint = Color(0xFFF5F5F7),
                                         modifier = Modifier
                                             .offset(x = 0.5.dp)
                                             .background(Color.Black)
@@ -3342,7 +3364,7 @@ internal fun ReasoningBuffer(
                                         fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
                                         lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
                                     ),
-                                    color = Color(0xFF8E918F),
+                                    color = Color(0xFFA8ACB3),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(start = 20.dp, top = 2.dp, bottom = 4.dp)
@@ -3359,7 +3381,7 @@ internal fun ReasoningBuffer(
                                         Text(
                                             text = entry.detail,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFFE3E3E3)
+                                            color = Color(0xFFF5F5F7)
                                         )
                                     }
                                     if (entry.output.isNotBlank()) {
@@ -3369,7 +3391,7 @@ internal fun ReasoningBuffer(
                                                 fontSize = MaterialTheme.typography.bodySmall.fontSize * 0.8f,
                                                 lineHeight = MaterialTheme.typography.bodySmall.lineHeight * 0.8f
                                             ),
-                                            color = Color(0xFF8E918F)
+                                            color = Color(0xFFA8ACB3)
                                         )
                                     }
                                 }
@@ -3661,7 +3683,7 @@ private fun TerminalExtraKey(
             style = MaterialTheme.typography.bodySmall.copy(
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
             ),
-            color = if (active) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
+            color = if (active) Color(0xFFF5F5F7) else Color(0xFFF5F5F7),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
     }
@@ -3751,7 +3773,7 @@ private fun ProotTerminalScreen(
                 terminalViewRef.value?.mEmulator?.mColors?.let { colors ->
                     colors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND] = 0xFF424242.toInt()
                     colors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND] = 0xFFF1F1F1.toInt()
-                    colors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] = 0xFFE3E3E3.toInt()
+                    colors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] = 0xFFF5F5F7.toInt()
                 }
             }
             override fun logError(tag: String?, message: String?) { Log.e(tag ?: "TerminalView", message ?: "") }
@@ -3837,18 +3859,18 @@ private fun ProotTerminalScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Lucide.ArrowLeft, contentDescription = "Back", tint = Color(0xFFE3E3E3))
+                    Icon(Lucide.ArrowLeft, contentDescription = "Back", tint = Color(0xFFF5F5F7))
                 }
-                Icon(Lucide.Terminal, contentDescription = null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(18.dp))
+                Icon(Lucide.Terminal, contentDescription = null, tint = Color(0xFFF5F5F7), modifier = Modifier.size(18.dp))
                 Text(
                     text = "Alpine Terminal",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xFFE3E3E3),
+                    color = Color(0xFFF5F5F7),
                     modifier = Modifier.padding(start = 10.dp).weight(1f)
                 )
                 if (sessionFinished) {
                     TextButton(onClick = { restartKey++ }) {
-                        Text("Restart", color = Color(0xFFE3E3E3))
+                        Text("Restart", color = Color(0xFFF5F5F7))
                     }
                 }
             }
@@ -3887,7 +3909,7 @@ private fun ProotTerminalScreen(
                         Text(
                             text = sessionError ?: "Terminal unavailable.",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             modifier = Modifier.verticalScroll(rememberScrollState())
                         )
                     }

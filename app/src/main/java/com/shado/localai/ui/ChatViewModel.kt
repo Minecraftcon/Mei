@@ -35,7 +35,8 @@ import kotlinx.coroutines.withContext
 enum class UiStyle(val key: String, val displayName: String, val description: String) {
     DEFAULT("default", "Default", "Android system default font across the app"),
     CLASSIC("classic", "Classic", "Monospace terminal aesthetic"),
-    GEMINI("gemini", "Gemini", "Sans-serif prose, rounded code pills & quick actions")
+    GEMINI("gemini", "Gemini", "Sans-serif prose, rounded code pills & quick actions"),
+    X("x", "X", "Pure black OLED canvas, crisp typography & washed-blue accents")
 }
 
 data class Conversation(
@@ -70,6 +71,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var ttsPitch by mutableStateOf(1.0f)
         private set
+    var streamingHaptics by mutableStateOf(true)
+        private set
+
+    fun setStreamingHapticsEnabled(enabled: Boolean) {
+        streamingHaptics = enabled
+        storage.setBoolPref("streaming_haptics", enabled)
+    }
+
     var uiStyle by mutableStateOf(UiStyle.CLASSIC)
         private set
 
@@ -141,6 +150,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val artifactEditHistory = mutableListOf<ApiMessage>()
     var enableReasoning by mutableStateOf(true)
     var reasoningEffort by mutableStateOf("medium")
+
+    fun setEnableReasoningEnabled(enabled: Boolean) {
+        enableReasoning = enabled
+        storage.setBoolPref("enable_reasoning", enabled)
+    }
+
+    fun setReasoningEffortValue(effort: String) {
+        reasoningEffort = effort
+        storage.setStringPref("reasoning_effort", effort)
+    }
     var enableTools by mutableStateOf(true)
     var enableWebSearch by mutableStateOf(true)
         private set
@@ -165,6 +184,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     var toolCallWindowTurns by mutableStateOf(2)
         private set
     var assistantName by mutableStateOf("Mei")
+    var userName by mutableStateOf("")
         private set
     var personality by mutableStateOf("None")
         private set
@@ -253,6 +273,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val clamped = turns.coerceIn(1, 6)
         toolCallWindowTurns = clamped
         storage.setStringPref("tool_call_window_turns", clamped.toString())
+    }
+
+    fun setUserNameValue(name: String) {
+        userName = name
+        storage.setStringPref("user_name", name)
     }
 
     fun setAssistantNameValue(name: String) {
@@ -407,6 +432,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun replayTutorial() {
+        showTutorial = true
+    }
+
     fun finishTutorial() {
         storage.setBoolPref("tutorial_shown", true)
         showTutorial = false
@@ -481,6 +510,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         defaultedTools = storage.getBoolPref("defaulted_tools", true)
         enableTools = defaultedTools
         enableWebSearch = storage.getBoolPref("enable_web_search", true)
+        enableReasoning = storage.getBoolPref("enable_reasoning", true)
+        reasoningEffort = storage.getStringPref("reasoning_effort", "medium")
+        streamingHaptics = storage.getBoolPref("streaming_haptics", true)
         defaultSandboxEnv = storage.getStringPref("default_sandbox_env", "Linux")
         separateSandboxes = storage.getBoolPref("separate_sandboxes", true)
         preserveRecentThinking = storage.getBoolPref("preserve_recent_thinking", false)
@@ -488,6 +520,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         includeToolLogsSummary = storage.getBoolPref("include_tool_logs_summary", false)
         toolCallWindowTurns = storage.getStringPref("tool_call_window_turns", "2").toIntOrNull()?.coerceIn(1, 6) ?: 2
         assistantName = storage.getStringPref("assistant_name", "Mei")
+        userName = storage.getStringPref("user_name", "")
         personality = storage.getStringPref("assistant_personality", "None")
         personalityNote = storage.getStringPref("assistant_personality_note", "")
         syncPersonalityToBrowserAgent()
@@ -1118,7 +1151,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             val combinedC = if (prefixContent.isNotEmpty() && cSnap.isNotEmpty()) "$prefixContent\n\n$cSnap" else (prefixContent + cSnap)
                             val combinedT = if (prefixThink.isNotEmpty() && tSnap.isNotEmpty()) "$prefixThink\n\n$tSnap" else (prefixThink + tSnap)
                             val (cleanC, parsedFollowups) = parseFollowups(combinedC)
-                            if (cleanC.length > lastHapticContentLen && conv.id == activeConversationId) {
+                            if (streamingHaptics && cleanC.length > lastHapticContentLen && conv.id == activeConversationId) {
                                 val delta = cleanC.substring(lastHapticContentLen)
                                 lastHapticContentLen = cleanC.length
                                 typingHaptics.onStreamDelta(delta)
@@ -1180,7 +1213,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     continue
                 }
                 val (cleanC, parsedFollowups) = parseFollowups(finalContent)
-                if (cleanC.length > lastHapticContentLen && conv.id == activeConversationId) {
+                if (streamingHaptics && cleanC.length > lastHapticContentLen && conv.id == activeConversationId) {
                     val delta = cleanC.substring(lastHapticContentLen)
                     lastHapticContentLen = cleanC.length
                     typingHaptics.onStreamDelta(delta)

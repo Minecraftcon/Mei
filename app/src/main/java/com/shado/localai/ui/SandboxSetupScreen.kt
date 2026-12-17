@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,6 +58,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,7 +98,9 @@ fun SandboxSetupScreen(
     initialNetworking: Boolean,
     initialStorage: Boolean,
     onSkip: () -> Unit,
-    onComplete: (networking: Boolean, storage: Boolean, success: Boolean) -> Unit
+    onComplete: (networking: Boolean, storage: Boolean, success: Boolean) -> Unit,
+    initialUserName: String = "",
+    onUserNameSet: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -97,6 +108,8 @@ fun SandboxSetupScreen(
     // Saveable setup state: survives rotation/recreation instead of resetting
     // to the PROMPT screen with default toggles mid-install.
     var phaseOrdinal by rememberSaveable { mutableIntStateOf(SandboxSetupPhase.PROMPT.ordinal) }
+    var showUsernamePrompt by rememberSaveable { mutableStateOf(false) }
+    var usernameDraft by rememberSaveable { mutableStateOf(initialUserName) }
     var networkingEnabled by rememberSaveable { mutableStateOf(initialNetworking) }
     var storageEnabled by rememberSaveable { mutableStateOf(initialStorage) }
     var installUtilities by rememberSaveable { mutableStateOf(true) }
@@ -225,71 +238,73 @@ fun SandboxSetupScreen(
         resultUtilitiesCode = -1
         resultPythonCode = -1
         resultLogs = ""
+        showUsernamePrompt = initialUserName.isBlank()
         phaseOrdinal = SandboxSetupPhase.RUNNING.ordinal
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+            .background(Color(0xFF000000))
     ) {
         val phase = SandboxSetupPhase.entries[phaseOrdinal]
-        when (phase) {
-            SandboxSetupPhase.PROMPT -> {
+        when {
+            showUsernamePrompt -> {
                 Column(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF000000))
+                        .imePadding()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        Spacer(modifier = Modifier.height(24.dp))
                         Text(
-                            text = "Install Linux Sandbox",
-                            style = MaterialTheme.typography.headlineSmall,
+                            text = "What should we call you?",
+                            fontSize = 28.sp,
+                            lineHeight = 34.sp,
                             fontWeight = FontWeight.Bold,
-                            color = TextPrimary
+                            color = Color(0xFFF5F5F7)
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Isolated environment for code execution and tool use.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
+                            text = if (phase == SandboxSetupPhase.RESULT) {
+                                "Sandbox setup finished. Enter your name to view the report."
+                            } else {
+                                "Setting up your sandbox in the background..."
+                            },
+                            fontSize = 14.sp,
+                            color = Color(0xFFA8ACB3)
                         )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        SandboxToggleRow(
-                            title = "Network Access",
-                            subtitle = "DNS and outbound internet access",
-                            checked = networkingEnabled,
-                            onCheckedChange = { networkingEnabled = it }
-                        )
-
-                        SandboxToggleRow(
-                            title = "Storage Access",
-                            subtitle = "Mount internal storage & SD card",
-                            checked = storageEnabled,
-                            onCheckedChange = { storageEnabled = it }
-                        )
-
-                        SandboxToggleRow(
-                            title = "Core Utilities",
-                            subtitle = "bash, curl, wget, git, jq, unzip",
-                            checked = installUtilities,
-                            onCheckedChange = { installUtilities = it }
-                        )
-
-                        SandboxToggleRow(
-                            title = "Python Runtime",
-                            subtitle = "python3, pip, numpy, pillow, matplotlib",
-                            checked = installPython,
-                            onCheckedChange = { installPython = it }
+                        Spacer(modifier = Modifier.height(32.dp))
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = usernameDraft,
+                            onValueChange = { usernameDraft = it },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                color = Color(0xFFF5F5F7),
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Normal
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFF5F5F7)),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { innerTextField ->
+                                if (usernameDraft.isEmpty()) {
+                                    Text(
+                                        text = "Your name",
+                                        color = Color(0xFF6E7175),
+                                        fontSize = 24.sp
+                                    )
+                                }
+                                innerTextField()
+                            }
                         )
                     }
 
@@ -300,33 +315,105 @@ fun SandboxSetupScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         androidx.compose.material3.TextButton(
-                            onClick = onSkip,
+                            onClick = { showUsernamePrompt = false },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.textButtonColors(contentColor = TextSecondary)
+                                .height(52.dp),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFA8ACB3))
                         ) {
-                            Text("Skip", fontWeight = FontWeight.SemiBold)
+                            Text("Skip", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Button(
-                            onClick = { startSetup() },
+                            onClick = {
+                                onUserNameSet(usernameDraft.trim())
+                                showUsernamePrompt = false
+                            },
+                            enabled = usernameDraft.isNotBlank(),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp),
-                            shape = RoundedCornerShape(12.dp),
+                                .height(52.dp),
+                            shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentPrimary,
-                                contentColor = OnAccentPrimary
+                                containerColor = Color(0xFFF5F5F7),
+                                contentColor = Color(0xFF000000),
+                                disabledContainerColor = Color(0xFF1A1B1E),
+                                disabledContentColor = Color(0xFF6E7175)
                             )
                         ) {
-                            Text("Install", fontWeight = FontWeight.SemiBold)
+                            Text("Continue", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
+            phase == SandboxSetupPhase.PROMPT -> {
+                val upperLeftShape = remember {
+                    object : Shape {
+                        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+                            return Outline.Generic(Path().apply {
+                                moveTo(0f, 0f)
+                                lineTo(size.width, 0f)
+                                lineTo(0f, size.height)
+                                close()
+                            })
+                        }
+                    }
+                }
+                val lowerRightShape = remember {
+                    object : Shape {
+                        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+                            return Outline.Generic(Path().apply {
+                                moveTo(size.width, 0f)
+                                lineTo(size.width, size.height)
+                                lineTo(0f, size.height)
+                                close()
+                            })
+                        }
+                    }
+                }
+                SandboxPromptContent(
+                    isBlueSide = false,
+                    networkingEnabled = networkingEnabled,
+                    onNetworkingChange = { networkingEnabled = it },
+                    storageEnabled = storageEnabled,
+                    onStorageChange = { storageEnabled = it },
+                    installUtilities = installUtilities,
+                    onUtilitiesChange = { installUtilities = it },
+                    installPython = installPython,
+                    onPythonChange = { installPython = it },
+                    onSkip = onSkip,
+                    onInstall = { startSetup() },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(upperLeftShape)
+                        .background(Color(0xFF000000))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 20.dp)
+                )
+                SandboxPromptContent(
+                    isBlueSide = true,
+                    networkingEnabled = networkingEnabled,
+                    onNetworkingChange = { networkingEnabled = it },
+                    storageEnabled = storageEnabled,
+                    onStorageChange = { storageEnabled = it },
+                    installUtilities = installUtilities,
+                    onUtilitiesChange = { installUtilities = it },
+                    installPython = installPython,
+                    onPythonChange = { installPython = it },
+                    onSkip = onSkip,
+                    onInstall = { startSetup() },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(lowerRightShape)
+                        .background(Color(0xFFA8C7FA))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 20.dp)
+                )
+            }
 
-            SandboxSetupPhase.RUNNING -> {
+            phase == SandboxSetupPhase.RUNNING -> {
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.SpaceBetween
@@ -463,7 +550,7 @@ fun SandboxSetupScreen(
                 }
             }
 
-            SandboxSetupPhase.RESULT -> {
+            phase == SandboxSetupPhase.RESULT -> {
                 val res = testResult
                 val succeeded = res?.success == true
                 Column(
@@ -614,47 +701,169 @@ private fun StepStreamBuffer(
 }
 
 @Composable
+private fun SandboxPromptContent(
+    isBlueSide: Boolean,
+    networkingEnabled: Boolean,
+    onNetworkingChange: (Boolean) -> Unit,
+    storageEnabled: Boolean,
+    onStorageChange: (Boolean) -> Unit,
+    installUtilities: Boolean,
+    onUtilitiesChange: (Boolean) -> Unit,
+    installPython: Boolean,
+    onPythonChange: (Boolean) -> Unit,
+    onSkip: () -> Unit,
+    onInstall: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val primaryText = if (isBlueSide) Color(0xFF061326) else Color(0xFFF5F5F7)
+    val secondaryText = if (isBlueSide) Color(0xFF1E324D) else Color(0xFFA8ACB3)
+    val dividerColor = if (isBlueSide) Color(0xFF8AAEE6) else Color(0xFF1F2023)
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Install Sandbox",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                color = primaryText
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Isolated code execution environment",
+                fontSize = 15.sp,
+                color = secondaryText
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+            SandboxToggleRow(
+                title = "Network Access",
+                subtitle = "DNS and outbound internet access",
+                checked = networkingEnabled,
+                onCheckedChange = onNetworkingChange,
+                titleColor = primaryText,
+                subtitleColor = secondaryText
+            )
+            HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+            SandboxToggleRow(
+                title = "Storage Access",
+                subtitle = "Mount internal storage & SD card",
+                checked = storageEnabled,
+                onCheckedChange = onStorageChange,
+                titleColor = primaryText,
+                subtitleColor = secondaryText
+            )
+            HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+            SandboxToggleRow(
+                title = "Core Utilities",
+                subtitle = "bash, curl, wget, git, jq, unzip",
+                checked = installUtilities,
+                onCheckedChange = onUtilitiesChange,
+                titleColor = primaryText,
+                subtitleColor = secondaryText
+            )
+            HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+            SandboxToggleRow(
+                title = "Python Runtime",
+                subtitle = "python3, pip, numpy, pillow, matplotlib",
+                checked = installPython,
+                onCheckedChange = onPythonChange,
+                titleColor = primaryText,
+                subtitleColor = secondaryText
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 16.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            androidx.compose.material3.TextButton(
+                onClick = onSkip,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.textButtonColors(contentColor = secondaryText)
+            ) {
+                Text("Skip", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Button(
+                onClick = onInstall,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFF5F5F7),
+                    contentColor = Color(0xFF000000)
+                )
+            ) {
+                Text("Install", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SandboxToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    titleColor: Color = Color(0xFFF5F5F7),
+    subtitleColor: Color = Color(0xFFA8ACB3)
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 8.dp),
+            .padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 12.dp)
+                .padding(end = 16.dp)
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = TextPrimary
+                color = titleColor
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                fontSize = 11.sp
+                fontSize = 13.sp,
+                color = subtitleColor
             )
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = OnAccentPrimary,
-                checkedTrackColor = AccentPrimary,
-                uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = SlateSurfaceVariant
+                checkedThumbColor = Color(0xFF061326),
+                checkedTrackColor = Color(0xFFFFFFFF),
+                uncheckedThumbColor = Color(0xFFFFFFFF),
+                uncheckedTrackColor = Color(0xFF2B3B52),
+                uncheckedBorderColor = Color(0xFF2B3B52)
             )
         )
     }

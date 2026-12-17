@@ -404,13 +404,13 @@ fun RightWorkspaceDrawer(
                                         else -> appIcon(Lucide.FileText, Icons.Rounded.Description)
                                     },
                                     contentDescription = null,
-                                    tint = if (selected) Color(0xFFE3E3E3) else Color(0xFF8E918F),
+                                    tint = if (selected) Color(0xFFF5F5F7) else Color(0xFFA8ACB3),
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = tab.label,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
+                                    color = if (selected) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.widthIn(max = 120.dp)
@@ -418,7 +418,7 @@ fun RightWorkspaceDrawer(
                                 Icon(
                                     imageVector = appIcon(Lucide.X, Icons.Rounded.Close),
                                     contentDescription = "Close tab",
-                                    tint = Color(0xFF8E918F),
+                                    tint = Color(0xFFA8ACB3),
                                     modifier = Modifier
                                         .size(14.dp)
                                         .clickable { closeTab(tab.key) }
@@ -434,7 +434,7 @@ fun RightWorkspaceDrawer(
                     Icon(
                         imageVector = appIcon(Lucide.Plus, Icons.Rounded.Add),
                         contentDescription = "Workspace Home",
-                        tint = if (activeKey == "home") Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
+                        tint = if (activeKey == "home") Color(0xFFF5F5F7) else Color(0xFFF5F5F7),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -445,7 +445,7 @@ fun RightWorkspaceDrawer(
                     Icon(
                         imageVector = appIcon(Lucide.PanelRightClose, Icons.Rounded.ViewSidebar),
                         contentDescription = "Close workspace",
-                        tint = Color(0xFF8E918F),
+                        tint = Color(0xFFA8ACB3),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -606,15 +606,15 @@ private fun WorkspaceHomeView(
                     Icon(
                         imageVector = appIcon(Lucide.Search, Icons.Rounded.Search),
                         contentDescription = "Search",
-                        tint = Color(0xFF8E918F),
+                        tint = Color(0xFFA8ACB3),
                         modifier = Modifier.size(18.dp)
                     )
                     BasicTextField(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        cursorBrush = SolidColor(Color(0xFFE3E3E3)),
-                        textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 14.sp),
+                        cursorBrush = SolidColor(Color(0xFFF5F5F7)),
+                        textStyle = TextStyle(color = Color(0xFFF5F5F7), fontSize = 14.sp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = {
                             val q = query.trim()
@@ -626,7 +626,7 @@ private fun WorkspaceHomeView(
                             if (query.isEmpty()) {
                                 Text(
                                     "Search files or URL",
-                                    color = Color(0xFF8E918F),
+                                    color = Color(0xFFA8ACB3),
                                     fontSize = 14.sp
                                 )
                             }
@@ -660,14 +660,14 @@ private fun WorkspaceHomeView(
                         Text(
                             text = hit.file.name + (hit.lineNumber?.let { ":$it" } ?: ""),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = hit.preview,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF8E918F),
+                            color = Color(0xFFA8ACB3),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -720,7 +720,7 @@ private fun WorkspaceHomeView(
                         Icon(
                             imageVector = appIcon(Lucide.Clock, Icons.Rounded.Schedule),
                             contentDescription = "Task history",
-                            tint = Color(0xFF8E918F),
+                            tint = Color(0xFFA8ACB3),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -757,7 +757,7 @@ private fun WorkspaceHomeView(
                         Icon(
                             imageVector = appIcon(Lucide.Clock, Icons.Rounded.Schedule),
                             contentDescription = "Agent history",
-                            tint = Color(0xFF8E918F),
+                            tint = Color(0xFFA8ACB3),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -815,14 +815,14 @@ private fun WorkspaceAgentRow(
                 Text(
                     text = "${agent.displayName} (${agent.tabId})",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFE3E3E3),
+                    color = Color(0xFFF5F5F7),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${agent.state.name} • ${agent.currentGoal}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8E918F),
+                    color = Color(0xFFA8ACB3),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -860,7 +860,7 @@ private fun WorkspaceAgentHistoryView(
                 Text(
                     text = "No agent history yet",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF8E918F)
+                    color = Color(0xFFA8ACB3)
                 )
             }
         } else {
@@ -883,12 +883,12 @@ private fun WorkspaceAgentDetailView(agentId: String) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (session == null) {
-            Text("Agent not found: $agentId", color = Color(0xFF8E918F))
+            Text("Agent not found: $agentId", color = Color(0xFFA8ACB3))
         } else {
             Text(
                 text = "${session.agentId} • ${session.state.name}",
                 style = MaterialTheme.typography.titleSmall,
-                color = Color(0xFFE3E3E3)
+                color = Color(0xFFF5F5F7)
             )
             session.messages.forEach { entry ->
                 val fromSubagent = entry.sender == session.agentId
@@ -900,7 +900,7 @@ private fun WorkspaceAgentDetailView(agentId: String) {
                         Text(
                             text = entry.text,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
@@ -955,8 +955,8 @@ private fun WorkspaceMenuRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(icon, contentDescription = label, tint = Color(0xFFE3E3E3), modifier = Modifier.size(18.dp))
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
+            Icon(icon, contentDescription = label, tint = Color(0xFFF5F5F7), modifier = Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFF5F5F7))
         }
     }
 }
@@ -985,14 +985,14 @@ private fun WorkspaceTaskRow(task: WorkspaceTaskItem, onClick: () -> Unit) {
                 Text(
                     text = task.command.ifBlank { task.id },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFE3E3E3),
+                    color = Color(0xFFF5F5F7),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${task.id} • ${task.status} • ${task.runningSec}s",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF8E918F)
+                    color = Color(0xFFA8ACB3)
                 )
             }
         }
@@ -1036,7 +1036,7 @@ private fun WorkspaceFilesView(
                     Icon(
                         imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                         contentDescription = "Up",
-                        tint = Color(0xFFE3E3E3),
+                        tint = Color(0xFFF5F5F7),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1050,8 +1050,8 @@ private fun WorkspaceFilesView(
                     value = pathInput,
                     onValueChange = { pathInput = it },
                     singleLine = true,
-                    cursorBrush = SolidColor(Color(0xFFE3E3E3)),
-                    textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 13.sp),
+                    cursorBrush = SolidColor(Color(0xFFF5F5F7)),
+                    textStyle = TextStyle(color = Color(0xFFF5F5F7), fontSize = 13.sp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = {
                         val target = File(pathInput.trim())
@@ -1088,13 +1088,13 @@ private fun WorkspaceFilesView(
                             Icon(
                                 imageVector = appIcon(Lucide.Folder, Icons.Rounded.Folder),
                                 contentDescription = null,
-                                tint = Color(0xFFE3E3E3),
+                                tint = Color(0xFFF5F5F7),
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = "..",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFE3E3E3)
+                                color = Color(0xFFF5F5F7)
                             )
                         }
                     }
@@ -1122,13 +1122,13 @@ private fun WorkspaceFilesView(
                                 appIcon(Lucide.FileText, Icons.Rounded.Description)
                             },
                             contentDescription = null,
-                            tint = if (f.isDirectory) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
+                            tint = if (f.isDirectory) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = f.name,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1153,7 +1153,7 @@ private fun WorkspaceSoraEditorView(file: File) {
 
     if (!loaded) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Loading ${file.name}...", color = Color(0xFF8E918F))
+            Text("Loading ${file.name}...", color = Color(0xFFA8ACB3))
         }
         return
     }
@@ -1255,14 +1255,14 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     ) {
                         Text(
                             text = label,
-                            color = if (selected) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
+                            color = if (selected) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
                             fontSize = 12.sp,
                             maxLines = 1
                         )
                         if (tabInfos.size > 1) {
                             Text(
                                 text = "×",
-                                color = Color(0xFF7A7E85),
+                                color = Color(0xFF9EA3AA),
                                 fontSize = 12.sp,
                                 modifier = Modifier.clickable {
                                     com.shado.localai.tools.WebViewController.closeTab(tab.tabId)
@@ -1305,7 +1305,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 Icon(
                     imageVector = appIcon(Lucide.LayoutGrid, Icons.Rounded.AddBox),
                     contentDescription = "Tabs",
-                    tint = if (showTabSwitcher) Color(0xFFE3E3E3) else Color(0xFF9AA0A6),
+                    tint = if (showTabSwitcher) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1331,7 +1331,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 Icon(
                     imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                     contentDescription = "Back",
-                    tint = Color(0xFFE3E3E3),
+                    tint = Color(0xFFF5F5F7),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1352,7 +1352,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         ) {
                             Text(
                                 text = "ONION",
-                                color = Color(0xFFE3E3E3),
+                                color = Color(0xFFF5F5F7),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
@@ -1363,8 +1363,8 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         value = urlInput,
                         onValueChange = { urlInput = it },
                         singleLine = true,
-                        cursorBrush = SolidColor(Color(0xFFE3E3E3)),
-                        textStyle = TextStyle(color = Color(0xFFE3E3E3), fontSize = 14.sp),
+                        cursorBrush = SolidColor(Color(0xFFF5F5F7)),
+                        textStyle = TextStyle(color = Color(0xFFF5F5F7), fontSize = 14.sp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(onGo = { com.shado.localai.tools.WebViewController.navigate(urlInput.trim(), activeTabId) }),
                         modifier = Modifier.weight(1f)
@@ -1375,7 +1375,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 Icon(
                     imageVector = appIcon(Lucide.RotateCcw, Icons.Rounded.Refresh),
                     contentDescription = "Reload",
-                    tint = Color(0xFFE3E3E3),
+                    tint = Color(0xFFF5F5F7),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1383,7 +1383,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 Icon(
                     imageVector = appIcon(Lucide.EllipsisVertical, Icons.Rounded.MoreVert),
                     contentDescription = "Browser Menu",
-                    tint = Color(0xFFE3E3E3),
+                    tint = Color(0xFFF5F5F7),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1397,7 +1397,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             )
             androidx.compose.material3.LinearProgressIndicator(
                 progress = { animProgress },
-                color = Color(0xFFE3E3E3),
+                color = Color(0xFFF5F5F7),
                 trackColor = Color(0xFF1E1F22),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1462,14 +1462,14 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         Icon(
                             imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                             contentDescription = "Back",
-                            tint = Color(0xFFE3E3E3),
+                            tint = Color(0xFFF5F5F7),
                             modifier = Modifier
                                 .size(18.dp)
                                 .clickable { showDownloads = false }
                         )
                         Text(
                             text = "Downloads (${dlList.size})",
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
@@ -1478,7 +1478,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             Icon(
                                 imageVector = appIcon(Lucide.Trash2, Icons.Rounded.Delete),
                                 contentDescription = "Clear Downloads",
-                                tint = Color(0xFF7A7E85),
+                                tint = Color(0xFF9EA3AA),
                                 modifier = Modifier
                                     .size(16.dp)
                                     .clickable { com.shado.localai.tools.WebViewController.clearDownloads() }
@@ -1487,7 +1487,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     }
                     if (dlList.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No downloads yet", color = Color(0xFF7A7E85), fontSize = 12.sp)
+                            Text("No downloads yet", color = Color(0xFF9EA3AA), fontSize = 12.sp)
                         }
                     } else {
                         LazyColumn(
@@ -1519,7 +1519,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = dl.filename,
-                                                color = Color(0xFFE3E3E3),
+                                                color = Color(0xFFF5F5F7),
                                                 fontSize = 12.sp,
                                                 maxLines = 1,
                                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -1554,21 +1554,21 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         Icon(
                             imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                             contentDescription = "Back",
-                            tint = Color(0xFFE3E3E3),
+                            tint = Color(0xFFF5F5F7),
                             modifier = Modifier
                                 .size(18.dp)
                                 .clickable { showBookmarks = false }
                         )
                         Text(
                             text = "Bookmarks (${bmList.size})",
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     if (bmList.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No bookmarks yet", color = Color(0xFF7A7E85), fontSize = 12.sp)
+                            Text("No bookmarks yet", color = Color(0xFF9EA3AA), fontSize = 12.sp)
                         }
                     } else {
                         LazyColumn(
@@ -1603,14 +1603,14 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = bm.title,
-                                                color = Color(0xFFE3E3E3),
+                                                color = Color(0xFFF5F5F7),
                                                 fontSize = 12.sp,
                                                 maxLines = 1,
                                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = bm.url,
-                                                color = Color(0xFF7A7E85),
+                                                color = Color(0xFF9EA3AA),
                                                 fontSize = 10.sp,
                                                 maxLines = 1,
                                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -1619,7 +1619,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                         Icon(
                                             imageVector = appIcon(Lucide.X, Icons.Rounded.Close),
                                             contentDescription = "Remove Bookmark",
-                                            tint = Color(0xFF7A7E85),
+                                            tint = Color(0xFF9EA3AA),
                                             modifier = Modifier
                                                 .size(14.dp)
                                                 .clickable { com.shado.localai.tools.WebViewController.removeBookmark(bm.url) }
@@ -1688,14 +1688,14 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         Icon(
                             imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                             contentDescription = "Back",
-                            tint = Color(0xFFE3E3E3),
+                            tint = Color(0xFFF5F5F7),
                             modifier = Modifier
                                 .size(18.dp)
                                 .clickable { stepBack() }
                         )
                         Text(
                             text = pageTitle,
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1838,7 +1838,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                         ) {
                                             Text(
                                                 text = siteName,
-                                                color = Color(0xFFE3E3E3),
+                                                color = Color(0xFFF5F5F7),
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
@@ -1891,7 +1891,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             if (matchingSites.isEmpty()) {
                                 Text(
                                     text = "No sites have requested $permName yet.",
-                                    color = Color(0xFF7A7E85),
+                                    color = Color(0xFF9EA3AA),
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(vertical = 4.dp)
                                 )
@@ -2069,7 +2069,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     ) {
                         Text(
                             text = "${tabInfos.size} Tabs",
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2149,7 +2149,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                         }
                                         Text(
                                             text = tileTitle,
-                                            color = Color(0xFFE3E3E3),
+                                            color = Color(0xFFF5F5F7),
                                             fontSize = 12.sp,
                                             maxLines = 1,
                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -2229,7 +2229,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "Download ${dlPrompt.filename}?",
-                                color = Color(0xFFE3E3E3),
+                                color = Color(0xFFF5F5F7),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -2262,7 +2262,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
                                     Text(
                                         text = if (dlPrompt.isRepeated) "Block" else "No",
-                                        color = Color(0xFFE3E3E3),
+                                        color = Color(0xFFF5F5F7),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -2280,7 +2280,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
                                     Text(
                                         text = "Allow",
-                                        color = Color(0xFFE3E3E3),
+                                        color = Color(0xFFF5F5F7),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -2329,7 +2329,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             Icon(
                                 imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                                 contentDescription = "Back",
-                                tint = Color(0xFFE3E3E3),
+                                tint = Color(0xFFF5F5F7),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -2343,7 +2343,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             Icon(
                                 imageVector = appIcon(Lucide.ArrowRight, Icons.AutoMirrored.Rounded.ArrowForward),
                                 contentDescription = "Forward",
-                                tint = Color(0xFFE3E3E3),
+                                tint = Color(0xFFF5F5F7),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -2359,7 +2359,7 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                             Icon(
                                 imageVector = appIcon(Lucide.Star, Icons.Rounded.Star),
                                 contentDescription = "Bookmark",
-                                tint = if (isStarred) Color(0xFFE3E3E3) else Color(0xFF7A7E85),
+                                tint = if (isStarred) Color(0xFFF5F5F7) else Color(0xFF9EA3AA),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -2632,7 +2632,7 @@ private fun WorkspaceTaskTerminalView(
                 Text(
                     text = "Ctrl",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (ctrlActive) Color(0xFFFFFFFF) else Color(0xFFE3E3E3),
+                    color = if (ctrlActive) Color(0xFFFFFFFF) else Color(0xFFF5F5F7),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
@@ -2652,7 +2652,7 @@ private fun WorkspaceTaskTerminalView(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFE3E3E3),
+                        color = Color(0xFFF5F5F7),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -2672,7 +2672,7 @@ private fun WorkspaceTaskOutputView(taskId: String) {
     }
     Text(
         text = output.ifBlank { "(no output)" },
-        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Color(0xFFE3E3E3)),
+        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = Color(0xFFF5F5F7)),
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
@@ -2692,7 +2692,7 @@ private fun WorkspaceTaskHistoryView(
     ) {
         if (tasks.isEmpty()) {
             item {
-                Text("No task history", color = Color(0xFF8E918F), style = MaterialTheme.typography.bodyMedium)
+                Text("No task history", color = Color(0xFFA8ACB3), style = MaterialTheme.typography.bodyMedium)
             }
         } else {
             items(tasks, key = { it.id }) { task ->
@@ -2719,14 +2719,14 @@ private fun BrowserSettingNavRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                color = Color(0xFFE3E3E3),
+                color = Color(0xFFF5F5F7),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    color = Color(0xFF8E918F),
+                    color = Color(0xFFA8ACB3),
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -2763,13 +2763,13 @@ private fun BrowserSettingOptionRow(
         ) {
             Text(
                 text = label,
-                color = Color(0xFFE3E3E3),
+                color = Color(0xFFF5F5F7),
                 fontSize = 14.sp,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = value,
-                color = Color(0xFFE3E3E3),
+                color = Color(0xFFF5F5F7),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -2790,14 +2790,14 @@ private fun SitePermissionAllowDenyRow(
     ) {
         Text(
             text = label,
-            color = Color(0xFFE3E3E3),
+            color = Color(0xFFF5F5F7),
             fontSize = 13.sp,
             maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(end = 8.dp)
         )
         val allowBg by animateColorAsState(
-            targetValue = if (allowed) Color(0xFFE3E3E3) else Color(0xFF282A2C),
+            targetValue = if (allowed) Color(0xFFF5F5F7) else Color(0xFF282A2C),
             animationSpec = tween(140),
             label = "permAllowBg"
         )
@@ -2807,7 +2807,7 @@ private fun SitePermissionAllowDenyRow(
             label = "permAllowFg"
         )
         val denyBg by animateColorAsState(
-            targetValue = if (!allowed) Color(0xFFE3E3E3) else Color(0xFF282A2C),
+            targetValue = if (!allowed) Color(0xFFF5F5F7) else Color(0xFF282A2C),
             animationSpec = tween(140),
             label = "permDenyBg"
         )
@@ -2868,13 +2868,13 @@ private fun BrowserSettingToggleRow(
         ) {
             Text(
                 text = label,
-                color = Color(0xFFE3E3E3),
+                color = Color(0xFFF5F5F7),
                 fontSize = 12.sp,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = if (checked) "On" else "Off",
-                color = if (checked) Color(0xFFE3E3E3) else Color(0xFF7A7E85),
+                color = if (checked) Color(0xFFF5F5F7) else Color(0xFF9EA3AA),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -2902,14 +2902,14 @@ private fun BrowserSettingActionRow(
         ) {
             Text(
                 text = label,
-                color = Color(0xFFE3E3E3),
+                color = Color(0xFFF5F5F7),
                 fontSize = 12.sp,
                 modifier = Modifier.weight(1f)
             )
             Icon(
                 imageVector = appIcon(Lucide.ChevronRight, Icons.Rounded.ChevronRight),
                 contentDescription = null,
-                tint = Color(0xFF7A7E85),
+                tint = Color(0xFF9EA3AA),
                 modifier = Modifier.size(15.dp)
             )
         }
@@ -2939,14 +2939,14 @@ private fun BrowserMenuOptionRow(
         )
         Text(
             text = label,
-            color = Color(0xFFE3E3E3),
+            color = Color(0xFFF5F5F7),
             fontSize = 12.sp,
             modifier = Modifier.weight(1f)
         )
         if (!trailing.isNullOrBlank()) {
             Text(
                 text = trailing,
-                color = Color(0xFF7A7E85),
+                color = Color(0xFF9EA3AA),
                 fontSize = 11.sp
             )
         }

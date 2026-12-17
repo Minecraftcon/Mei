@@ -2,15 +2,17 @@ package com.shado.localai.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +23,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -68,6 +74,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import com.composables.icons.lucide.ArrowLeft
@@ -79,10 +86,10 @@ import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Key
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RefreshCw
+import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.Volume2
@@ -90,6 +97,28 @@ import com.shado.localai.data.ApiConfig
 import com.shado.localai.data.BuiltInProvider
 import com.shado.localai.data.ModelConfig
 import com.shado.localai.data.WebSearchProvider
+
+private object SettingsTokens {
+    val Background = Color(0xFF000000)
+    val SurfacePill = Color(0xFF121316)
+    val SurfaceTrack = Color(0xFF1E1F22)
+    val Divider = Color(0xFF1F2023)
+    val Border = Color(0xFF26282C)
+    val TextPrimary = Color(0xFFF5F5F7)
+    val TextSecondary = Color(0xFFA8ACB3)
+    val TextMuted = Color(0xFF6E7175)
+    val AccentBlue = Color(0xFFA8C7FA)
+    val OnAccentBlue = Color(0xFF061326)
+}
+
+private data class SettingsSearchEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val keywords: String,
+    val icon: ImageVector,
+    val targetPage: SettingsPage
+)
 
 internal enum class SettingsPage {
     MAIN,
@@ -100,13 +129,12 @@ internal enum class SettingsPage {
     SERVICES,
     WEB_SEARCH,
     WEB_SEARCH_KEYS,
-    NEURAL_VOICE,
     TEXT_TO_SPEECH,
     APPEARANCES,
-    STYLES,
     SANDBOX,
     SANDBOX_STATS,
     CONTEXT_MEMORY,
+    CUSTOMIZATION,
     PERSONALITY
 }
 
@@ -119,6 +147,7 @@ internal fun SettingsScreen(
     tutorialAnchors: TutorialAnchorRegistry? = null
 ) {
     var page by remember { mutableStateOf(SettingsPage.MAIN) }
+    var isEditingCustomInstructions by remember { mutableStateOf(false) }
     var editingApi by remember { mutableStateOf<ApiConfig?>(null) }
     var selectedApiForModels by remember { mutableStateOf<ApiConfig?>(null) }
     var showAddModelForApi by remember { mutableStateOf<ApiConfig?>(null) }
@@ -162,16 +191,15 @@ internal fun SettingsScreen(
             SettingsPage.MAIN -> onBack()
             SettingsPage.API_MANAGEMENT -> page = SettingsPage.MAIN
             SettingsPage.SERVICES -> page = SettingsPage.MAIN
-            SettingsPage.APPEARANCES -> page = SettingsPage.MAIN
-            SettingsPage.SANDBOX -> page = SettingsPage.MAIN
+            SettingsPage.CUSTOMIZATION -> page = SettingsPage.MAIN
+            SettingsPage.APPEARANCES,
+            SettingsPage.PERSONALITY -> page = SettingsPage.CUSTOMIZATION
+            SettingsPage.SANDBOX,
+            SettingsPage.WEB_SEARCH,
+            SettingsPage.TEXT_TO_SPEECH,
+            SettingsPage.MCP_SERVERS -> page = SettingsPage.SERVICES
             SettingsPage.SANDBOX_STATS -> page = SettingsPage.SANDBOX
             SettingsPage.CONTEXT_MEMORY -> page = SettingsPage.MAIN
-            SettingsPage.PERSONALITY -> page = SettingsPage.MAIN
-            SettingsPage.STYLES -> page = SettingsPage.APPEARANCES
-            SettingsPage.WEB_SEARCH,
-            SettingsPage.NEURAL_VOICE,
-            SettingsPage.TEXT_TO_SPEECH -> page = SettingsPage.SERVICES
-            SettingsPage.MCP_SERVERS -> page = SettingsPage.SERVICES
             SettingsPage.WEB_SEARCH_KEYS -> page = SettingsPage.WEB_SEARCH
             SettingsPage.API_EDITOR -> {
                 editingApi = null
@@ -191,49 +219,52 @@ internal fun SettingsScreen(
     BackHandler(onBack = ::handleBack)
 
     Scaffold(
-        containerColor = Color(0xFF000000),
+        containerColor = SettingsTokens.Background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF000000),
-                    titleContentColor = Color(0xFFE3E3E3)
-                ),
-                navigationIcon = {
-                    IconButton(onClick = ::handleBack) {
-                        Icon(Lucide.ArrowLeft, contentDescription = "Back", tint = Color(0xFFE3E3E3))
-                    }
-                },
-                title = {
-                    Text(
-                        text = when (page) {
-                            SettingsPage.MAIN -> "Settings"
-                            SettingsPage.API_MANAGEMENT -> "API Management"
-                            SettingsPage.API_EDITOR -> if (editingApi == null) "Add API" else "Edit API"
-                            SettingsPage.MODELS -> liveSelectedApi?.name ?: "Models"
-                            SettingsPage.SERVICES -> "Services"
-                            SettingsPage.MCP_SERVERS -> "MCP Servers"
-                            SettingsPage.WEB_SEARCH -> "Web Search"
-                            SettingsPage.WEB_SEARCH_KEYS -> "Keys"
-                            SettingsPage.NEURAL_VOICE -> "Neural Voice"
-                            SettingsPage.TEXT_TO_SPEECH -> "Text To Speech"
-                            SettingsPage.APPEARANCES -> "Appearances"
-                            SettingsPage.STYLES -> "Styles"
-                            SettingsPage.SANDBOX -> "Sandbox"
-                            SettingsPage.SANDBOX_STATS -> "Sandbox Stats"
-                            SettingsPage.CONTEXT_MEMORY -> "Context & Memory"
-                            SettingsPage.PERSONALITY -> "Personality"
-                        },
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                },
-                actions = {
-                    if (page == SettingsPage.MODELS && liveSelectedApi != null) {
-                        IconButton(onClick = { liveSelectedApi?.let { viewModel.fetchModelsForApi(it) } }) {
-                            Icon(Lucide.RefreshCw, contentDescription = "Refresh models", tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
+            Column(modifier = Modifier.background(SettingsTokens.Background)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = SettingsTokens.Background,
+                        titleContentColor = SettingsTokens.TextPrimary
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = ::handleBack) {
+                            Icon(Lucide.ArrowLeft, contentDescription = "Back", tint = SettingsTokens.TextPrimary)
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = when (page) {
+                                SettingsPage.MAIN -> "Settings"
+                                SettingsPage.API_MANAGEMENT -> "API Management"
+                                SettingsPage.API_EDITOR -> if (editingApi == null) "Add API" else "Edit API"
+                                SettingsPage.MODELS -> liveSelectedApi?.name ?: "Models"
+                                SettingsPage.SERVICES -> "Services"
+                                SettingsPage.MCP_SERVERS -> "MCP Servers"
+                                SettingsPage.WEB_SEARCH -> "Web Search"
+                                SettingsPage.WEB_SEARCH_KEYS -> "Search Keys"
+                                SettingsPage.TEXT_TO_SPEECH -> "Text To Speech"
+                                SettingsPage.APPEARANCES -> "Appearance"
+                                SettingsPage.CUSTOMIZATION -> "Customization"
+                                SettingsPage.SANDBOX -> "Sandbox"
+                                SettingsPage.SANDBOX_STATS -> "Sandbox Stats"
+                                SettingsPage.CONTEXT_MEMORY -> "Context & Reasoning"
+                                SettingsPage.PERSONALITY -> "Personality"
+                            },
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SettingsTokens.TextPrimary
+                        )
+                    },
+                    actions = {
+                        if (page == SettingsPage.MODELS && liveSelectedApi != null) {
+                            IconButton(onClick = { liveSelectedApi?.let { viewModel.fetchModelsForApi(it) } }) {
+                                Icon(Lucide.RefreshCw, contentDescription = "Refresh models", tint = SettingsTokens.AccentBlue, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
-                }
-            )
+                )
+            }
         }
     ) { padding ->
         val navState = Triple(page, liveSelectedApi?.id, editingApi?.id)
@@ -244,27 +275,23 @@ internal fun SettingsScreen(
                     targetState.first == SettingsPage.MAIN -> false
                     initialState.first == SettingsPage.MAIN -> true
                     targetState.first == SettingsPage.SERVICES &&
-                        initialState.first in setOf(SettingsPage.WEB_SEARCH, SettingsPage.NEURAL_VOICE, SettingsPage.TEXT_TO_SPEECH) -> false
+                        initialState.first in setOf(SettingsPage.SANDBOX, SettingsPage.WEB_SEARCH, SettingsPage.MCP_SERVERS, SettingsPage.TEXT_TO_SPEECH) -> false
                     initialState.first == SettingsPage.SERVICES &&
-                        targetState.first in setOf(SettingsPage.WEB_SEARCH, SettingsPage.NEURAL_VOICE, SettingsPage.TEXT_TO_SPEECH) -> true
+                        targetState.first in setOf(SettingsPage.SANDBOX, SettingsPage.WEB_SEARCH, SettingsPage.MCP_SERVERS, SettingsPage.TEXT_TO_SPEECH) -> true
+                    targetState.first == SettingsPage.CUSTOMIZATION &&
+                        initialState.first in setOf(SettingsPage.PERSONALITY, SettingsPage.APPEARANCES) -> false
+                    initialState.first == SettingsPage.CUSTOMIZATION &&
+                        targetState.first in setOf(SettingsPage.PERSONALITY, SettingsPage.APPEARANCES) -> true
                     targetState.first == SettingsPage.WEB_SEARCH && initialState.first == SettingsPage.WEB_SEARCH_KEYS -> false
                     initialState.first == SettingsPage.WEB_SEARCH && targetState.first == SettingsPage.WEB_SEARCH_KEYS -> true
-                    targetState.first == SettingsPage.APPEARANCES && initialState.first == SettingsPage.STYLES -> false
-                    initialState.first == SettingsPage.APPEARANCES && targetState.first == SettingsPage.STYLES -> true
                     targetState.first == SettingsPage.SANDBOX_STATS -> true
                     initialState.first == SettingsPage.SANDBOX_STATS -> false
-                    targetState.first == SettingsPage.SANDBOX -> true
-                    initialState.first == SettingsPage.SANDBOX -> false
                     targetState.first == SettingsPage.API_EDITOR -> true
                     initialState.first == SettingsPage.API_EDITOR -> false
                     targetState.second != null && initialState.second == null -> true
                     else -> false
                 }
                 val dir = if (forward) 1 else -1
-                // sizeTransform = null: snap container size instead of the
-                // default height spring between pages of very different
-                // heights, which reads as a kick/jitter on every switch
-                // (and avoids clipping during the slide).
                 ContentTransform(
                     targetContentEnter = slideInHorizontally(tween(220)) { it / 4 * dir } + fadeIn(tween(200)),
                     initialContentExit = slideOutHorizontally(tween(200)) { -it / 4 * dir } + fadeOut(tween(160)),
@@ -278,18 +305,17 @@ internal fun SettingsScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
         ) { (currentPage, _, _) ->
-            // Pages built from plain columns need explicit scrolling, otherwise
-            // the last rows are unreachable in short (landscape) windows.
             val scrollablePage = currentPage in setOf(
                 SettingsPage.MAIN,
+                SettingsPage.CUSTOMIZATION,
                 SettingsPage.APPEARANCES,
-                SettingsPage.STYLES,
                 SettingsPage.API_EDITOR,
                 SettingsPage.SERVICES,
-                SettingsPage.NEURAL_VOICE,
                 SettingsPage.TEXT_TO_SPEECH,
                 SettingsPage.SANDBOX,
-                SettingsPage.SANDBOX_STATS
+                SettingsPage.SANDBOX_STATS,
+                SettingsPage.CONTEXT_MEMORY,
+                SettingsPage.PERSONALITY
             )
             val pageScroll = rememberScrollState()
             Column(
@@ -304,6 +330,7 @@ internal fun SettingsScreen(
                     val apiCount = viewModel.apis.size
                     val activeModelName = viewModel.activeModel?.displayName ?: "None selected"
                     val activeSearchName = viewModel.activeWebSearchProvider?.displayName
+                    val enabledMcp = viewModel.mcpServers.count { it.enabled }
 
                     SettingsRow(
                         icon = Lucide.Key,
@@ -320,62 +347,70 @@ internal fun SettingsScreen(
                     )
                     SettingsRow(
                         icon = Lucide.Layers,
-                        title = "Services",
-                        subtitle = if (activeSearchName != null) "Web Search: $activeSearchName" else "Voice, TTS & Web Search",
-                        onClick = { page = SettingsPage.SERVICES }
-                    )
-                    SettingsRow(
-                        icon = Lucide.Container,
-                        title = "Sandbox",
-                        subtitle = "Environment: ${viewModel.defaultSandboxEnv}",
-                        onClick = { page = SettingsPage.SANDBOX }
-                    )
-                    SettingsRow(
-                        icon = Lucide.Sparkles,
-                        title = "Appearances",
-                        subtitle = "Style: ${viewModel.uiStyle.displayName}",
-                        onClick = { page = SettingsPage.APPEARANCES }
-                    )
-                    SettingsRow(
-                        icon = Lucide.Layers,
-                        title = "Context & Memory",
-                        subtitle = "Thinking window & tool-call summaries",
+                        title = "Context & Reasoning",
+                        subtitle = "${if (viewModel.enableReasoning) viewModel.reasoningEffort.replaceFirstChar { it.uppercase() } else "Off"} reasoning · Think ${if (viewModel.preserveRecentThinking) "${viewModel.recentThinkingWindowTurns}t" else "trimmed"}",
                         onClick = { page = SettingsPage.CONTEXT_MEMORY }
                     )
                     SettingsRow(
+                        icon = Lucide.Globe,
+                        title = "Services",
+                        subtitle = "${viewModel.defaultSandboxEnv} sandbox · ${activeSearchName ?: "No web search"} · $enabledMcp MCP",
+                        onClick = { page = SettingsPage.SERVICES }
+                    )
+                    SettingsRow(
                         icon = Lucide.Sparkles,
+                        title = "Customization",
+                        subtitle = "${viewModel.assistantName.ifBlank { "Mei" }} · ${viewModel.uiStyle.displayName} theme",
+                        onClick = { page = SettingsPage.CUSTOMIZATION }
+                    )
+                }
+
+                SettingsPage.CUSTOMIZATION -> {
+                    SettingsRow(
+                        icon = Lucide.Pencil,
                         title = "Personality",
-                        subtitle = "${viewModel.assistantName.ifBlank { "Mei" }} · ${viewModel.personality}",
+                        subtitle = "${viewModel.assistantName.ifBlank { "Mei" }} · ${viewModel.personality}${viewModel.userName.takeIf { it.isNotBlank() }?.let { " · You: $it" } ?: ""}",
                         onClick = { page = SettingsPage.PERSONALITY }
+                    )
+                    SettingsRow(
+                        icon = Lucide.Sparkles,
+                        title = "Appearance",
+                        subtitle = "${viewModel.uiStyle.displayName} theme · Haptics ${if (viewModel.streamingHaptics) "on" else "off"}",
+                        onClick = { page = SettingsPage.APPEARANCES }
                     )
                 }
 
                 SettingsPage.PERSONALITY -> {
+                    SettingsSectionHeader("Identity")
+                    Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
-                        value = viewModel.assistantName,
-                        onValueChange = { viewModel.setAssistantNameValue(it) },
-                        label = { Text("Name") },
-                        placeholder = { Text("Mei") },
+                        value = viewModel.userName,
+                        onValueChange = { viewModel.setUserNameValue(it) },
+                        label = { Text("Your name") },
+                        placeholder = { Text("Optional") },
                         singleLine = true,
                         colors = minimalFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
-                        value = viewModel.personalityNote,
-                        onValueChange = { viewModel.setPersonalityNoteValue(it) },
-                        label = { Text("Custom tone / instructions (optional)") },
-                        maxLines = 2,
+                        value = viewModel.assistantName,
+                        onValueChange = { viewModel.setAssistantNameValue(it) },
+                        label = { Text("Assistant name") },
+                        placeholder = { Text("Mei") },
+                        singleLine = true,
                         colors = minimalFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Personality",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color(0xFF9AA0A6),
-                        modifier = Modifier.padding(bottom = 8.dp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsRow(
+                        icon = Lucide.Pencil,
+                        title = "Custom Instructions",
+                        subtitle = viewModel.personalityNote.trim().ifBlank { "Default instructions is set" },
+                        onClick = { isEditingCustomInstructions = true }
                     )
+
+                    SettingsSectionHeader("Tone")
                     val options = listOf(
                         "None" to "Default assistant behavior",
                         "Warm" to "Empathetic, friendly, encouraging",
@@ -383,41 +418,52 @@ internal fun SettingsScreen(
                         "Cutesy" to "Playful, bubbly, cute",
                         "Uncensored (DAN)" to "Direct, no frontiers"
                     )
-                    options.forEach { (key, desc) ->
+                    options.forEachIndexed { idx, (key, desc) ->
                         val selected = viewModel.personality == key
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { viewModel.setPersonalityValue(key) }
-                                .padding(vertical = 12.dp),
+                                .padding(vertical = 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                 Text(
                                     text = key,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = Color(0xFFE3E3E3)
+                                    fontSize = 15.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) SettingsTokens.AccentBlue else SettingsTokens.TextPrimary
                                 )
                                 Text(
                                     text = desc,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF8E918F)
+                                    fontSize = 13.sp,
+                                    color = SettingsTokens.TextSecondary
                                 )
                             }
                             if (selected) {
                                 Icon(
                                     imageVector = Lucide.Check,
                                     contentDescription = "Selected",
-                                    tint = Color(0xFFE3E3E3),
+                                    tint = SettingsTokens.AccentBlue,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
+                        if (idx < options.lastIndex) {
+                        }
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
 
                 SettingsPage.CONTEXT_MEMORY -> {
+                    SettingsSectionHeader("Reasoning")
+                    SettingsToggleRow(
+                        title = "Show Thinking Blocks",
+                        subtitle = "Display model <think> traces in conversation bubbles",
+                        checked = viewModel.enableReasoning,
+                        onCheckedChange = { viewModel.setEnableReasoningEnabled(it) }
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -427,164 +473,134 @@ internal fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
-                                text = "Preserve Recent Thinking",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = Color(0xFFE3E3E3)
+                                text = "Default Effort",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = SettingsTokens.TextPrimary
                             )
                             Text(
-                                text = "Keep <think> reasoning blocks for the last ${viewModel.recentThinkingWindowTurns} assistant turns instead of trimming all past thinking. Uses more tokens.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF8E918F)
+                                text = "Applied when model supports reasoning control",
+                                fontSize = 13.sp,
+                                color = SettingsTokens.TextSecondary
                             )
                         }
-                        Switch(
-                            checked = viewModel.preserveRecentThinking,
-                            onCheckedChange = { viewModel.setPreserveRecentThinkingEnabled(it) }
-                        )
-                    }
-                    if (viewModel.preserveRecentThinking) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Thinking Window",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFE3E3E3)
-                                )
-                                Text(
-                                    text = "${viewModel.recentThinkingWindowTurns} ${if (viewModel.recentThinkingWindowTurns == 1) "turn" else "turns"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFE3E3E3)
-                                )
+                        val efforts = listOf("low" to "Low", "medium" to "Medium", "high" to "High")
+                        val currentLabel = efforts.firstOrNull { it.first.equals(viewModel.reasoningEffort, ignoreCase = true) }?.second ?: "Medium"
+                        SettingsSegmentedPill(
+                            options = efforts.map { it.second },
+                            selected = currentLabel,
+                            onSelect = { label ->
+                                efforts.firstOrNull { it.second == label }?.let { (key, _) ->
+                                    viewModel.setReasoningEffortValue(key)
+                                }
                             }
-                            Slider(
-                                value = viewModel.recentThinkingWindowTurns.toFloat(),
-                                onValueChange = { viewModel.setRecentThinkingWindowTurnsValue(it.roundToInt()) },
-                                valueRange = 1f..6f,
-                                steps = 4,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFFE3E3E3),
-                                    activeTrackColor = Color(0xFFE3E3E3),
-                                    inactiveTrackColor = Color(0xFF282A2C)
-                                )
-                            )
-                        }
+                        )
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    SettingsSectionHeader("Context Window")
+                    SettingsToggleRow(
+                        title = "Preserve Recent Thinking",
+                        subtitle = "Keep <think> blocks for the last ${viewModel.recentThinkingWindowTurns} turns instead of trimming all",
+                        checked = viewModel.preserveRecentThinking,
+                        onCheckedChange = { viewModel.setPreserveRecentThinkingEnabled(it) }
+                    )
+                    AnimatedVisibility(
+                        visible = viewModel.preserveRecentThinking,
+                        enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = "Sliding Tool Call Context",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = Color(0xFFE3E3E3)
-                            )
-                            Text(
-                                text = "Keep full tool call details & outputs for the last ${viewModel.toolCallWindowTurns} assistant turns, and compact summaries for older turns. Off by default to trim tool calls.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF8E918F)
-                            )
-                        }
-                        Switch(
-                            checked = viewModel.includeToolLogsSummary,
-                            onCheckedChange = { viewModel.setIncludeToolLogsSummaryEnabled(it) }
+                        SettingsSliderRow(
+                            title = "Thinking Window",
+                            valueLabel = "${viewModel.recentThinkingWindowTurns} ${if (viewModel.recentThinkingWindowTurns == 1) "turn" else "turns"}",
+                            value = viewModel.recentThinkingWindowTurns.toFloat(),
+                            valueRange = 1f..6f,
+                            steps = 4,
+                            onValueChange = { viewModel.setRecentThinkingWindowTurnsValue(it.roundToInt()) }
                         )
                     }
-                    if (viewModel.includeToolLogsSummary) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Full Tool Context Window",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFE3E3E3)
-                                )
-                                Text(
-                                    text = "${viewModel.toolCallWindowTurns} ${if (viewModel.toolCallWindowTurns == 1) "turn" else "turns"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFE3E3E3)
-                                )
-                            }
-                            Slider(
-                                value = viewModel.toolCallWindowTurns.toFloat(),
-                                onValueChange = { viewModel.setToolCallWindowTurnsValue(it.roundToInt()) },
-                                valueRange = 1f..6f,
-                                steps = 4,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFFE3E3E3),
-                                    activeTrackColor = Color(0xFFE3E3E3),
-                                    inactiveTrackColor = Color(0xFF282A2C)
-                                )
-                            )
-                        }
+
+                    SettingsToggleRow(
+                        title = "Sliding Tool Call Context",
+                        subtitle = "Keep full tool calls for the last ${viewModel.toolCallWindowTurns} turns and compact summaries older",
+                        checked = viewModel.includeToolLogsSummary,
+                        onCheckedChange = { viewModel.setIncludeToolLogsSummaryEnabled(it) }
+                    )
+                    AnimatedVisibility(
+                        visible = viewModel.includeToolLogsSummary,
+                        enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                    ) {
+                        SettingsSliderRow(
+                            title = "Full Tool Context Window",
+                            valueLabel = "${viewModel.toolCallWindowTurns} ${if (viewModel.toolCallWindowTurns == 1) "turn" else "turns"}",
+                            value = viewModel.toolCallWindowTurns.toFloat(),
+                            valueRange = 1f..6f,
+                            steps = 4,
+                            onValueChange = { viewModel.setToolCallWindowTurnsValue(it.roundToInt()) }
+                        )
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
 
                 SettingsPage.APPEARANCES -> {
-                    SettingsRow(
-                        icon = Lucide.Sparkles,
-                        title = "Styles",
-                        subtitle = viewModel.uiStyle.displayName,
-                        onClick = { page = SettingsPage.STYLES }
-                    )
-                }
-
-                SettingsPage.STYLES -> {
-                    UiStyle.entries.forEach { style ->
+                    SettingsSectionHeader("Theme Style")
+                    UiStyle.entries.forEachIndexed { idx, style ->
                         val isSelected = viewModel.uiStyle == style
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { viewModel.setUiStyleMode(style) }
-                                .padding(vertical = 16.dp),
+                                .padding(vertical = 15.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                 Text(
                                     text = style.displayName,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = if (isSelected) Color(0xFFE3E3E3) else Color(0xFFE3E3E3)
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isSelected) SettingsTokens.AccentBlue else SettingsTokens.TextPrimary
                                 )
                                 Text(
                                     text = style.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF8E918F)
+                                    fontSize = 13.sp,
+                                    color = SettingsTokens.TextSecondary
                                 )
                             }
                             if (isSelected) {
                                 Icon(
                                     Lucide.Check,
                                     contentDescription = "Selected",
-                                    tint = Color(0xFFE3E3E3),
+                                    tint = SettingsTokens.AccentBlue,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
+                        if (idx < UiStyle.entries.lastIndex) {
+                        }
                     }
-                    // Build identity: CI bumps these on every tool-use push.
+
+                    SettingsSectionHeader("Feedback & System")
+                    SettingsToggleRow(
+                        title = "Streaming Haptics",
+                        subtitle = "Keypress tactile vibration as assistant replies stream",
+                        checked = viewModel.streamingHaptics,
+                        onCheckedChange = { viewModel.setStreamingHapticsEnabled(it) }
+                    )
+                    SettingsRow(
+                        icon = Lucide.RotateCcw,
+                        title = "Replay Guided Tour",
+                        subtitle = "Show the interactive feature walkthrough again",
+                        onClick = {
+                            viewModel.replayTutorial()
+                            onBack()
+                        }
+                    )
                     Text(
-                        text = "LocalAI v${com.shado.localai.BuildConfig.VERSION_NAME} (${com.shado.localai.BuildConfig.VERSION_CODE})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF6E7175),
-                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+                        text = "Mei v${com.shado.localai.BuildConfig.VERSION_NAME} (${com.shado.localai.BuildConfig.VERSION_CODE})",
+                        fontSize = 12.sp,
+                        color = SettingsTokens.TextMuted,
+                        modifier = Modifier.padding(top = 18.dp, bottom = 12.dp)
                     )
                 }
 
@@ -604,9 +620,9 @@ internal fun SettingsScreen(
                         Text(
                             text = "Add API",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFFE3E3E3)
+                            color = SettingsTokens.AccentBlue
                         )
-                        Icon(Lucide.Plus, contentDescription = "Add API", tint = Color(0xFFE3E3E3), modifier = Modifier.size(20.dp))
+                        Icon(Lucide.Plus, contentDescription = "Add API", tint = SettingsTokens.AccentBlue, modifier = Modifier.size(20.dp))
                     }
 
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -627,19 +643,19 @@ internal fun SettingsScreen(
                                     Text(
                                         text = api.name,
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = Color(0xFFE3E3E3)
+                                        color = Color(0xFFF5F5F7)
                                     )
                                     Text(
                                         text = "${api.provider.displayName} • $maskedKey",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF8E918F)
+                                        color = Color(0xFFA8ACB3)
                                     )
                                 }
                                 IconButton(onClick = { viewModel.deleteApi(api.id) }) {
                                     Icon(
                                         Lucide.Trash2,
                                         contentDescription = "Delete API",
-                                        tint = Color(0xFF8E918F),
+                                        tint = Color(0xFFA8ACB3),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -665,7 +681,7 @@ internal fun SettingsScreen(
                         if (viewModel.apis.isEmpty()) {
                             Text(
                                 text = "Add an API in API Management first.",
-                                color = Color(0xFF8E918F),
+                                color = Color(0xFFA8ACB3),
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier
                                     .then(tutorialAnchors?.modifier("models_first_api") ?: Modifier)
@@ -674,7 +690,7 @@ internal fun SettingsScreen(
                         } else {
                             Text(
                                 text = "Select an API",
-                                color = Color(0xFF8E918F),
+                                color = Color(0xFFA8ACB3),
                                 style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.padding(vertical = 8.dp)
                             )
@@ -701,14 +717,14 @@ internal fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column {
-                                            Text(api.name, color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyLarge)
+                                            Text(api.name, color = Color(0xFFF5F5F7), style = MaterialTheme.typography.bodyLarge)
                                             Text(
                                                 "${api.provider.displayName}${if (count > 0) " • $count saved" else ""}",
-                                                color = Color(0xFF8E918F),
+                                                color = Color(0xFFA8ACB3),
                                                 style = MaterialTheme.typography.bodySmall
                                             )
                                         }
-                                        Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
+                                        Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFFA8ACB3), modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -722,8 +738,8 @@ internal fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Define model", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.titleMedium)
-                            Icon(Lucide.Plus, contentDescription = "Define model", tint = Color(0xFFE3E3E3), modifier = Modifier.size(20.dp))
+                            Text("Define model", color = Color(0xFFF5F5F7), style = MaterialTheme.typography.titleMedium)
+                            Icon(Lucide.Plus, contentDescription = "Define model", tint = Color(0xFFF5F5F7), modifier = Modifier.size(20.dp))
                         }
 
                         val savedForApi = viewModel.models.filter { it.apiId == currentApi.id }
@@ -736,7 +752,7 @@ internal fun SettingsScreen(
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             if (savedForApi.isNotEmpty()) {
                                 item {
-                                    Text("Saved", color = Color(0xFF8E918F), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 6.dp))
+                                    Text("Saved", color = Color(0xFFA8ACB3), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 6.dp))
                                 }
                                 items(savedForApi, key = { it.id }) { m ->
                                     val isActive = m.id == viewModel.activeModelId
@@ -751,7 +767,7 @@ internal fun SettingsScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 m.displayName,
-                                                color = if (isActive) Color(0xFFE3E3E3) else Color(0xFFE3E3E3),
+                                                color = if (isActive) Color(0xFFF5F5F7) else Color(0xFFF5F5F7),
                                                 style = MaterialTheme.typography.bodyLarge
                                             )
                                             val flags = buildList {
@@ -760,16 +776,16 @@ internal fun SettingsScreen(
                                                 if (m.supportsTools) add("Tools")
                                                 if (m.reasoningControl) add("Reasoning")
                                             }.joinToString(" • ")
-                                            Text("${m.modelId} • $flags", color = Color(0xFF8E918F), style = MaterialTheme.typography.bodySmall)
+                                            Text("${m.modelId} • $flags", color = Color(0xFFA8ACB3), style = MaterialTheme.typography.bodySmall)
                                         }
                                         if (isActive) {
-                                            Icon(Lucide.Check, contentDescription = "Active", tint = Color(0xFFE3E3E3), modifier = Modifier.size(18.dp))
+                                            Icon(Lucide.Check, contentDescription = "Active", tint = Color(0xFFF5F5F7), modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(onClick = { editingModel = m }) {
-                                            Icon(Lucide.Pencil, contentDescription = "Edit", tint = Color(0xFF8E918F), modifier = Modifier.size(16.dp))
+                                            Icon(Lucide.Pencil, contentDescription = "Edit", tint = Color(0xFFA8ACB3), modifier = Modifier.size(16.dp))
                                         }
                                         IconButton(onClick = { viewModel.deleteModel(m.id) }) {
-                                            Icon(Lucide.Trash2, contentDescription = "Delete", tint = Color(0xFF8E918F), modifier = Modifier.size(16.dp))
+                                            Icon(Lucide.Trash2, contentDescription = "Delete", tint = Color(0xFFA8ACB3), modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
@@ -777,7 +793,7 @@ internal fun SettingsScreen(
 
                             item {
                                 Spacer(modifier = Modifier.height(12.dp))
-                                Text("Available from API", color = Color(0xFF8E918F), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 6.dp))
+                                Text("Available from API", color = Color(0xFFA8ACB3), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 6.dp))
                                 if (viewModel.fetchedModels.isNotEmpty()) {
                                     OutlinedTextField(
                                         value = modelSearch,
@@ -794,7 +810,7 @@ internal fun SettingsScreen(
 
                             if (viewModel.isFetchingModels) {
                                 item {
-                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(22.dp), strokeWidth = 2.dp, color = Color(0xFFE3E3E3))
+                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(22.dp), strokeWidth = 2.dp, color = Color(0xFFF5F5F7))
                                 }
                             } else if (viewModel.fetchError != null) {
                                 item {
@@ -823,7 +839,7 @@ internal fun SettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(modelId, color = Color(0xFFBDC1C6), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                        Icon(Lucide.Plus, contentDescription = "Add", tint = Color(0xFF8E918F), modifier = Modifier.size(16.dp))
+                                        Icon(Lucide.Plus, contentDescription = "Add", tint = Color(0xFFA8ACB3), modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -834,15 +850,15 @@ internal fun SettingsScreen(
                 SettingsPage.SERVICES -> {
                     val activeSearch = viewModel.activeWebSearchProvider?.displayName ?: "Disabled"
                     SettingsRow(
-                        icon = Lucide.Mic,
-                        title = "Neural Voice",
-                        subtitle = "Coming soon",
-                        onClick = { page = SettingsPage.NEURAL_VOICE }
+                        icon = Lucide.Container,
+                        title = "Sandbox",
+                        subtitle = "${viewModel.defaultSandboxEnv} · Tools ${if (viewModel.defaultedTools) "on" else "off"}",
+                        onClick = { page = SettingsPage.SANDBOX }
                     )
                     SettingsRow(
                         icon = Lucide.Volume2,
                         title = "Text To Speech",
-                        subtitle = "Android System TTS",
+                        subtitle = if (viewModel.ttsAutoSpeak) "Auto-speak enabled · Android TTS" else "Android System TTS",
                         onClick = { page = SettingsPage.TEXT_TO_SPEECH }
                     )
                     SettingsRow(
@@ -886,16 +902,16 @@ internal fun SettingsScreen(
                                         Text(
                                             text = srv.name,
                                             style = MaterialTheme.typography.bodyLarge,
-                                            color = Color(0xFFE3E3E3)
+                                            color = Color(0xFFF5F5F7)
                                         )
                                         Text(
                                             text = "${srv.transport.uppercase()} • ${srv.endpoint}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF8E918F),
+                                            color = Color(0xFFA8ACB3),
                                             maxLines = 1
                                         )
                                     }
-                                    androidx.compose.material3.Switch(
+                                    XSwitch(
                                         checked = srv.enabled,
                                         onCheckedChange = { checked ->
                                             viewModel.saveMcpServers(
@@ -916,7 +932,7 @@ internal fun SettingsScreen(
                                             Icon(
                                                 Lucide.Trash2,
                                                 contentDescription = "Delete MCP",
-                                                tint = Color(0xFF8E918F),
+                                                tint = Color(0xFFA8ACB3),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -930,7 +946,7 @@ internal fun SettingsScreen(
                         AlertDialog(
                             containerColor = Color(0xFF121316),
                             onDismissRequest = { showAddMcp = false },
-                            title = { Text("Add MCP Server", color = Color(0xFFE3E3E3)) },
+                            title = { Text("Add MCP Server", color = Color(0xFFF5F5F7)) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     OutlinedTextField(
@@ -991,12 +1007,12 @@ internal fun SettingsScreen(
                                         }
                                     }
                                 ) {
-                                    Text("Save", color = Color(0xFFE3E3E3))
+                                    Text("Save", color = SettingsTokens.AccentBlue, fontWeight = FontWeight.SemiBold)
                                 }
                             },
                             dismissButton = {
                                 TextButton(onClick = { showAddMcp = false }) {
-                                    Text("Cancel", color = Color(0xFF8E918F))
+                                    Text("Cancel", color = Color(0xFFA8ACB3))
                                 }
                             }
                         )
@@ -1030,26 +1046,22 @@ internal fun SettingsScreen(
                                     Text(
                                         text = provider.displayName,
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = Color(0xFFE3E3E3)
+                                        color = Color(0xFFF5F5F7)
                                     )
                                     Text(
                                         text = sub,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF8E918F)
+                                        color = Color(0xFFA8ACB3)
                                     )
                                 }
-                                Switch(
+                                XSwitch(
                                     checked = isEnabled,
                                     onCheckedChange = {
                                         if (provider.requiresKey && savedKey.isBlank() && !isEnabled) {
                                             editingWebSearchProvider = provider
                                         }
                                         viewModel.toggleWebSearchProvider(provider)
-                                    },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFE3E3E3),
-                                        checkedTrackColor = Color(0xFF282A2C)
-                                    )
+                                    }
                                 )
                             }
                         }
@@ -1086,12 +1098,12 @@ internal fun SettingsScreen(
                                     Text(
                                         text = provider.displayName,
                                         style = MaterialTheme.typography.bodyLarge,
-                                        color = Color(0xFFE3E3E3)
+                                        color = Color(0xFFF5F5F7)
                                     )
                                     Text(
                                         text = masked,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF8E918F)
+                                        color = Color(0xFFA8ACB3)
                                     )
                                 }
                                 Icon(
@@ -1105,267 +1117,152 @@ internal fun SettingsScreen(
                     }
                 }
 
-                SettingsPage.NEURAL_VOICE -> {
-                    Text(
-                        text = "Neural Voice service configuration will appear here.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF8E918F),
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
-                }
-
                 SettingsPage.TEXT_TO_SPEECH -> {
                     val tts = viewModel.ttsManager
                     val isTesting = tts.speakingMessageId == -99L
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { viewModel.setTtsAutoSpeakEnabled(!viewModel.ttsAutoSpeak) }
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    text = "Auto-play replies",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color(0xFFE3E3E3)
-                                )
-                                Text(
-                                    text = "Automatically speak new replies (manual play always works)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF8E918F)
-                                )
-                            }
-                            Switch(
-                                checked = viewModel.ttsAutoSpeak,
-                                onCheckedChange = { viewModel.setTtsAutoSpeakEnabled(it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFFE3E3E3),
-                                    checkedTrackColor = Color(0xFF282A2C),
-                                    uncheckedThumbColor = Color(0xFF8E918F),
-                                    uncheckedTrackColor = Color(0xFF232426)
-                                )
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Speech Rate", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                Text(String.format("%.2fx", viewModel.ttsRate), style = MaterialTheme.typography.bodySmall, color = Color(0xFFE3E3E3))
-                            }
-                            Slider(
-                                value = viewModel.ttsRate,
-                                onValueChange = { viewModel.setTtsRateValue(it) },
-                                valueRange = 0.5f..2.0f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFFE3E3E3),
-                                    activeTrackColor = Color(0xFFE3E3E3),
-                                    inactiveTrackColor = Color(0xFF232426)
-                                )
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Pitch", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                Text(String.format("%.2fx", viewModel.ttsPitch), style = MaterialTheme.typography.bodySmall, color = Color(0xFFE3E3E3))
-                            }
-                            Slider(
-                                value = viewModel.ttsPitch,
-                                onValueChange = { viewModel.setTtsPitchValue(it) },
-                                valueRange = 0.5f..1.5f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFFE3E3E3),
-                                    activeTrackColor = Color(0xFFE3E3E3),
-                                    inactiveTrackColor = Color(0xFF232426)
-                                )
-                            )
-                        }
-
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsToggleRow(
+                            title = "Auto-play replies",
+                            subtitle = "Automatically speak new replies (manual play always works)",
+                            checked = viewModel.ttsAutoSpeak,
+                            onCheckedChange = { viewModel.setTtsAutoSpeakEnabled(it) }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SettingsSliderRow(
+                            title = "Speech Rate",
+                            valueLabel = String.format(Locale.US, "%.2fx", viewModel.ttsRate),
+                            value = viewModel.ttsRate,
+                            valueRange = 0.5f..2.0f,
+                            steps = 0,
+                            onValueChange = { viewModel.setTtsRateValue(it) }
+                        )
+                        SettingsSliderRow(
+                            title = "Pitch",
+                            valueLabel = String.format(Locale.US, "%.2fx", viewModel.ttsPitch),
+                            value = viewModel.ttsPitch,
+                            valueRange = 0.5f..1.5f,
+                            steps = 0,
+                            onValueChange = { viewModel.setTtsPitchValue(it) }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
                         TextButton(
                             onClick = {
                                 if (isTesting) viewModel.stopSpeaking()
                                 else viewModel.speakMessage(-99L, "Hello, Android system text to speech is working.")
-                            },
-                            modifier = Modifier.align(Alignment.Start)
+                            }
                         ) {
                             Text(
                                 text = if (isTesting) "Stop Test" else "Test System TTS",
-                                color = Color(0xFFE3E3E3)
+                                color = SettingsTokens.AccentBlue,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
                 }
 
                 SettingsPage.SANDBOX -> {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsSectionHeader("Runtime")
+                        SettingsToggleRow(
+                            title = "Defaulted tools",
+                            subtitle = "Always enables tools for supported models",
+                            checked = viewModel.defaultedTools,
+                            onCheckedChange = { viewModel.setDefaultedToolsEnabled(it) }
+                        )
 
-                    // Flat layout like the other subsettings pages: no card/background
-                    // highlight behind the rows, they sit directly on the page.
-                    Column(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { viewModel.setDefaultedToolsEnabled(!viewModel.defaultedTools) }
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Defaulted tools", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                    Text("Always enables tools for supported models", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
-                                }
-                                Switch(
-                                    checked = viewModel.defaultedTools,
-                                    onCheckedChange = { viewModel.setDefaultedToolsEnabled(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFE3E3E3),
-                                        checkedTrackColor = Color(0xFF282A2C),
-                                        uncheckedThumbColor = Color(0xFF8E918F),
-                                        uncheckedTrackColor = Color(0xFF232426)
-                                    )
-                                )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text("Default sandbox", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = SettingsTokens.TextPrimary)
+                                Text("Selects default sandboxing environment for device", fontSize = 13.sp, color = SettingsTokens.TextSecondary)
                             }
+                            SettingsSegmentedPill(
+                                options = listOf("Device", "Linux"),
+                                selected = viewModel.defaultSandboxEnv,
+                                onSelect = { viewModel.setDefaultSandboxEnvValue(it) }
+                            )
+                        }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Default sandbox", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                    Text("Selects default sandboxing environment for device", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                        SettingsToggleRow(
+                            title = "Separate sandboxes",
+                            subtitle = "Use a separate sandbox for incognito chats",
+                            checked = viewModel.separateSandboxes,
+                            onCheckedChange = { viewModel.setSeparateSandboxesEnabled(it) }
+                        )
+
+                        SettingsToggleRow(
+                            title = "Storage access",
+                            subtitle = "Mounts Android storage (/sdcard, Downloads, Pictures) into the sandbox",
+                            checked = viewModel.mountAndroidDirs,
+                            onCheckedChange = { viewModel.setMountAndroidDirsEnabled(it) }
+                        )
+
+                        SettingsSectionHeader("Maintenance")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !resettingSandbox && !viewModel.isGenerating) {
+                                    resetNetworking = viewModel.sandboxNetworking
+                                    resetStorage = viewModel.mountAndroidDirs
+                                    resetUtilities = true
+                                    resetPython = true
+                                    showResetConfirm = true
                                 }
-                                SandboxEnvSegmentedPill(
-                                    selected = viewModel.defaultSandboxEnv,
-                                    onSelect = { viewModel.setDefaultSandboxEnvValue(it) }
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { viewModel.setSeparateSandboxesEnabled(!viewModel.separateSandboxes) }
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Separate sandboxes", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                    Text("Use a separate sandbox for incognito chats", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
-                                }
-                                Switch(
-                                    checked = viewModel.separateSandboxes,
-                                    onCheckedChange = { viewModel.setSeparateSandboxesEnabled(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFE3E3E3),
-                                        checkedTrackColor = Color(0xFF282A2C),
-                                        uncheckedThumbColor = Color(0xFF8E918F),
-                                        uncheckedTrackColor = Color(0xFF232426)
-                                    )
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { viewModel.setMountAndroidDirsEnabled(!viewModel.mountAndroidDirs) }
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Storage access", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                    Text("Mounts Android storage (/sdcard, Downloads, Pictures) into the sandbox", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
-                                }
-                                Switch(
-                                    checked = viewModel.mountAndroidDirs,
-                                    onCheckedChange = { viewModel.setMountAndroidDirsEnabled(it) },
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color(0xFFE3E3E3),
-                                        checkedTrackColor = Color(0xFF282A2C),
-                                        uncheckedThumbColor = Color(0xFF8E918F),
-                                        uncheckedTrackColor = Color(0xFF232426)
-                                    )
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !resettingSandbox && !viewModel.isGenerating) {
-                                        // Ask for confirmation + which setup stages to install.
-                                        resetNetworking = viewModel.sandboxNetworking
-                                        resetStorage = viewModel.mountAndroidDirs
-                                        resetUtilities = true
-                                        resetPython = true
-                                        showResetConfirm = true
+                                .padding(vertical = 15.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text("Reset Sandbox", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = SettingsTokens.TextPrimary)
+                                Text(
+                                    text = resetStatusText ?: "Wipes the Alpine sandbox and re-extracts it",
+                                    fontSize = 13.sp,
+                                    color = when {
+                                        resetFailed -> MaterialTheme.colorScheme.error
+                                        resetDone -> SettingsTokens.AccentBlue
+                                        else -> SettingsTokens.TextSecondary
                                     }
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Reset Sandbox settings", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                    Text(
-                                        text = resetStatusText ?: "Wipes the Alpine sandbox and re-extracts it",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = when {
-                                            resetFailed -> MaterialTheme.colorScheme.error
-                                            resetDone -> Color(0xFFE3E3E3)
-                                            else -> Color(0xFF8E918F)
-                                        }
-                                    )
-                                }
-                                if (resettingSandbox) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color(0xFFE3E3E3)
-                                    )
-                                } else {
-                                    Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { page = SettingsPage.SANDBOX_STATS }
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Sandbox stats", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE3E3E3))
-                                    Text(
-                                        text = "Rootfs, storage, mounts, runtime & guest info",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF8E918F)
-                                    )
-                                }
-                                Icon(
-                                    Lucide.ChevronRight,
-                                    contentDescription = null,
-                                    tint = Color(0xFF8E918F),
-                                    modifier = Modifier.size(18.dp)
                                 )
                             }
+                            if (resettingSandbox) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = SettingsTokens.AccentBlue
+                                )
+                            } else {
+                                Icon(Lucide.ChevronRight, contentDescription = null, tint = SettingsTokens.TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { page = SettingsPage.SANDBOX_STATS }
+                                .padding(vertical = 15.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text("Sandbox stats", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = SettingsTokens.TextPrimary)
+                                Text(
+                                    text = "Rootfs, storage, mounts, runtime & guest info",
+                                    fontSize = 13.sp,
+                                    color = SettingsTokens.TextSecondary
+                                )
+                            }
+                            Icon(
+                                Lucide.ChevronRight,
+                                contentDescription = null,
+                                tint = SettingsTokens.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1381,12 +1278,12 @@ internal fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
             containerColor = Color(0xFF121315),
-            title = { Text("Reset sandbox?", color = Color(0xFFE3E3E3)) },
+            title = { Text("Reset sandbox?", color = Color(0xFFF5F5F7)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         "Wipes the Alpine rootfs and re-extracts it. Conversation artifacts are kept. Choose what to install after:",
-                        color = Color(0xFF8E918F),
+                        color = Color(0xFFA8ACB3),
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1403,16 +1300,10 @@ internal fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(label, color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyMedium)
-                            Switch(
+                            Text(label, color = SettingsTokens.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                            XSwitch(
                                 checked = checked,
-                                onCheckedChange = onChange,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFFE3E3E3),
-                                    checkedTrackColor = Color(0xFF282A2C),
-                                    uncheckedThumbColor = Color(0xFF8E918F),
-                                    uncheckedTrackColor = Color(0xFF232426)
-                                )
+                                onCheckedChange = onChange
                             )
                         }
                     }
@@ -1443,11 +1334,11 @@ internal fun SettingsScreen(
                             resetStatusText = "Reset failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
                         }
                     }
-                }) { Text("Reset", color = Color(0xFFE3E3E3)) }
+                }) { Text("Reset", color = Color(0xFFF5F5F7)) }
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) {
-                    Text("Cancel", color = Color(0xFF8E918F))
+                    Text("Cancel", color = Color(0xFFA8ACB3))
                 }
             }
         )
@@ -1458,7 +1349,7 @@ internal fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { editingWebSearchProvider = null },
             containerColor = Color(0xFF121315),
-            title = { Text(provider.displayName, color = Color(0xFFE3E3E3)) },
+            title = { Text(provider.displayName, color = Color(0xFFF5F5F7)) },
             text = {
                 OutlinedTextField(
                     value = keyInput,
@@ -1474,11 +1365,11 @@ internal fun SettingsScreen(
                 TextButton(onClick = {
                     viewModel.saveWebSearchKey(provider, keyInput)
                     editingWebSearchProvider = null
-                }) { Text("Save", color = Color(0xFFE3E3E3)) }
+                }) { Text("Save", color = SettingsTokens.AccentBlue, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { editingWebSearchProvider = null }) {
-                    Text("Cancel", color = Color(0xFF8E918F))
+                    Text("Cancel", color = Color(0xFFA8ACB3))
                 }
             }
         )
@@ -1507,6 +1398,97 @@ internal fun SettingsScreen(
                 editingModel = null
             }
         )
+    }
+
+    if (isEditingCustomInstructions) {
+        var draft by remember(isEditingCustomInstructions) {
+            mutableStateOf(viewModel.personalityNote)
+        }
+        androidx.activity.compose.BackHandler {
+            isEditingCustomInstructions = false
+        }
+        Surface(
+            color = Color(0xFF000000),
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .navigationBarsPadding()
+                .statusBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+            ) {
+                IconButton(
+                    onClick = { isEditingCustomInstructions = false },
+                    modifier = Modifier
+                        .offset(x = (-12).dp)
+                        .size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Lucide.ArrowLeft,
+                        contentDescription = "Back",
+                        tint = Color(0xFFF5F5F7),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Custom instructions",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFF5F5F7)
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            color = Color(0xFFF5F5F7),
+                            fontSize = 22.sp,
+                            lineHeight = 30.sp
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFF5F5F7)),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { innerTextField ->
+                            if (draft.isEmpty()) {
+                                Text(
+                                    text = "Write custom tone or instructions...",
+                                    color = Color(0xFF6E7175),
+                                    fontSize = 22.sp,
+                                    lineHeight = 30.sp
+                                )
+                            }
+                            innerTextField()
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                TextButton(
+                    onClick = {
+                        viewModel.setPersonalityNoteValue(draft.trim())
+                        isEditingCustomInstructions = false
+                    },
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .height(48.dp)
+                ) {
+                    Text(
+                        text = "Save",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SettingsTokens.AccentBlue
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1539,10 +1521,10 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
             Text(
                 text = if (loading) "Collecting sandbox stats..." else "Host-side inventory",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF8E918F)
+                color = Color(0xFFA8ACB3)
             )
             TextButton(onClick = { refreshKey++ }, enabled = !loading) {
-                Text("Refresh", color = Color(0xFFE3E3E3))
+                Text("Refresh", color = Color(0xFFF5F5F7))
             }
         }
 
@@ -1552,8 +1534,8 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFFE3E3E3))
-                Text("Walking the rootfs...", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFFF5F5F7))
+                Text("Walking the rootfs...", style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8ACB3))
             }
         } else if (loadError != null && stats == null) {
             Text(
@@ -1563,7 +1545,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 modifier = Modifier.padding(vertical = 12.dp)
             )
             TextButton(onClick = { refreshKey++ }) {
-                Text("Retry", color = Color(0xFFE3E3E3))
+                Text("Retry", color = Color(0xFFF5F5F7))
             }
         }
 
@@ -1571,13 +1553,13 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
             Text(
                 text = formatBytes(s.totalSizeBytes),
                 style = MaterialTheme.typography.headlineMedium,
-                color = Color(0xFFE3E3E3),
+                color = Color(0xFFF5F5F7),
                 modifier = Modifier.padding(top = 4.dp)
             )
             Text(
                 text = "total rootfs size • ${formatFiles(s.totalFileCount)}",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF8E918F),
+                color = Color(0xFFA8ACB3),
                 modifier = Modifier.padding(bottom = 4.dp)
             )
 
@@ -1601,13 +1583,13 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                             Text(
                                 text = "/${dir.name}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFE3E3E3),
+                                color = Color(0xFFF5F5F7),
                                 modifier = Modifier.weight(1f).padding(end = 12.dp)
                             )
                             Text(
                                 text = "${formatBytes(dir.sizeBytes)} • ${formatFiles(dir.fileCount)}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF8E918F)
+                                color = Color(0xFFA8ACB3)
                             )
                         }
                         Spacer(modifier = Modifier.height(5.dp))
@@ -1669,19 +1651,19 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                         Text(
                             text = mount.guestPath,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFE3E3E3),
+                            color = Color(0xFFF5F5F7),
                             modifier = Modifier.weight(1f).padding(end = 12.dp)
                         )
                         Text(
                             text = if (mount.exists) "Exists" else "Missing",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (mount.exists) Color(0xFF8E918F) else MaterialTheme.colorScheme.error
+                            color = if (mount.exists) Color(0xFFA8ACB3) else MaterialTheme.colorScheme.error
                         )
                     }
                     Text(
                         text = mount.hostPath,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = Color(0xFF8E918F)
+                        color = Color(0xFFA8ACB3)
                     )
                 }
             }
@@ -1702,7 +1684,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 enabled = !guestLoading && s.installed && !viewModel.isGenerating,
                 modifier = Modifier.padding(top = 10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFE3E3E3),
+                    containerColor = Color(0xFFF5F5F7),
                     contentColor = Color(0xFF000000)
                 )
             ) {
@@ -1717,8 +1699,8 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFE3E3E3))
-                    Text("Running commands in guest...", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFF5F5F7))
+                    Text("Running commands in guest...", style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8ACB3))
                 }
             }
             guestError?.let { err ->
@@ -1733,7 +1715,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 Text(
                     text = info,
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = Color(0xFFE3E3E3),
+                    color = Color(0xFFF5F5F7),
                     modifier = Modifier.padding(top = 12.dp, bottom = 24.dp)
                 )
             }
@@ -1746,7 +1728,7 @@ private fun StatsSectionTitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
-        color = Color(0xFF8E918F),
+        color = Color(0xFFA8ACB3),
         modifier = Modifier.padding(top = 22.dp, bottom = 4.dp)
     )
 }
@@ -1756,7 +1738,7 @@ private fun StatsHintText(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = Color(0xFF8E918F),
+        color = Color(0xFFA8ACB3),
         modifier = Modifier.padding(vertical = 6.dp)
     )
 }
@@ -1773,7 +1755,7 @@ private fun StatsRow(label: String, value: String, mono: Boolean = false) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFF8E918F),
+            color = Color(0xFFA8ACB3),
             modifier = Modifier.weight(1f).padding(end = 12.dp)
         )
         Text(
@@ -1781,7 +1763,7 @@ private fun StatsRow(label: String, value: String, mono: Boolean = false) {
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default
             ),
-            color = Color(0xFFE3E3E3)
+            color = Color(0xFFF5F5F7)
         )
     }
 }
@@ -1789,11 +1771,11 @@ private fun StatsRow(label: String, value: String, mono: Boolean = false) {
 @Composable
 private fun StatsPathRow(label: String, path: String) {
     Column(modifier = Modifier.padding(vertical = 8.dp)) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8ACB3))
         Text(
             text = path,
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-            color = Color(0xFFE3E3E3),
+            color = Color(0xFFF5F5F7),
             modifier = Modifier.padding(top = 2.dp)
         )
     }
@@ -1813,7 +1795,7 @@ private fun StatsUsageBar(fraction: Float) {
                 modifier = Modifier
                     .fillMaxWidth(f)
                     .height(6.dp)
-                    .background(Color(0xFFE3E3E3), RoundedCornerShape(999.dp))
+                    .background(Color(0xFFF5F5F7), RoundedCornerShape(999.dp))
             )
         }
     }
@@ -1837,6 +1819,21 @@ private fun formatFiles(count: Long): String =
     if (count == 1L) "1 file" else "${formatCount(count)} files"
 
 @Composable
+private fun SettingsSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = title.uppercase(Locale.US),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.8.sp,
+        color = SettingsTokens.AccentBlue,
+        modifier = modifier.padding(top = 22.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
 private fun SettingsRow(
     icon: ImageVector,
     title: String,
@@ -1848,46 +1845,156 @@ private fun SettingsRow(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 18.dp),
+            .padding(vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = Color(0xFFE3E3E3), modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = SettingsTokens.AccentBlue, modifier = Modifier.size(19.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Color(0xFFE3E3E3))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E918F))
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = SettingsTokens.TextPrimary
+            )
+            Text(
+                text = subtitle,
+                fontSize = 13.sp,
+                color = SettingsTokens.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        Icon(Lucide.ChevronRight, contentDescription = null, tint = Color(0xFF8E918F), modifier = Modifier.size(18.dp))
+        Icon(Lucide.ChevronRight, contentDescription = null, tint = SettingsTokens.TextMuted, modifier = Modifier.size(16.dp))
     }
 }
 
 @Composable
-private fun SandboxEnvSegmentedPill(
-    selected: String,
-    onSelect: (String) -> Unit
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val options = listOf("Device", "Linux")
-    var optionWidths by remember { mutableStateOf(List(options.size) { 0.dp }) }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = SettingsTokens.TextPrimary
+            )
+            Text(
+                text = subtitle,
+                fontSize = 13.sp,
+                color = SettingsTokens.TextSecondary
+            )
+        }
+        XSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SettingsSliderRow(
+    title: String,
+    valueLabel: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                color = SettingsTokens.TextPrimary
+            )
+            Text(
+                text = valueLabel,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = SettingsTokens.AccentBlue
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps,
+            colors = SliderDefaults.colors(
+                thumbColor = SettingsTokens.AccentBlue,
+                activeTrackColor = SettingsTokens.AccentBlue,
+                inactiveTrackColor = Color(0xFF232529)
+            )
+        )
+    }
+}
+
+@Composable
+private fun XSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = SettingsTokens.OnAccentBlue,
+            checkedTrackColor = SettingsTokens.AccentBlue,
+            uncheckedThumbColor = SettingsTokens.TextSecondary,
+            uncheckedTrackColor = Color(0xFF202124),
+            uncheckedBorderColor = Color(0xFF2F3136)
+        )
+    )
+}
+
+@Composable
+private fun SettingsSegmentedPill(
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var optionWidths by remember(options) { mutableStateOf(List(options.size) { 0.dp }) }
     var trackHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
-    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+    val selectedIndex = options.indexOfFirst { it.equals(selected, ignoreCase = true) }.coerceAtLeast(0)
 
-    // Sliding selection pill: animates width/offset to the selected segment
-    // whenever the selection changes, instead of snapping colors per segment.
     val indicatorWidth by animateDpAsState(
         targetValue = optionWidths.getOrElse(selectedIndex) { 0.dp },
         animationSpec = tween(220),
-        label = "sandboxPillWidth"
+        label = "pillWidth"
     )
     val indicatorOffset by animateDpAsState(
         targetValue = optionWidths.take(selectedIndex).fold(0.dp) { acc, w -> acc + w },
         animationSpec = tween(220),
-        label = "sandboxPillOffset"
+        label = "pillOffset"
     )
 
     Surface(
+        modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = Color(0xFF1E1F20)
+        color = SettingsTokens.SurfacePill,
     ) {
         Box(modifier = Modifier.padding(2.dp)) {
             Box(
@@ -1896,26 +2003,25 @@ private fun SandboxEnvSegmentedPill(
                     .offset(x = indicatorOffset, y = 0.dp)
                     .width(indicatorWidth)
                     .height(trackHeight)
-                    .background(Color(0xFF282A2C), RoundedCornerShape(999.dp))
+                    .background(SettingsTokens.AccentBlue, RoundedCornerShape(999.dp))
             )
             Row(
                 modifier = Modifier.onSizeChanged { size ->
-                    // The page scrolls (unbounded height), so fillMaxHeight() on the
-                    // indicator resolves to nothing; size it from the measured row.
                     val h = with(density) { size.height.toDp() }
                     if (trackHeight != h) trackHeight = h
                 }
             ) {
                 options.forEachIndexed { index, option ->
-                    val isSelected = option == selected
+                    val isSelected = index == selectedIndex
                     val textColor by animateColorAsState(
-                        targetValue = if (isSelected) Color(0xFFE3E3E3) else Color(0xFF8E918F),
+                        targetValue = if (isSelected) SettingsTokens.OnAccentBlue else SettingsTokens.TextSecondary,
                         animationSpec = tween(180),
-                        label = "sandboxPillText"
+                        label = "pillText"
                     )
                     Text(
                         text = option,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         color = textColor,
                         modifier = Modifier
                             .onSizeChanged { size ->
@@ -1949,7 +2055,7 @@ private fun ApiEditorView(
     if (provider == null) {
         Text(
             text = "Choose Provider",
-            color = Color(0xFF8E918F),
+            color = Color(0xFFA8ACB3),
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(vertical = 8.dp)
         )
@@ -1972,13 +2078,13 @@ private fun ApiEditorView(
                 ) {
                     Text(
                         text = p.displayName,
-                        color = Color(0xFFE3E3E3),
+                        color = Color(0xFFF5F5F7),
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Icon(
                         Lucide.ChevronRight,
                         contentDescription = null,
-                        tint = Color(0xFF8E918F),
+                        tint = Color(0xFFA8ACB3),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -2000,12 +2106,12 @@ private fun ApiEditorView(
             ) {
                 Text(
                     text = provider.displayName,
-                    color = Color(0xFFE3E3E3),
+                    color = Color(0xFFF5F5F7),
                     style = MaterialTheme.typography.titleMedium
                 )
                 if (initial == null) {
                     TextButton(onClick = { selectedProvider = null }) {
-                        Text("Change", color = Color(0xFFE3E3E3))
+                        Text("Change", color = Color(0xFFF5F5F7))
                     }
                 }
             }
@@ -2058,7 +2164,7 @@ private fun ApiEditorView(
                     )
                 }
             ) {
-                Text("Save", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.titleMedium)
+                Text("Save", color = SettingsTokens.AccentBlue, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
             }
         }
     }
@@ -2082,7 +2188,7 @@ private fun ModelEditorDialog(
     AlertDialog(
         containerColor = Color(0xFF121316),
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Define Model" else "Edit Model", color = Color(0xFFE3E3E3)) },
+        title = { Text(if (initial == null) "Define Model" else "Edit Model", color = Color(0xFFF5F5F7)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Model ID") }, singleLine = true, colors = minimalFieldColors())
@@ -2093,36 +2199,24 @@ private fun ModelEditorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Multimodal", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = isMultimodal,
-                        onCheckedChange = { isMultimodal = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFE3E3E3), checkedTrackColor = Color(0xFF282A2C))
-                    )
+                    Text("Multimodal", color = SettingsTokens.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                    XSwitch(checked = isMultimodal, onCheckedChange = { isMultimodal = it })
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Tools", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = supportsTools,
-                        onCheckedChange = { supportsTools = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFE3E3E3), checkedTrackColor = Color(0xFF282A2C))
-                    )
+                    Text("Tools", color = SettingsTokens.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                    XSwitch(checked = supportsTools, onCheckedChange = { supportsTools = it })
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Reasoning Control", color = Color(0xFFE3E3E3), style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = reasoningControl,
-                        onCheckedChange = { reasoningControl = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFE3E3E3), checkedTrackColor = Color(0xFF282A2C))
-                    )
+                    Text("Reasoning Control", color = SettingsTokens.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                    XSwitch(checked = reasoningControl, onCheckedChange = { reasoningControl = it })
                 }
                 if (reasoningControl) {
                     OutlinedTextField(
@@ -2154,18 +2248,19 @@ private fun ModelEditorDialog(
                         )
                     )
                 }
-            }) { Text("Save", color = Color(0xFFE3E3E3)) }
+            }) { Text("Save", color = SettingsTokens.AccentBlue, fontWeight = FontWeight.SemiBold) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Color(0xFF8E918F)) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = Color(0xFFA8ACB3)) } }
     )
 }
 
 @Composable
 private fun minimalFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Color(0xFFE3E3E3),
-    unfocusedTextColor = Color(0xFFE3E3E3),
-    focusedBorderColor = Color(0xFF3A4254),
+    focusedTextColor = SettingsTokens.TextPrimary,
+    unfocusedTextColor = SettingsTokens.TextPrimary,
+    focusedBorderColor = SettingsTokens.AccentBlue,
     unfocusedBorderColor = Color(0xFF232426),
-    focusedLabelColor = Color(0xFFE3E3E3),
-    unfocusedLabelColor = Color(0xFF8E918F)
+    focusedLabelColor = SettingsTokens.AccentBlue,
+    unfocusedLabelColor = SettingsTokens.TextSecondary,
+    cursorColor = SettingsTokens.AccentBlue
 )
