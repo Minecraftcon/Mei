@@ -1577,7 +1577,7 @@ object WebViewController : WebBrowserController {
             val ref = act.optString("ref")
             val res = when (kind) {
                 "click" -> click(ref, tabId = tabId)
-                "type" -> typeFast(ref, act.optString("text"), tabId = tabId)
+                "type" -> type(ref, act.optString("text"), tabId = tabId)
                 "select" -> selectOption(ref, act.optString("value"), tabId = tabId)
                 "press_key" -> pressKey(act.optString("key", "Enter"), ref.ifBlank { null }, tabId = tabId)
                 "scroll" -> scroll(act.optString("direction", "down"), act.optInt("amount", 500), tabId = tabId)
@@ -1664,11 +1664,17 @@ object WebViewController : WebBrowserController {
                 var el = document.querySelector('[data-mei-ref=' + $safe + ']') || document.querySelector($safe);
                 if (!el) return JSON.stringify({error: 'Element not found: ' + $safe});
                 ${highlightAndScrollJs("el")}
-                el.click();
+                var __r = el.getBoundingClientRect();
+                ${tapRippleJs("__r.left + __r.width / 2", "__r.top + __r.height / 2")}
+                setTimeout(function() { try { el.click(); } catch (_) {} }, 90);
                 return JSON.stringify({clicked: $safe});
             })()
         """.trimIndent()
-        return evalRawJs(js, tabId = tabId)
+        val res = evalRawJs(js, tabId = tabId)
+        if (!res.has("error")) {
+            try { Thread.sleep(130L) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        }
+        return res
     }
 
     fun clickAt(x: Float, y: Float, tabId: String? = null): JSONObject {

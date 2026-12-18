@@ -925,6 +925,28 @@ fun BrowserAgentPanel(
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             )
+        } else if (!isExpanded && session != null && activeTabId != null &&
+            session.tabId.isNotBlank() && session.tabId != activeTabId
+        ) {
+            val boundId = session.tabId
+            val boundLabel = session.tabTitle.ifBlank { session.tabUrl }.ifBlank { boundId }
+            AgentInlinePromptCard(
+                title = "Bind ${session.displayName} to this tab?",
+                subtitle = "Currently on $boundLabel",
+                noLabel = "No · Open tab",
+                yesLabel = "Yes · Bind here",
+                onNo = {
+                    onSwitchTab(boundId)
+                    pendingTabSwitch = null
+                },
+                onYes = {
+                    onRebindAgentTab(session.agentId, activeTabId)
+                    pendingTabSwitch = null
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
         }
         if (isExpanded && showAgentMenu) {
             Column(

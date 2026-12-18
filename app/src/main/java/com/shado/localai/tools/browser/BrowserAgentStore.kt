@@ -89,7 +89,7 @@ internal object BrowserAgentStore {
 
                     val session = BrowserAgentSession(
                         agentId = agentId,
-                        tabId = tabId,
+                        initialTabId = tabId,
                         initialTaskText = goal,
                         initialName = displayName,
                         origin = originVal,

@@ -62,12 +62,13 @@ data class PendingAccessRequest(
 
 class BrowserAgentSession(
     val agentId: String,
-    var tabId: String,
+    initialTabId: String,
     initialTaskText: String,
     initialName: String = agentId,
     val origin: String = "main",
     val createdAtMs: Long = System.currentTimeMillis()
 ) {
+    var tabId by mutableStateOf(initialTabId)
     var displayName by mutableStateOf(initialName)
     var chatName by mutableStateOf("")
     var tabTitle by mutableStateOf("")

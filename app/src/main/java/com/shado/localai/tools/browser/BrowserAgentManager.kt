@@ -345,7 +345,7 @@ object BrowserAgentManager : BrowserAgentService {
         val tabMeta = WebViewController.listTabs().firstOrNull { it.tabId == resolvedTab }
         val session = BrowserAgentSession(
             agentId = id,
-            tabId = resolvedTab,
+            initialTabId = resolvedTab,
             initialTaskText = taskText,
             initialName = initialName,
             origin = originVal
@@ -1245,23 +1245,57 @@ object BrowserAgentManager : BrowserAgentService {
               const el = sel ? document.querySelector(sel) : document.body;
               return el ? (el.innerText || el.textContent || '').trim() : '';
             };
+            const __meiFlash = (el) => {
+              try {
+                el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+                const prevO = el.style.outline, prevS = el.style.boxShadow, prevOff = el.style.outlineOffset, prevT = el.style.transition;
+                el.style.transition = 'outline-color 320ms ease, box-shadow 320ms ease';
+                el.style.outline = '2px solid #4C8DF6';
+                el.style.outlineOffset = '2px';
+                el.style.boxShadow = '0 0 0 5px rgba(76, 141, 246, 0.22)';
+                const r = el.getBoundingClientRect();
+                if (document.body) {
+                  const ring = document.createElement('div');
+                  ring.style.cssText = 'position:fixed;left:' + (r.left + r.width / 2 - 14) + 'px;top:' + (r.top + r.height / 2 - 14) + 'px;width:28px;height:28px;border-radius:9999px;border:2px solid #4C8DF6;background:rgba(76,141,246,0.14);pointer-events:none;z-index:2147483647;transform:scale(0.5);opacity:0.95;transition:transform 360ms ease-out,opacity 360ms ease-out;';
+                  document.body.appendChild(ring);
+                  requestAnimationFrame(() => { ring.style.transform = 'scale(1.7)'; ring.style.opacity = '0'; });
+                  setTimeout(() => ring.remove(), 400);
+                }
+                setTimeout(() => {
+                  el.style.outlineColor = 'transparent';
+                  el.style.boxShadow = '0 0 0 8px rgba(76, 141, 246, 0)';
+                  setTimeout(() => { el.style.outline = prevO; el.style.boxShadow = prevS; el.style.outlineOffset = prevOff; el.style.transition = prevT; }, 320);
+                }, 260);
+              } catch (_) {}
+            };
             const click = (sel) => {
               const el = document.querySelector(sel);
               if (!el) return false;
-              el.scrollIntoView({ block: 'center', behavior: 'instant' });
-              el.click();
+              __meiFlash(el);
+              setTimeout(() => { try { el.click(); } catch (_) {} }, 90);
               return true;
             };
-            const type = (sel, val) => {
+            const type = async (sel, val) => {
               const el = document.querySelector(sel);
               if (!el) return false;
-              el.scrollIntoView({ block: 'center', behavior: 'instant' });
+              __meiFlash(el);
               el.focus();
+              const str = String(val ?? '');
               const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
               const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-              if (setter) setter.call(el, val); else el.value = val;
-              el.dispatchEvent(new Event('input', { bubbles: true }));
+              const setV = (v) => { const prev = el.value; if (setter) setter.call(el, v); else el.value = v; if (el._valueTracker) el._valueTracker.setValue(prev); };
+              setV('');
+              const step = str.length > 120 ? 3 : 1;
+              for (let i = 0; i < str.length; i += step) {
+                const chunk = str.slice(i, i + step);
+                setV(str.slice(0, i + step));
+                el.dispatchEvent(new KeyboardEvent('keydown', { key: chunk, bubbles: true }));
+                el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: chunk }));
+                el.dispatchEvent(new KeyboardEvent('keyup', { key: chunk, bubbles: true }));
+                await new Promise(r => setTimeout(r, 12 + Math.floor(Math.random() * 16)));
+              }
               el.dispatchEvent(new Event('change', { bubbles: true }));
+              el.dispatchEvent(new Event('blur', { bubbles: true }));
               return true;
             };
             const select = (sel, val) => {
