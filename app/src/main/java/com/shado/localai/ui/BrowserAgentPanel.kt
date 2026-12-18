@@ -121,6 +121,7 @@ fun BrowserAgentPanel(
     pendingAccessRequest: PendingAccessRequest? = null,
     onResolveAccess: (String, Boolean) -> Unit = { _, _ -> },
     onSwitchTab: (String) -> Unit = {},
+    onRebindAgentTab: (String, String) -> Unit = { _, _ -> },
     onDeleteAgents: (List<String>) -> Unit = {},
     onSelectAgent: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -145,6 +146,13 @@ fun BrowserAgentPanel(
                         onValueChange = { editDraft = it },
                         minLines = 2,
                         maxLines = 6,
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color(0xFFF5F5F7),
+                            unfocusedTextColor = Color(0xFFF5F5F7),
+                            cursorColor = AppColors.accent,
+                            focusedBorderColor = AppColors.accent,
+                            unfocusedBorderColor = Color(0xFF2B2F3A)
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                 },
@@ -168,6 +176,9 @@ fun BrowserAgentPanel(
         }
     }
     var pendingTabSwitch by remember { mutableStateOf<PendingTabSwitch?>(null) }
+    LaunchedEffect(activeTabId, session?.agentId) {
+        pendingTabSwitch = null
+    }
     val selectedAgentIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     LaunchedEffect(isExpanded) {
         if (!isExpanded) {
@@ -239,14 +250,17 @@ fun BrowserAgentPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (isExpanded) {
-                        Icon(
-                            imageVector = appIcon(Lucide.Menu, Icons.Rounded.Menu),
-                            contentDescription = "Agents",
-                            tint = Color(0xFF9AA0A6),
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable { showAgentMenu = true }
-                        )
+                        IconButton(
+                            onClick = { showAgentMenu = true },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(Lucide.Menu, Icons.Rounded.Menu),
+                                contentDescription = "Agents",
+                                tint = Color(0xFFD0D4DC),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                     if (session == null) {
                         if (!isExpanded) {
@@ -254,6 +268,13 @@ fun BrowserAgentPanel(
                             Text(
                                 text = "No agent assigned",
                                 style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF5F5F7)
+                            )
+                        } else {
+                            Text(
+                                text = "Browser Agent",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFF5F5F7)
                             )
@@ -287,24 +308,76 @@ fun BrowserAgentPanel(
                             )
                         }
                     } else {
-                        Text(
-                            text = session.chatName.ifBlank { session.displayName },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFF5F5F7),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 170.dp)
-                        )
                         val sec = ((session.finishedAtMs ?: System.currentTimeMillis()) - session.createdAtMs) / 1000.0
-                        Text(
-                            text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}",
-                            fontSize = 11.sp,
-                            color = if (isRunning) Color(0xFFF5F5F7) else Color(0xFF9EA3AA),
-                            maxLines = 1
-                        )
+                        val chatTitle = session.chatName.ifBlank { session.displayName }
+                        if (isExpanded) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = chatTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFF5F5F7),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (session.chatName.isNotBlank() && session.chatName != session.displayName) {
+                                        session.displayName
+                                    } else {
+                                        session.currentGoal.ifBlank { session.tabId }
+                                    },
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFA8ACB3),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF181A20)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    if (isRunning) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .background(AppColors.accent, CircleShape)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}",
+                                        fontSize = 11.sp,
+                                        color = if (isRunning) Color(0xFFF5F5F7) else Color(0xFFA8ACB3),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = chatTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF5F5F7),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 170.dp)
+                            )
+                            Text(
+                                text = "${session.toolCallCount}t · ${String.format("%.1fs", sec)}",
+                                fontSize = 11.sp,
+                                color = if (isRunning) Color(0xFFF5F5F7) else Color(0xFF9EA3AA),
+                                maxLines = 1
+                            )
+                        }
                     }
-                    if (!isRunning || isExpanded) {
+                    if (!isRunning && !isExpanded) {
                         Spacer(Modifier.weight(1f))
                     }
                     if (isRunning && !isExpanded) {
@@ -338,7 +411,14 @@ fun BrowserAgentPanel(
             }
 
             if (isExpanded) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color(0xFF1A1D24))
+                )
+                Spacer(Modifier.height(6.dp))
 
                 val listState = androidx.compose.foundation.lazy.rememberLazyListState()
                 val lastEntry = session?.messages?.lastOrNull()
@@ -690,39 +770,61 @@ fun BrowserAgentPanel(
                                 )
                             )
                     )
-                    if (pendingAccessRequest != null) {
-                        AgentInlinePromptCard(
-                            title = "Let ${pendingAccessRequest.requesterChatName} access this agent?",
-                            subtitle = pendingAccessRequest.agentName,
-                            onNo = { onResolveAccess(pendingAccessRequest.requestId, false) },
-                            onYes = { onResolveAccess(pendingAccessRequest.requestId, true) },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 66.dp)
-                        )
-                    } else if (pendingTabSwitch != null) {
-                        val req = pendingTabSwitch!!
-                        AgentInlinePromptCard(
-                            title = "Switch Tabs ?",
-                            subtitle = req.targetTabTitle.takeIf { it.isNotBlank() },
-                            onNo = { pendingTabSwitch = null },
-                            onYes = {
-                                onSwitchTab(req.targetTabId)
-                                pendingTabSwitch = null
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 66.dp)
-                        )
+                    val mismatchBoundTabId = if (
+                        session != null &&
+                        activeTabId != null &&
+                        session.tabId.isNotBlank() &&
+                        session.tabId != activeTabId
+                    ) {
+                        session.tabId
+                    } else {
+                        null
                     }
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color(0xFF1E1F22),
+                    Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (pendingAccessRequest != null) {
+                            AgentInlinePromptCard(
+                                title = "Let ${pendingAccessRequest.requesterChatName} access this agent?",
+                                subtitle = pendingAccessRequest.agentName,
+                                onNo = { onResolveAccess(pendingAccessRequest.requestId, false) },
+                                onYes = { onResolveAccess(pendingAccessRequest.requestId, true) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else if (pendingTabSwitch != null || mismatchBoundTabId != null) {
+                            val req = pendingTabSwitch
+                            val boundId = req?.targetTabId ?: mismatchBoundTabId.orEmpty()
+                            val boundLabel = (req?.targetTabTitle?.ifBlank { req.targetTabUrl }
+                                ?: session.tabTitle.ifBlank { session.tabUrl })
+                                .ifBlank { boundId }
+                            AgentInlinePromptCard(
+                                title = "Bind ${session.displayName} to this tab?",
+                                subtitle = "Currently on $boundLabel",
+                                noLabel = "No · Open tab",
+                                yesLabel = "Yes · Bind here",
+                                onNo = {
+                                    onSwitchTab(boundId)
+                                    pendingTabSwitch = null
+                                },
+                                onYes = {
+                                    if (activeTabId != null) {
+                                        onRebindAgentTab(session.agentId, activeTabId)
+                                    }
+                                    pendingTabSwitch = null
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color(0xFF181A20),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp)
+                        ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -807,10 +909,22 @@ fun BrowserAgentPanel(
                             }
                         }
                     }
+                    }
                 }
                 }
             }
         }
+        }
+        if (pendingAccessRequest != null && (!isExpanded || session == null)) {
+            AgentInlinePromptCard(
+                title = "Let ${pendingAccessRequest.requesterChatName} access this agent?",
+                subtitle = pendingAccessRequest.agentName,
+                onNo = { onResolveAccess(pendingAccessRequest.requestId, false) },
+                onYes = { onResolveAccess(pendingAccessRequest.requestId, true) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
         }
         if (isExpanded && showAgentMenu) {
             Column(
@@ -825,17 +939,20 @@ fun BrowserAgentPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = appIcon(Lucide.X, Icons.Rounded.Close),
-                        contentDescription = if (selectionMode) "Cancel Selection" else "Close",
-                        tint = Color(0xFF9AA0A6),
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clickable {
-                                if (selectionMode) selectedAgentIds.clear()
-                                else showAgentMenu = false
-                            }
-                    )
+                    IconButton(
+                        onClick = {
+                            if (selectionMode) selectedAgentIds.clear()
+                            else showAgentMenu = false
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(Lucide.X, Icons.Rounded.Close),
+                            contentDescription = if (selectionMode) "Cancel Selection" else "Close",
+                            tint = Color(0xFFD0D4DC),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Text(
                         text = if (selectionMode) "${selectedAgentIds.size} selected" else "Agents",
                         style = MaterialTheme.typography.labelLarge,
@@ -844,30 +961,36 @@ fun BrowserAgentPanel(
                     )
                     Spacer(Modifier.weight(1f))
                     if (selectionMode) {
-                        Icon(
-                            imageVector = appIcon(Lucide.Trash2, Icons.Rounded.Delete),
-                            contentDescription = "Delete Selected",
-                            tint = Color(0xFFF28B82),
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable {
-                                    onDeleteAgents(selectedAgentIds.toList())
-                                    selectedAgentIds.clear()
-                                }
-                        )
+                        IconButton(
+                            onClick = {
+                                onDeleteAgents(selectedAgentIds.toList())
+                                selectedAgentIds.clear()
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(Lucide.Trash2, Icons.Rounded.Delete),
+                                contentDescription = "Delete Selected",
+                                tint = Color(0xFFF28B82),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     } else {
-                        Icon(
-                            imageVector = appIcon(Lucide.MessageCirclePlus, Icons.Rounded.AddComment),
-                            contentDescription = "New Chat",
-                            tint = Color(0xFF9AA0A6),
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clickable {
-                                    showAgentMenu = false
-                                    msgInput = ""
-                                    onCreateAgent("")
-                                }
-                        )
+                        IconButton(
+                            onClick = {
+                                showAgentMenu = false
+                                msgInput = ""
+                                onCreateAgent("")
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = appIcon(Lucide.MessageCirclePlus, Icons.Rounded.AddComment),
+                                contentDescription = "New Chat",
+                                tint = Color(0xFFD0D4DC),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -970,16 +1093,41 @@ fun BrowserAgentPanel(
 private fun formatCompactToolDetail(toolName: String, rawArgs: String): String {
     val obj = runCatching { JSONObject(rawArgs) }.getOrNull() ?: return rawArgs.take(40)
     return when (toolName) {
-        "navigate", "open_tab" -> obj.optString("url")
+        "navigate" -> {
+            val u = obj.optString("url")
+            if (obj.optBoolean("new_tab", false)) "+tab $u" else u
+        }
+        "read_page" -> {
+            val mode = obj.optString("mode", "snapshot")
+            val sel = obj.optString("selector")
+            if (mode == "query" && sel.isNotBlank()) "query $sel" else mode
+        }
+        "batched_workflow" -> {
+            val script = obj.optString("script").trim()
+            val actions = obj.optJSONArray("actions")
+            when {
+                script.isNotEmpty() -> script.lineSequence().firstOrNull()?.take(36).orEmpty()
+                actions != null -> "${actions.length()} actions"
+                else -> "workflow"
+            }
+        }
         "click" -> obj.optString("ref")
         "type" -> "${obj.optString("ref")} \"${obj.optString("text").take(24)}\""
         "select" -> "${obj.optString("ref")} → ${obj.optString("value")}"
-        "scroll" -> "${obj.optString("direction")} ${obj.optInt("amount")}px"
-        "scroll_to" -> obj.optString("target")
-        "read_text" -> "offset ${obj.optInt("offset")}"
-        "batch_actions" -> "${obj.optJSONArray("actions")?.length() ?: 0} actions"
-        "eval_js", "run_workflow" -> obj.optString("script").lineSequence().firstOrNull()?.take(36).orEmpty()
-        "wait" -> "${obj.optInt("seconds")}s"
+        "scroll" -> {
+            val target = obj.optString("target").ifBlank { obj.optString("direction") }
+            val amt = obj.optInt("amount", 0)
+            if (amt > 0 && (target == "up" || target == "down")) "$target ${amt}px" else target
+        }
+        "wait" -> {
+            val sel = obj.optString("selector")
+            val txt = obj.optString("text")
+            when {
+                sel.isNotBlank() -> "wait $sel"
+                txt.isNotBlank() -> "wait \"$txt\""
+                else -> "${obj.optInt("seconds")}s"
+            }
+        }
         else -> rawArgs.take(40)
     }
 }
@@ -1042,20 +1190,22 @@ private fun GeminiStarIcon(
 private fun AgentInlinePromptCard(
     title: String,
     subtitle: String? = null,
+    noLabel: String = "No",
+    yesLabel: String = "Yes",
     onNo: () -> Unit,
     onYes: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF1E1F22),
+        color = Color(0xFF16181D),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -1067,7 +1217,7 @@ private fun AgentInlinePromptCard(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        color = Color(0xFF9AA0A6),
+                        color = Color(0xFFA8ACB3),
                         fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1087,10 +1237,10 @@ private fun AgentInlinePromptCard(
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(vertical = 7.dp)
+                        modifier = Modifier.padding(vertical = 8.dp)
                     ) {
                         Text(
-                            text = "No",
+                            text = noLabel,
                             color = Color(0xFFF5F5F7),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -1099,18 +1249,18 @@ private fun AgentInlinePromptCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF2B2D31),
+                    color = AppColors.accent,
                     modifier = Modifier
                         .weight(1f)
                         .clickable { onYes() }
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(vertical = 7.dp)
+                        modifier = Modifier.padding(vertical = 8.dp)
                     ) {
                         Text(
-                            text = "Yes",
-                            color = Color(0xFFF5F5F7),
+                            text = yesLabel,
+                            color = Color(0xFF061326),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )

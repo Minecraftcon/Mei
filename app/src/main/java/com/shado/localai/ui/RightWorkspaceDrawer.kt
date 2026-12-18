@@ -2407,6 +2407,9 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             onSwitchTab = { tabId ->
                 com.shado.localai.tools.WebViewController.switchTab(tabId)
             },
+            onRebindAgentTab = { agentId, tabId ->
+                com.shado.localai.tools.browser.BrowserAgentManager.rebindAgentToTab(agentId, tabId)
+            },
             onDeleteAgents = { ids ->
                 ids.forEach { com.shado.localai.tools.browser.BrowserAgentManager.deleteAgent(it) }
             },

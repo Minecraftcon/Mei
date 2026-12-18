@@ -62,7 +62,7 @@ data class PendingAccessRequest(
 
 class BrowserAgentSession(
     val agentId: String,
-    val tabId: String,
+    var tabId: String,
     initialTaskText: String,
     initialName: String = agentId,
     val origin: String = "main",

@@ -52,6 +52,8 @@ object WebViewController : WebBrowserController {
         @Volatile var canGoBack: Boolean = false
         @Volatile var canGoForward: Boolean = false
         @Volatile var port: WebExtension.Port? = null
+        @Volatile var activeFramePort: WebExtension.Port? = null
+        val framePorts = java.util.concurrent.CopyOnWriteArrayList<WebExtension.Port>()
         @Volatile var view: GeckoView? = null
     }
 
@@ -325,13 +327,21 @@ object WebViewController : WebBrowserController {
             ext,
             object : WebExtension.MessageDelegate {
                 override fun onConnect(port: WebExtension.Port) {
-                    state.port = port
+                    state.framePorts.addIfAbsent(port)
+                    if (state.port == null) state.port = port
                     port.setDelegate(object : WebExtension.PortDelegate {
                         override fun onPortMessage(message: Any, p: WebExtension.Port) {
                             val obj = when (message) {
                                 is JSONObject -> message
                                 else -> runCatching { JSONObject(message.toString()) }.getOrNull()
                             } ?: return
+                            if (obj.optString("type") == "hello") {
+                                if (obj.optBoolean("isTop", false)) {
+                                    state.port = p
+                                    state.activeFramePort = null
+                                }
+                                return
+                            }
                             val id = obj.optString("id")
                             if (id.isBlank()) return
                             val out = JSONObject()
@@ -353,7 +363,9 @@ object WebViewController : WebBrowserController {
                         }
 
                         override fun onDisconnect(p: WebExtension.Port) {
+                            state.framePorts.remove(p)
                             if (state.port === p) state.port = null
+                            if (state.activeFramePort === p) state.activeFramePort = null
                         }
                     })
                 }
@@ -367,6 +379,9 @@ object WebViewController : WebBrowserController {
     fun closeTab(tabId: String): JSONObject {
         synchronized(tabSessions) {
             val st = tabSessions.remove(tabId)
+            st?.framePorts?.forEach { runCatching { it.disconnect() } }
+            st?.framePorts?.clear()
+            st?.activeFramePort = null
             st?.port?.disconnect()
             (st?.view?.parent as? ViewGroup)?.removeView(st?.view)
             st?.session?.close()
@@ -1192,7 +1207,10 @@ object WebViewController : WebBrowserController {
         hasActiveSession = true
         val res = runOnMainSync(tabId = newId) { st, id ->
             activeTabId = id
+            st.url = target
+            activeDisplayUrl = target
             st.session.loadUri(target)
+            saveTabsState()
             JSONObject()
                 .put("tab_id", id)
                 .put("url", target)
@@ -1230,13 +1248,18 @@ object WebViewController : WebBrowserController {
         return out
     }
 
-    private fun evalRawJs(rawScript: String, tabId: String? = null, timeoutSec: Long = 10): JSONObject {
+    private fun evalRawJs(
+        rawScript: String,
+        tabId: String? = null,
+        timeoutSec: Long = 10,
+        targetPort: WebExtension.Port? = null
+    ): JSONObject {
         val targetId = resolveTabId(tabId)
         val st = requireSessionState(targetId)
             ?: return JSONObject().put("error", "No active GeckoView tab: $targetId")
 
         val waitEnd = SystemClock.uptimeMillis() + 2500L
-        while (st.port == null && SystemClock.uptimeMillis() < waitEnd) {
+        while (targetPort == null && st.port == null && st.framePorts.isEmpty() && SystemClock.uptimeMillis() < waitEnd) {
             try {
                 Thread.sleep(50L)
             } catch (_: InterruptedException) {
@@ -1244,7 +1267,7 @@ object WebViewController : WebBrowserController {
                 break
             }
         }
-        val port = st.port
+        val port = targetPort ?: st.activeFramePort ?: st.port ?: st.framePorts.firstOrNull()
             ?: return JSONObject().put("error", "Page bridge not connected yet (tab $targetId)").put("tab_id", targetId)
 
         val reqId = "js_${evalCounter.incrementAndGet()}"
@@ -1353,6 +1376,7 @@ object WebViewController : WebBrowserController {
         hasActiveSession = true
         recordVisitedUrl(target)
         val res = runOnMainSync(tabId = tabId) { st, id ->
+            st.activeFramePort = null
             st.session.loadUri(target)
             JSONObject().put("navigated", target).put("tab_id", id)
         }
@@ -1387,7 +1411,44 @@ object WebViewController : WebBrowserController {
                     var vh = window.innerHeight || 800;
                     var sy = window.scrollY || 0;
                     var sh = Math.max(document.documentElement.scrollHeight || 0, document.body ? document.body.scrollHeight : 0);
-                    var nodes = document.querySelectorAll('a,button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[contenteditable=true]');
+                    var selector = 'a,button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[contenteditable=true]';
+                    var nodes = [];
+                    var roots = [document];
+                    var iframeCount = 0;
+                    var crossOriginIframes = 0;
+                    function collectRoots(root) {
+                        try {
+                            var els = root.querySelectorAll(selector);
+                            for (var k = 0; k < els.length; k++) nodes.push(els[k]);
+                        } catch (_) {}
+                        try {
+                            var all = root.querySelectorAll('*');
+                            for (var j = 0; j < all.length; j++) {
+                                if (all[j].shadowRoot) {
+                                    roots.push(all[j].shadowRoot);
+                                    collectRoots(all[j].shadowRoot);
+                                }
+                            }
+                        } catch (_) {}
+                        try {
+                            var frames = root.querySelectorAll('iframe,frame');
+                            iframeCount += frames.length;
+                            for (var f = 0; f < frames.length; f++) {
+                                try {
+                                    var fd = frames[f].contentDocument;
+                                    if (fd) {
+                                        roots.push(fd);
+                                        collectRoots(fd);
+                                    } else {
+                                        crossOriginIframes++;
+                                    }
+                                } catch (_) {
+                                    crossOriginIframes++;
+                                }
+                            }
+                        } catch (_) {}
+                    }
+                    collectRoots(document);
                     var matched = [];
                     var visibleTextChunks = [];
                     for (var i = 0; i < nodes.length; i++) {
@@ -1431,8 +1492,11 @@ object WebViewController : WebBrowserController {
                     // Capture text nodes currently near the viewport (avoiding outer wrapper divs)
                     var seenText = {};
                     var totalLen = 0;
-                    if (document.body) {
-                        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+                    for (var ri = 0; ri < roots.length && totalLen < 3500; ri++) {
+                        var rootDoc = roots[ri];
+                        var textRoot = rootDoc.body || rootDoc;
+                        if (!textRoot) continue;
+                        var walker = document.createTreeWalker(textRoot, NodeFilter.SHOW_TEXT, null, false);
                         var tNode;
                         while ((tNode = walker.nextNode()) && totalLen < 3500) {
                             var txt = (tNode.nodeValue || '').trim().replace(/\s+/g, ' ');
@@ -1460,6 +1524,8 @@ object WebViewController : WebBrowserController {
                         max_scroll_y: Math.max(0, Math.round(sh - vh)),
                         total_elements: nodes.length,
                         matched_count: matched.length,
+                        iframe_count: iframeCount,
+                        cross_origin_iframes: crossOriginIframes,
                         offset: $safeOffset,
                         text: pageText,
                         elements: matched.slice($safeOffset, $safeOffset + $safeLimit)
@@ -1469,7 +1535,38 @@ object WebViewController : WebBrowserController {
                 }
             })()
         """.trimIndent()
-        return evalRawJs(js, tabId = tabId)
+        val targetId = resolveTabId(tabId)
+        val st = requireSessionState(targetId)
+            ?: return JSONObject().put("error", "No active GeckoView tab: $targetId")
+        val topPort = st.port ?: st.framePorts.firstOrNull()
+        val topRes = evalRawJs(js, tabId = tabId, targetPort = topPort)
+        val topMatched = topRes.optInt("matched_count", 0)
+        val topText = topRes.optString("text", "")
+        if (topMatched > 0 || topText.isNotBlank()) {
+            st.activeFramePort = null
+            return topRes
+        }
+        val subFrames = st.framePorts.filter { it !== topPort }
+        var bestRes: JSONObject? = null
+        var bestPort: WebExtension.Port? = null
+        var bestScore = 0
+        for ((idx, fp) in subFrames.withIndex()) {
+            val fRes = evalRawJs(js, tabId = tabId, timeoutSec = 3, targetPort = fp)
+            if (fRes.has("error")) continue
+            val score = fRes.optInt("matched_count", 0) * 10 + fRes.optString("text", "").length
+            if (score > bestScore) {
+                bestScore = score
+                bestRes = fRes.put("frame_index", idx)
+                bestPort = fp
+            }
+        }
+        if (bestRes != null && bestPort != null) {
+            st.activeFramePort = bestPort
+            bestRes.put("iframe_count", topRes.optInt("iframe_count", subFrames.size))
+            bestRes.put("cross_origin_iframes", topRes.optInt("cross_origin_iframes", subFrames.size))
+            return bestRes
+        }
+        return topRes
     }
 
     fun batchActions(actions: JSONArray, tabId: String? = null): JSONObject {

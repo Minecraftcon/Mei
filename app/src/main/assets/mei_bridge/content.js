@@ -6,6 +6,13 @@
   function connect() {
     try {
       port = browser.runtime.connectNative("mei_bridge");
+      try {
+        port.postMessage({
+          type: "hello",
+          isTop: window === window.top,
+          url: location.href
+        });
+      } catch (_) {}
       port.onMessage.addListener(async (msg) => {
         if (!msg || !msg.id) return;
         try {

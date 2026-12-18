@@ -149,6 +149,42 @@ object BrowserAgentManager : BrowserAgentService {
         selectedAgentByTab[key] = agentId
     }
 
+    fun rebindAgentToTab(agentId: String, newTabId: String) {
+        val key = newTabId.trim()
+        if (key.isEmpty()) return
+        val session = sessions.firstOrNull { it.agentId == agentId } ?: return
+        val oldTab = session.tabId.trim()
+        if (oldTab.isNotEmpty() && selectedAgentByTab[oldTab] == agentId) {
+            selectedAgentByTab.remove(oldTab)
+        }
+        val url = WebViewController.currentUrl(key)
+        val title = WebViewController.currentTitle(key)
+        session.tabId = key
+        session.tabUrl = url
+        session.tabTitle = title
+        selectedAgentByTab[key] = agentId
+
+        val notice = buildTabBoundNotice(key, title, url)
+        val isRunning = session.state == BrowserAgentState.EXECUTING ||
+            session.state == BrowserAgentState.PLANNING
+        if (isRunning) {
+            inboxMap.getOrPut(session.agentId) { ConcurrentLinkedQueue() }
+                .add(AgentChatEntry(sender = "system", text = notice))
+        } else {
+            session.apiHistory.add(ApiMessage(role = "system", content = notice))
+        }
+        BrowserAgentStore.saveSession(session)
+    }
+
+    private fun buildTabBoundNotice(tabId: String, title: String, url: String): String {
+        fun esc(s: String) = s
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+        return """<system-tab-bound tab_id="${esc(tabId)}" title="${esc(title)}" url="${esc(url)}">You are now bound to this tab. Treat this tab and page as your active context.</system-tab-bound>"""
+    }
+
     fun pruneEmptyUserAgents(keepAgentId: String? = null) {
         val toRemove = sessions.filter {
             it.userInteracted && it.messages.isEmpty() && it.agentId != keepAgentId
@@ -544,25 +580,29 @@ object BrowserAgentManager : BrowserAgentService {
                     if (assistantPersonalityNote.isNotBlank()) appendLine(assistantPersonalityNote)
                     appendLine("You are the Browser Agent State Machine controlling WebView tab '${session.tabId}'.")
                     appendLine("Operate strictly as a state machine: Task -> Goal -> Tool -> Mark.")
-                    val toolList = if (hasMeiSession) {
-                        "navigate, tabs, snapshot, read_text, query_elements, click, click_at, type, select, press_key, upload_file, drag_and_drop, batch_actions, scroll, wait, set_desktop_mode, run_workflow, screenshot, mark, send_message, final_message"
-                    } else {
-                        "navigate, tabs, snapshot, read_text, query_elements, click, click_at, type, select, press_key, upload_file, drag_and_drop, batch_actions, scroll, wait, set_desktop_mode, run_workflow, screenshot, mark, final_message"
-                    }
+                    val toolList = buildList {
+                        addAll(listOf(
+                            "navigate", "tabs", "read_page", "batched_workflow",
+                            "click", "click_at", "type", "select", "upload_file",
+                            "drag_and_drop", "press_key", "scroll", "wait", "mark"
+                        ))
+                        if (activeIsMultimodal) add("screenshot")
+                        if (hasMeiSession) add("send_message")
+                        add("final_message")
+                    }.joinToString(", ")
                     appendLine("Tools: $toolList.")
-                    appendLine("- Use upload_file(ref, filename) for <input type='file'> (reads from browser_uploads/<filename> placed by the main agent).")
-                    appendLine("- Use read_text(offset, limit) for long pages, scroll(target='top'|'bottom'|'up'|'down'|y|ref|selector) to jump/scroll, query_elements(selector) to inspect inputs, and batch_actions([...]) to fill multiple fields in one turn.")
-                    appendLine("- Use run_workflow(script) to chain conditional actions (if/else if/loops) in one turn using helpers: exists(sel), text(sel), click(sel), type(sel, val), select(sel, val), scroll(dir, amt), scrollTo(selOrY), sleep(ms), waitFor(sel, ms), log(...).")
-                    appendLine("- eval_js supports async/await and Promise return values.")
-                    appendLine("- `navigate` only starts loading a URL and does NOT return page content. Always follow `navigate` with `wait` (3–5s if loading) and `snapshot` / `read_text` / `screenshot` to inspect the page before navigating again.")
-                    appendLine("- For long tasks or waiting on slow operations, use larger `wait(seconds)` timers (e.g. 10–15s) or end with final_message when done so you can resume cleanly on follow-up.")
-                    appendLine("- Update your checklist with `mark` (done/undone/add/remove) as you complete each step.")
+                    appendLine("- Prefer `batched_workflow` whenever doing 2+ actions in a row (fill form + submit, click + wait + read, conditional checks): pass `actions` for UI batches OR `script` for async JS with helpers exists(sel), text(sel), click(sel), type(sel, val), select(sel, val), scroll(dir, amt), scrollTo(selOrY), sleep(ms), waitFor(sel, ms), log(...), plus raw JS return/await.")
+                    appendLine("- Use `navigate(url, new_tab=true)` to open a tab and load a URL in one call. `navigate` only starts loading and does NOT return page content—follow with `wait` (3–5s if loading) and `read_page` before navigating again.")
+                    appendLine("- Use `read_page(mode='snapshot'|'text'|'query')` to inspect visible refs, paginated full text, or CSS-selector elements.")
+                    appendLine("- Use `upload_file(ref, filename)` for <input type='file'> (reads from browser_uploads/<filename>).")
+                    appendLine("- For slow operations, use larger `wait(seconds)` timers (e.g. 10–15s). Update your checklist with `mark` as you complete steps.")
                     if (hasMeiSession) {
                         appendLine("- Use `send_message(recipient='main', message=...)` whenever you need clarification, hit a blocker/CAPTCHA, or want to report a milestone.")
                     } else {
                         appendLine("- You are in a direct user browser session (no Mei main-chat session is attached). Reply directly to the user and call `final_message` when done.")
                     }
                     appendLine("- Call `final_message` ONLY when the assigned task is complete or cannot proceed. Never stop with plain text alone while steps remain.")
+                    appendLine("- Notices wrapped in `<system-tab-bound ...>...</system-tab-bound>` are authoritative system updates with the same priority as this system prompt; immediately switch your active context to that tab and page.")
                     appendLine("Keep responses concise; never echo full DOMs.")
                 }
 
@@ -711,18 +751,19 @@ object BrowserAgentManager : BrowserAgentService {
                         // Non-blocking loop detector: nudge with guidelines or longer-timer hints
                         when (call.name) {
                             "navigate" -> consecutiveNavigatesWithoutInspect++
-                            "snapshot", "read_text", "query_elements", "screenshot" -> consecutiveNavigatesWithoutInspect = 0
+                            "read_page", "screenshot" -> consecutiveNavigatesWithoutInspect = 0
                         }
                         val sig = "${call.name}:${call.argumentsJson.take(120)}"
                         if (recentToolSignatures.size >= 8) recentToolSignatures.removeFirst()
                         recentToolSignatures.addLast(sig)
                         val repeatCount = recentToolSignatures.count { it == sig }
 
+                        val inspectHint = if (activeIsMultimodal) "`read_page` or `screenshot`" else "`read_page`"
                         val nudge = when {
                             call.name == "navigate" && consecutiveNavigatesWithoutInspect >= 2 ->
-                                "You have called `navigate` $consecutiveNavigatesWithoutInspect times without inspecting the page. `navigate` only starts loading—use `wait(seconds=4..8)` if needed and then call `snapshot`, `read_text`, or `screenshot` to see what loaded before navigating again."
+                                "You have called `navigate` $consecutiveNavigatesWithoutInspect times without inspecting the page. `navigate` only starts loading—use `wait(seconds=4..8)` if needed and then call $inspectHint before navigating again."
                             repeatCount >= 3 ->
-                                "Repeated `${call.name}` ($repeatCount times in recent rounds). If waiting on slow content/JS, use a bigger `wait(seconds=10..15)` timer; otherwise inspect with `snapshot`/`read_text` or try a different approach."
+                                "Repeated `${call.name}` ($repeatCount times in recent rounds). If waiting on slow content/JS, use a bigger `wait(seconds=10..15)` timer; otherwise inspect with `read_page` or batch steps with `batched_workflow`."
                             else -> null
                         }
                         if (nudge != null) {
@@ -823,8 +864,15 @@ object BrowserAgentManager : BrowserAgentService {
             incoming.add(next)
         }
         if (incoming.isNotEmpty()) {
-            val combined = incoming.joinToString("\n") { "[${it.sender}]: ${it.text}" }
-            history.add(ApiMessage(role = "user", content = "<incoming-messages>\n$combined\n</incoming-messages>"))
+            val sysNotices = incoming.filter { it.sender == "system" }
+            val otherMsgs = incoming.filter { it.sender != "system" }
+            for (notice in sysNotices) {
+                history.add(ApiMessage(role = "system", content = notice.text))
+            }
+            if (otherMsgs.isNotEmpty()) {
+                val combined = otherMsgs.joinToString("\n") { "[${it.sender}]: ${it.text}" }
+                history.add(ApiMessage(role = "user", content = "<incoming-messages>\n$combined\n</incoming-messages>"))
+            }
         }
     }
 
@@ -922,54 +970,84 @@ object BrowserAgentManager : BrowserAgentService {
         return when (name) {
             "navigate" -> {
                 val url = args.optString("url").trim()
+                val newTab = args.optBoolean("new_tab", false)
                 when (url.lowercase()) {
                     "back" -> WebViewController.goBack(tabId = session.tabId)
                     "forward" -> WebViewController.goForward(tabId = session.tabId)
                     "reload" -> WebViewController.reload(tabId = session.tabId)
-                    else -> {
+                    else -> if (newTab) {
+                        session.currentGoal = "Opening $url in new tab"
+                        WebViewController.openTab(url).also { res ->
+                            val newId = res.optString("tab_id").trim()
+                            if (newId.isNotEmpty()) {
+                                session.tabId = newId
+                                session.tabUrl = url
+                                BrowserAgentStore.saveSession(session)
+                            }
+                        }
+                    } else {
                         session.currentGoal = "Navigating to $url"
                         WebViewController.navigate(url, tabId = session.tabId)
                     }
                 }
             }
-            "back" -> WebViewController.goBack(tabId = session.tabId)
-            "forward" -> WebViewController.goForward(tabId = session.tabId)
-            "reload" -> WebViewController.reload(tabId = session.tabId)
             "tabs" -> when (args.optString("action", "list").lowercase()) {
-                "open" -> WebViewController.openTab(args.optString("url"))
-                "switch" -> WebViewController.switchTab(args.optString("tab_id"))
+                "switch" -> WebViewController.switchTab(args.optString("tab_id")).also { res ->
+                    val switched = res.optString("active_tab").trim()
+                    if (switched.isNotEmpty()) {
+                        session.tabId = switched
+                        session.tabUrl = WebViewController.currentUrl(switched)
+                        session.tabTitle = WebViewController.currentTitle(switched)
+                        BrowserAgentStore.saveSession(session)
+                    }
+                }
                 else -> WebViewController.tabs()
             }
-            "open_tab" -> WebViewController.openTab(args.optString("url"))
-            "switch_tab" -> WebViewController.switchTab(args.optString("tab_id"))
-            "snapshot" -> {
-                session.currentGoal = "Inspecting page DOM"
-                WebViewController.snapshot(
-                    tabId = session.tabId,
-                    offset = args.optInt("offset", 0),
-                    limit = args.optInt("limit", 60),
-                    onlyVisible = args.optBoolean("only_visible", true)
-                )
+            "read_page" -> {
+                val mode = args.optString("mode", "snapshot").lowercase()
+                when (mode) {
+                    "text" -> {
+                        session.currentGoal = "Reading page text"
+                        WebViewController.readText(
+                            offset = args.optInt("offset", 0),
+                            limit = args.optInt("limit", 6000),
+                            tabId = session.tabId
+                        )
+                    }
+                    "query" -> {
+                        session.currentGoal = "Querying DOM elements"
+                        WebViewController.queryElements(
+                            selector = args.optString("selector"),
+                            limit = args.optInt("limit", 60),
+                            tabId = session.tabId
+                        )
+                    }
+                    else -> {
+                        session.currentGoal = "Inspecting page DOM"
+                        WebViewController.snapshot(
+                            tabId = session.tabId,
+                            offset = args.optInt("offset", 0),
+                            limit = args.optInt("limit", 60),
+                            onlyVisible = args.optBoolean("only_visible", true)
+                        )
+                    }
+                }
             }
-            "batch_actions" -> {
-                val arr = args.optJSONArray("actions") ?: JSONArray()
-                session.currentGoal = "Running ${arr.length()} batched actions"
-                WebViewController.batchActions(arr, tabId = session.tabId)
+            "batched_workflow" -> {
+                val script = args.optString("script").trim()
+                val arr = args.optJSONArray("actions")
+                when {
+                    script.isNotEmpty() -> {
+                        session.currentGoal = "Running JS workflow"
+                        executeRunWorkflow(script, tabId = session.tabId)
+                    }
+                    arr != null && arr.length() > 0 -> {
+                        session.currentGoal = "Running ${arr.length()} batched actions"
+                        WebViewController.batchActions(arr, tabId = session.tabId)
+                    }
+                    else -> JSONObject().put("error", "Provide either 'script' (async JS) or non-empty 'actions' array.")
+                }
             }
-            "read_text" -> WebViewController.readText(
-                offset = args.optInt("offset", 0),
-                limit = args.optInt("limit", 6000),
-                tabId = session.tabId
-            )
-            "scroll_to" -> WebViewController.scrollTo(
-                target = args.optString("target"),
-                tabId = session.tabId
-            )
-            "query_elements" -> WebViewController.queryElements(
-                selector = args.optString("selector"),
-                limit = args.optInt("limit", 50),
-                tabId = session.tabId
-            )
             "click" -> {
                 val ref = args.optString("ref")
                 session.currentGoal = "Clicking $ref"
@@ -1005,12 +1083,6 @@ object BrowserAgentManager : BrowserAgentService {
                 ref = args.optString("ref").ifBlank { null },
                 tabId = session.tabId
             )
-            "wait_for" -> WebViewController.waitFor(
-                selector = args.optString("selector").ifBlank { null },
-                text = args.optString("text").ifBlank { null },
-                timeoutMs = args.optInt("timeout_ms", 5000),
-                tabId = session.tabId
-            )
             "wait" -> {
                 val sel = args.optString("selector").ifBlank { null }
                 val txt = args.optString("text").ifBlank { null }
@@ -1039,24 +1111,22 @@ object BrowserAgentManager : BrowserAgentService {
                     WebViewController.scrollTo(target = target, tabId = session.tabId)
                 }
             }
-            "set_desktop_mode" -> WebViewController.setDesktopMode(
-                enabled = args.optBoolean("enabled", true),
-                tabId = session.tabId
-            )
-            "eval_js" -> WebViewController.evalJs(args.optString("script"), tabId = session.tabId)
-            "run_workflow" -> executeRunWorkflow(args.optString("script"), tabId = session.tabId)
             "screenshot" -> {
-                val shot = WebViewController.screenshot(tabId = session.tabId)
-                JSONObject()
-                    .put("tab_id", shot.optString("tab_id"))
-                    .put("width", shot.optInt("width"))
-                    .put("height", shot.optInt("height"))
-                    .put("captured", shot.has("base64"))
-                    .apply {
-                        if (activeIsMultimodal && shot.has("base64")) {
-                            put("base64", shot.optString("base64"))
+                if (!activeIsMultimodal) {
+                    JSONObject().put("error", "screenshot requires a multimodal model; use read_page instead.")
+                } else {
+                    val shot = WebViewController.screenshot(tabId = session.tabId)
+                    JSONObject()
+                        .put("tab_id", shot.optString("tab_id"))
+                        .put("width", shot.optInt("width"))
+                        .put("height", shot.optInt("height"))
+                        .put("captured", shot.has("base64"))
+                        .apply {
+                            if (shot.has("base64")) {
+                                put("base64", shot.optString("base64"))
+                            }
                         }
-                    }
+                }
             }
             "mark" -> applyMark(session, args)
             "send_message" -> {
@@ -1230,60 +1300,49 @@ object BrowserAgentManager : BrowserAgentService {
     }
 
     private fun browserAgentToolsArray(includeMainMessageTool: Boolean = true): JSONArray = JSONArray().apply {
-        put(toolDef("navigate", "Load a URL or navigate history ('back', 'forward', 'reload')", obj("url" to prop("string", "URL or 'back'|'forward'|'reload'")), listOf("url")))
-        put(toolDef("tabs", "List, open, or switch browser tabs", obj(
-            "action" to prop("string", "list|open|switch (default list)"),
-            "url" to prop("string", "URL when action=open"),
+        put(toolDef("navigate", "Load URL (new_tab=true opens+loads in 1 call) or 'back'|'forward'|'reload'", obj(
+            "url" to prop("string", "URL or 'back'|'forward'|'reload'"),
+            "new_tab" to prop("boolean", "Open URL in a new tab (default false)")
+        ), listOf("url")))
+        put(toolDef("tabs", "List tabs or switch by tab_id (use navigate new_tab=true to open)", obj(
+            "action" to prop("string", "list|switch (default list)"),
             "tab_id" to prop("string", "Tab id when action=switch")
         ), emptyList()))
-        put(toolDef("snapshot", "Get visible page text and interactive element refs (scroll or pass offset/only_visible=false for more)", obj(
-            "offset" to prop("integer", "Start index in matched elements (default 0)"),
-            "limit" to prop("integer", "Max elements to return (default 60)"),
-            "only_visible" to prop("boolean", "Return elements near current viewport (default true)")
+        put(toolDef("read_page", "Inspect page in 1 call: snapshot (refs+text), text (full paginated), or query (CSS selector)", obj(
+            "mode" to prop("string", "snapshot|text|query (default snapshot)"),
+            "selector" to prop("string", "CSS selector for mode=query"),
+            "offset" to prop("integer", "Start index/char offset (default 0)"),
+            "limit" to prop("integer", "Max items (60) or chars (6000 for text)"),
+            "only_visible" to prop("boolean", "Viewport-only refs for snapshot (default true)")
         ), emptyList()))
-        put(toolDef("batch_actions", "Execute multiple click/type/select/press_key/scroll actions in one call", obj(
+        put(toolDef("batched_workflow", "Preferred for 2+ steps: run UI action batch OR async JS (exists,text,click,type,select,scroll,scrollTo,sleep,waitFor,log,return/await)", obj(
             "actions" to JSONObject().apply {
                 put("type", "array")
                 put("items", JSONObject().put("type", "object"))
                 put("description", "Array of {action:'click'|'type'|'select'|'press_key'|'scroll', ref, text, value, key, direction, amount}")
-            }
-        ), listOf("actions")))
-        put(toolDef("read_text", "Read paginated full-page text without scrolling", obj(
-            "offset" to prop("integer", "Character offset (default 0)"),
-            "limit" to prop("integer", "Max characters (default 6000)")
+            },
+            "script" to prop("string", "Async JS body (supports if/else, loops, await, return)")
         ), emptyList()))
-        put(toolDef("scroll_to", "Scroll directly to 'top', 'bottom', pixel Y, ref, or CSS selector", obj(
-            "target" to prop("string", "'top', 'bottom', Y integer, ref (e.g. 'r120'), or CSS selector")
+        put(toolDef("click", "Click single element by ref/selector (prefer batched_workflow for 2+ steps)", obj("ref" to prop("string", "Element ref or CSS selector")), listOf("ref")))
+        put(toolDef("click_at", "Tap screen coordinates (x, y)", obj("x" to prop("number", "X coordinate"), "y" to prop("number", "Y coordinate")), listOf("x", "y")))
+        put(toolDef("type", "Type into single element (prefer batched_workflow for multi-field forms)", obj("ref" to prop("string", "Element ref"), "text" to prop("string", "Text to enter")), listOf("ref", "text")))
+        put(toolDef("select", "Select <select> option by value or visible label", obj("ref" to prop("string", "Select ref or CSS selector"), "value" to prop("string", "Option value or label")), listOf("ref", "value")))
+        put(toolDef("upload_file", "Upload browser_uploads/<filename> into <input type='file'>", obj("ref" to prop("string", "File input ref or CSS selector"), "filename" to prop("string", "Filename in browser_uploads/")), listOf("ref", "filename")))
+        put(toolDef("drag_and_drop", "Drag element from_ref onto to_ref", obj("from_ref" to prop("string", "Source ref or CSS selector"), "to_ref" to prop("string", "Target ref or CSS selector")), listOf("from_ref", "to_ref")))
+        put(toolDef("press_key", "Press keyboard key (Enter, Tab, Escape, etc.)", obj("key" to prop("string", "Key name"), "ref" to prop("string", "Optional target ref")), listOf("key")))
+        put(toolDef("scroll", "Scroll up/down or jump to top/bottom/y/ref/selector", obj(
+            "target" to prop("string", "up|down|top|bottom|y|ref|selector"),
+            "amount" to prop("integer", "Pixels for up/down (default 500)")
         ), listOf("target")))
-        put(toolDef("query_elements", "Query DOM elements by CSS selector and inspect their refs, values, and checked state", obj(
-            "selector" to prop("string", "CSS selector (e.g. 'input[type=text], select')"),
-            "limit" to prop("integer", "Max elements (default 50)")
-        ), listOf("selector")))
-        put(toolDef("click", "Click element by ref (e.g. r0) or CSS selector", obj("ref" to prop("string", "Element ref or CSS selector")), listOf("ref")))
-        put(toolDef("click_at", "Tap screen coordinates (x, y) on the WebView", obj("x" to prop("number", "X coordinate"), "y" to prop("number", "Y coordinate")), listOf("x", "y")))
-        put(toolDef("type", "Type text into an element", obj("ref" to prop("string", "Element ref"), "text" to prop("string", "Text to enter")), listOf("ref", "text")))
-        put(toolDef("select", "Select an option in a <select> dropdown by value or visible text", obj("ref" to prop("string", "Select ref or CSS selector"), "value" to prop("string", "Option value or label")), listOf("ref", "value")))
-        put(toolDef("upload_file", "Upload a file from browser_uploads/<filename> into an <input type='file'>", obj("ref" to prop("string", "File input ref or CSS selector"), "filename" to prop("string", "Filename in browser_uploads/")), listOf("ref", "filename")))
-        put(toolDef("drag_and_drop", "Drag an element and drop it onto another element", obj("from_ref" to prop("string", "Source element ref or CSS selector"), "to_ref" to prop("string", "Target element ref or CSS selector")), listOf("from_ref", "to_ref")))
-        put(toolDef("press_key", "Press a keyboard key (Enter, Tab, Escape, etc.)", obj("key" to prop("string", "Key name"), "ref" to prop("string", "Optional target element ref")), listOf("key")))
-        put(toolDef("wait", "Wait for a CSS selector/text to appear, or sleep N seconds", obj(
-            "seconds" to prop("integer", "Seconds to sleep (1-120) if no selector/text"),
+        put(toolDef("wait", "Wait for CSS selector/text or sleep N seconds", obj(
+            "seconds" to prop("integer", "Seconds (1-120) if no selector/text"),
             "selector" to prop("string", "CSS selector to wait for"),
             "text" to prop("string", "Visible text to wait for"),
             "timeout_ms" to prop("integer", "Max wait ms (default 5000)")
         ), emptyList()))
-        put(toolDef("scroll", "Scroll page by direction ('up'|'down') or jump to 'top'|'bottom'|y|ref|selector", obj(
-            "target" to prop("string", "up|down|top|bottom|y|ref|selector"),
-            "amount" to prop("integer", "Pixels for up/down (default 500)")
-        ), listOf("target")))
-        put(toolDef("set_desktop_mode", "Toggle desktop user-agent and viewport for the tab", obj("enabled" to prop("boolean", "true for desktop site, false for mobile")), listOf("enabled")))
-        put(toolDef(
-            "run_workflow",
-            "Run an async JS workflow with if/else branching and built-in helpers: exists(sel), text(sel), click(sel), type(sel, val), select(sel, val), scroll(dir, amt), scrollTo(selOrY), sleep(ms), waitFor(sel, ms), log(...)",
-            obj("script" to prop("string", "Async JS body (may use return, await, if/else)")),
-            listOf("script")
-        ))
-        put(toolDef("screenshot", "Capture screenshot of current tab", obj(), emptyList()))
+        if (activeIsMultimodal) {
+            put(toolDef("screenshot", "Capture screenshot of current tab", obj(), emptyList()))
+        }
         put(toolDef("mark", "Update task step checklist", obj(
             "action" to prop("string", "done|undone|add|remove"),
             "step_id" to prop("string", "Step id (e.g. step_1) or number"),
