@@ -1,5 +1,6 @@
 package com.shado.localai.ui
 
+import com.shado.localai.ui.theme.AppColors
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -380,7 +381,7 @@ private fun GhostToggleIcon(
         label = "ghostEyeScaleY"
     )
     val tint by androidx.compose.animation.animateColorAsState(
-        targetValue = if (isIncognito) Color(0xFFF5F5F7) else Color(0xFFA8ACB3),
+        targetValue = if (isIncognito) Color(0xFFA8C7FA) else Color(0xFFA8ACB3),
         animationSpec = tween(220),
         label = "ghostTint"
     )
@@ -790,7 +791,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                 Icon(
                                     Lucide.MessageCirclePlus,
                                     contentDescription = "New chat",
-                                    tint = Color(0xFFF5F5F7),
+                                    tint = Color(0xFFA8C7FA),
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
@@ -818,7 +819,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                         Icon(
                             Lucide.Terminal,
                             contentDescription = "Terminal",
-                            tint = Color(0xFFF5F5F7),
+                            tint = Color(0xFFA8C7FA),
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -896,7 +897,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             Icon(
                                                 Lucide.MessageSquare,
                                                 contentDescription = null,
-                                                tint = if (selected) Color(0xFFF5F5F7) else Color(0xFF6E7175),
+                                                tint = if (selected) Color(0xFFA8C7FA) else Color(0xFF6E7175),
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
@@ -928,7 +929,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                         DropdownMenuItem(
                                             text = { Text("Fork", color = Color(0xFFF5F5F7)) },
                                             leadingIcon = {
-                                                Icon(Lucide.GitFork, contentDescription = null, tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
+                                                Icon(Lucide.GitFork, contentDescription = null, tint = Color(0xFFA8C7FA), modifier = Modifier.size(16.dp))
                                             },
                                             onClick = {
                                                 menuForConvId = null
@@ -1122,12 +1123,12 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                     viewModel.selectApi(api.id)
                                                 },
                                                 shape = CircleShape,
-                                                color = if (isSelectedApi) Color(0xFF2E323B) else Color(0xFF141518)
+                                                color = if (isSelectedApi) Color(0xFF1B3A6B) else Color(0xFF141518)
                                             ) {
                                                 Text(
                                                     text = api.name,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = if (isSelectedApi) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
+                                                    color = if (isSelectedApi) AppColors.accent else Color(0xFF9AA0A6),
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                                 )
@@ -1166,7 +1167,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 Text(
                                                     text = m.displayName.substringAfterLast('/'),
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = if (isSelected) Color(0xFFF5F5F7) else Color(0xFFF5F5F7),
+                                                    color = if (isSelected) AppColors.accent else AppColors.text,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
@@ -1175,7 +1176,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                     Icon(
                                                         Lucide.Check,
                                                         contentDescription = "Active",
-                                                        tint = Color(0xFFF5F5F7),
+                                                        tint = AppColors.accent,
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                 }
@@ -1212,12 +1213,12 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                 Surface(
                                                     onClick = { viewModel.setReasoningEffortValue(level) },
                                                     shape = CircleShape,
-                                                    color = if (isChosen) Color(0xFF282A2C) else Color(0xFF141518)
+                                                    color = if (isChosen) Color(0xFF1B3A6B) else Color(0xFF141518)
                                                 ) {
                                                     Text(
                                                         text = level,
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (isChosen) Color(0xFFF5F5F7) else Color(0xFFBDC1C6),
+                                                        color = if (isChosen) Color(0xFFA8C7FA) else Color(0xFFBDC1C6),
                                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                                     )
                                                 }
@@ -1243,8 +1244,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                         checked = viewModel.enableWebSearch,
                                         onCheckedChange = { viewModel.setWebSearchEnabled(it) },
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color(0xFFF5F5F7),
-                                            checkedTrackColor = Color(0xFF282A2C),
+                                            checkedThumbColor = Color(0xFFA8C7FA),
+                                            checkedTrackColor = Color(0xFF1B3A6B),
                                             uncheckedThumbColor = Color(0xFFA8ACB3),
                                             uncheckedTrackColor = Color(0xFF232426)
                                         )
@@ -1274,8 +1275,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                             checked = viewModel.enableTools,
                                             onCheckedChange = { viewModel.enableTools = it },
                                             colors = SwitchDefaults.colors(
-                                                checkedThumbColor = Color(0xFFF5F5F7),
-                                                checkedTrackColor = Color(0xFF282A2C),
+                                                checkedThumbColor = Color(0xFFA8C7FA),
+                                                checkedTrackColor = Color(0xFF1B3A6B),
                                                 uncheckedThumbColor = Color(0xFFA8ACB3),
                                                 uncheckedTrackColor = Color(0xFF232426)
                                             )
@@ -1291,7 +1292,7 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                         Surface(
                                             onClick = { viewModel.setSandboxEnabled(!viewModel.enableSandbox) },
                                             shape = RoundedCornerShape(14.dp),
-                                            color = if (viewModel.enableSandbox) Color(0xFF282A2C) else Color(0xFF141518),
+                                            color = if (viewModel.enableSandbox) Color(0xFF1B3A6B) else Color(0xFF141518),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -1308,17 +1309,17 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                     Text(
                                                         text = "Sandbox",
                                                         style = MaterialTheme.typography.bodySmall,
-                                                        color = if (viewModel.enableSandbox) Color(0xFFF5F5F7) else Color(0xFFF5F5F7)
+                                                        color = if (viewModel.enableSandbox) Color(0xFFA8C7FA) else Color(0xFFF5F5F7)
                                                     )
                                                     Text(
                                                         text = if (viewModel.enableSandbox) "Alpine" else "System utils",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = if (viewModel.enableSandbox) Color(0xFFF5F5F7).copy(alpha = 0.8f) else Color(0xFFA8ACB3)
+                                                        color = if (viewModel.enableSandbox) Color(0xFFA8C7FA).copy(alpha = 0.8f) else Color(0xFFA8ACB3)
                                                     )
                                                 }
                                                 Surface(
                                                     shape = CircleShape,
-                                                    color = if (viewModel.enableSandbox) Color(0xFFF5F5F7) else Color(0xFF232426)
+                                                    color = if (viewModel.enableSandbox) Color(0xFFA8C7FA) else Color(0xFF232426)
                                                 ) {
                                                     Text(
                                                         text = if (viewModel.enableSandbox) "Alpine" else "SYS",
@@ -1359,8 +1360,8 @@ fun ChatScreen(viewModel: ChatViewModel) {
                                                     checked = viewModel.mountAndroidDirs,
                                                     onCheckedChange = { viewModel.setMountAndroidDirsEnabled(it) },
                                                     colors = SwitchDefaults.colors(
-                                                        checkedThumbColor = Color(0xFFF5F5F7),
-                                                        checkedTrackColor = Color(0xFF282A2C),
+                                                        checkedThumbColor = Color(0xFFA8C7FA),
+                                                        checkedTrackColor = Color(0xFF1B3A6B),
                                                         uncheckedThumbColor = Color(0xFFA8ACB3),
                                                         uncheckedTrackColor = Color(0xFF232426)
                                                     )
@@ -2944,7 +2945,7 @@ private fun MessageBubble(
                         Icon(
                             imageVector = if (isSpeaking) Lucide.Square else Lucide.Volume2,
                             contentDescription = if (isSpeaking) "Stop speaking" else "Speak",
-                            tint = if (isSpeaking) Color(0xFFF5F5F7) else Color(0xFFA8ACB3),
+                            tint = if (isSpeaking) Color(0xFFA8C7FA) else Color(0xFFA8ACB3),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -3676,14 +3677,14 @@ private fun TerminalExtraKey(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
-        color = if (active) Color(0xFF282A2C) else Color(0xFF1E1F20)
+        color = if (active) Color(0xFF1B3A6B) else Color(0xFF1E1F20)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall.copy(
                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
             ),
-            color = if (active) Color(0xFFF5F5F7) else Color(0xFFF5F5F7),
+            color = if (active) Color(0xFFA8C7FA) else Color(0xFFF5F5F7),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
     }

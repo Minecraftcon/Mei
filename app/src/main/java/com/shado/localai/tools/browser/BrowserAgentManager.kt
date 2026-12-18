@@ -431,6 +431,7 @@ object BrowserAgentManager : BrowserAgentService {
         if (session.state == BrowserAgentState.IDLE ||
             session.state == BrowserAgentState.PAUSED ||
             session.state == BrowserAgentState.COMPLETED ||
+            session.state == BrowserAgentState.FAILED ||
             session.state == BrowserAgentState.WAITING_MESSAGE
         ) {
             if (session.job?.isActive != true) {
@@ -442,6 +443,46 @@ object BrowserAgentManager : BrowserAgentService {
             .put("delivered", true)
             .put("agent_id", session.agentId)
             .put("state", session.state.name)
+    }
+
+    fun editAndRetryEntry(agentId: String, entryId: Long, newText: String) {
+        val session = sessions.firstOrNull { it.agentId == agentId.trim() } ?: return
+        val cleaned = newText.trim()
+        if (cleaned.isEmpty()) return
+        val idx = session.messages.indexOfFirst { it.id == entryId }
+        if (idx < 0) return
+        val entry = session.messages[idx]
+        session.job?.cancel()
+        session.messages[idx] = entry.copy(text = cleaned)
+        while (session.messages.size > idx + 1) {
+            session.messages.removeAt(session.messages.lastIndex)
+        }
+        session.finishedAtMs = null
+        session.state = BrowserAgentState.EXECUTING
+        BrowserAgentStore.saveSession(session)
+        launchStateMachine(session, "Follow-up message from ${entry.sender}:\n$cleaned")
+    }
+
+    fun retryEntry(agentId: String, entryId: Long) {
+        val session = sessions.firstOrNull { it.agentId == agentId.trim() } ?: return
+        val idx = session.messages.indexOfFirst { it.id == entryId }
+        if (idx < 0) return
+        val target = session.messages[idx]
+        val isFromAgent = target.sender == session.agentId
+        val promptIdx = if (!isFromAgent) {
+            idx
+        } else {
+            (idx - 1 downTo 0).firstOrNull { session.messages[it].sender != session.agentId } ?: return
+        }
+        val promptEntry = session.messages[promptIdx]
+        session.job?.cancel()
+        while (session.messages.size > promptIdx + 1) {
+            session.messages.removeAt(session.messages.lastIndex)
+        }
+        session.finishedAtMs = null
+        session.state = BrowserAgentState.EXECUTING
+        BrowserAgentStore.saveSession(session)
+        launchStateMachine(session, "Follow-up message from ${promptEntry.sender}:\n${promptEntry.text}")
     }
 
     override fun kill(agentId: String): JSONObject {
@@ -745,11 +786,27 @@ object BrowserAgentManager : BrowserAgentService {
             } catch (t: kotlinx.coroutines.CancellationException) {
                 session.state = BrowserAgentState.PAUSED
                 session.finishedAtMs = System.currentTimeMillis()
+                val lastIdx = session.messages.lastIndex
+                if (lastIdx >= 0 && session.messages[lastIdx].isStreaming) {
+                    session.messages[lastIdx] = session.messages[lastIdx].copy(isStreaming = false)
+                }
                 BrowserAgentStore.saveSession(session)
             } catch (t: Throwable) {
+                Log.e("BrowserAgent", "[${session.agentId}] failed: ${t.message}", t)
                 session.state = BrowserAgentState.FAILED
                 session.finishedAtMs = System.currentTimeMillis()
-                session.logs.add("Error: ${t.message}")
+                val errMsg = "Error: ${t.message ?: t::class.java.simpleName}"
+                session.logs.add(errMsg)
+                val lastIdx = session.messages.lastIndex
+                if (lastIdx >= 0 && session.messages[lastIdx].sender == session.agentId && session.messages[lastIdx].isStreaming) {
+                    val prev = session.messages[lastIdx]
+                    session.messages[lastIdx] = prev.copy(
+                        text = if (prev.text.isBlank()) errMsg else "${prev.text}\n\n$errMsg",
+                        isStreaming = false
+                    )
+                } else {
+                    session.messages.add(AgentChatEntry(sender = session.agentId, text = errMsg, isStreaming = false))
+                }
                 BrowserAgentStore.saveSession(session)
                 notifyMain(
                     "<browser-agent-message agent=\"${session.agentId}\" tab=\"${session.tabId}\" status=\"failed\">${t.message}</browser-agent-message>"

@@ -1,5 +1,6 @@
 package com.shado.localai.ui
 
+import com.shado.localai.ui.theme.AppColors
 import android.annotation.SuppressLint
 import android.os.ParcelFileDescriptor
 import android.view.ViewGroup
@@ -18,11 +19,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -163,7 +167,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -445,7 +455,7 @@ fun RightWorkspaceDrawer(
                     Icon(
                         imageVector = appIcon(Lucide.Plus, Icons.Rounded.Add),
                         contentDescription = "Workspace Home",
-                        tint = if (activeKey == "home") Color(0xFFF5F5F7) else Color(0xFFF5F5F7),
+                        tint = if (activeKey == "home") Color(0xFFA8C7FA) else Color(0xFFF5F5F7),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1133,7 +1143,7 @@ private fun WorkspaceFilesView(
                                 appIcon(Lucide.FileText, Icons.Rounded.Description)
                             },
                             contentDescription = null,
-                            tint = if (f.isDirectory) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
+                            tint = if (f.isDirectory) Color(0xFFA8C7FA) else Color(0xFF9AA0A6),
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -1187,8 +1197,8 @@ private fun WorkspaceSoraEditorView(file: File) {
                     setColor(EditorColorScheme.WHOLE_BACKGROUND, android.graphics.Color.parseColor("#0A0B0E"))
                     setColor(EditorColorScheme.TEXT_NORMAL, android.graphics.Color.parseColor("#E3E3E3"))
                     setColor(EditorColorScheme.CURRENT_LINE, android.graphics.Color.parseColor("#111318"))
-                    setColor(EditorColorScheme.SELECTION_INSERT, android.graphics.Color.parseColor("#E3E3E3"))
-                    setColor(EditorColorScheme.SELECTION_HANDLE, android.graphics.Color.parseColor("#E3E3E3"))
+                    setColor(EditorColorScheme.SELECTION_INSERT, android.graphics.Color.parseColor("#A8C7FA"))
+                    setColor(EditorColorScheme.SELECTION_HANDLE, android.graphics.Color.parseColor("#A8C7FA"))
                 }
                 setText(content)
             }
@@ -1211,9 +1221,9 @@ private fun BrowserWorkingOverlay(
         val infiniteTransition = rememberInfiniteTransition(label = "browserWorkingAura")
         val phase = infiniteTransition.animateFloat(
             initialValue = 0f,
-            targetValue = 360f,
+            targetValue = (2.0 * Math.PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2800, easing = LinearEasing),
+                animation = tween(durationMillis = 8000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "auraPhase"
@@ -1222,103 +1232,76 @@ private fun BrowserWorkingOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    val angle = phase.value
-                    val rad = Math.toRadians(angle.toDouble())
-                    val edgeThickness = 22.dp.toPx()
-                    val cornerRadiusPx = 54.dp.toPx()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val depth = 48.dp.toPx()
+                    val spotRadius = 150.dp.toPx()
+                    val edgeColor = Color(0xFF4C8DF6)
+                    val spotColor = Color(0xFF6FA8FF)
 
-                    val topAlpha = (0.42f + 0.28f * kotlin.math.sin(rad).toFloat()).coerceIn(0.2f, 0.72f)
-                    val rightAlpha = (0.42f + 0.28f * kotlin.math.cos(rad).toFloat()).coerceIn(0.2f, 0.72f)
-                    val bottomAlpha = (0.42f - 0.28f * kotlin.math.sin(rad).toFloat()).coerceIn(0.2f, 0.72f)
-                    val leftAlpha = (0.42f - 0.28f * kotlin.math.cos(rad).toFloat()).coerceIn(0.2f, 0.72f)
+                    val topBrush = Brush.verticalGradient(
+                        0f to edgeColor,
+                        0.5f to edgeColor.copy(alpha = 0.35f),
+                        1f to Color.Transparent,
+                        startY = 0f,
+                        endY = depth
+                    )
+                    val bottomBrush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.5f to edgeColor.copy(alpha = 0.35f),
+                        1f to edgeColor,
+                        startY = h - depth,
+                        endY = h
+                    )
+                    val leftBrush = Brush.horizontalGradient(
+                        0f to edgeColor,
+                        0.5f to edgeColor.copy(alpha = 0.35f),
+                        1f to Color.Transparent,
+                        startX = 0f,
+                        endX = depth
+                    )
+                    val rightBrush = Brush.horizontalGradient(
+                        0f to Color.Transparent,
+                        0.5f to edgeColor.copy(alpha = 0.35f),
+                        1f to edgeColor,
+                        startX = w - depth,
+                        endX = w
+                    )
+                    val spotBrush = Brush.radialGradient(
+                        0f to spotColor.copy(alpha = 0.28f),
+                        1f to Color.Transparent,
+                        center = Offset.Zero,
+                        radius = spotRadius
+                    )
+                    val topSize = Size(w, depth)
+                    val bottomTopLeft = Offset(0f, h - depth)
+                    val leftSize = Size(depth, h)
+                    val rightTopLeft = Offset(w - depth, 0f)
 
-                    val blueCore = Color(0xFF5A9BFF)
-                    val blueSoft = Color(0xFFA8C7FA)
+                    onDrawBehind {
+                        val t = phase.value
+                        val edgeAlpha = 0.34f + 0.06f * kotlin.math.sin(t)
 
-                    // Top edge inward aura
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(blueCore.copy(alpha = topAlpha), blueSoft.copy(alpha = topAlpha * 0.35f), Color.Transparent),
-                            startY = 0f,
-                            endY = edgeThickness
-                        ),
-                        size = androidx.compose.ui.geometry.Size(size.width, edgeThickness)
-                    )
-                    // Bottom edge inward aura
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, blueSoft.copy(alpha = bottomAlpha * 0.35f), blueCore.copy(alpha = bottomAlpha)),
-                            startY = size.height - edgeThickness,
-                            endY = size.height
-                        ),
-                        topLeft = Offset(0f, size.height - edgeThickness),
-                        size = androidx.compose.ui.geometry.Size(size.width, edgeThickness)
-                    )
-                    // Left edge inward aura
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(blueCore.copy(alpha = leftAlpha), blueSoft.copy(alpha = leftAlpha * 0.35f), Color.Transparent),
-                            startX = 0f,
-                            endX = edgeThickness
-                        ),
-                        size = androidx.compose.ui.geometry.Size(edgeThickness, size.height)
-                    )
-                    // Right edge inward aura
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, blueSoft.copy(alpha = rightAlpha * 0.35f), blueCore.copy(alpha = rightAlpha)),
-                            startX = size.width - edgeThickness,
-                            endX = size.width
-                        ),
-                        topLeft = Offset(size.width - edgeThickness, 0f),
-                        size = androidx.compose.ui.geometry.Size(edgeThickness, size.height)
-                    )
+                        drawRect(brush = topBrush, size = topSize, alpha = edgeAlpha)
+                        drawRect(brush = bottomBrush, topLeft = bottomTopLeft, size = topSize, alpha = edgeAlpha)
+                        drawRect(brush = leftBrush, size = leftSize, alpha = edgeAlpha)
+                        drawRect(brush = rightBrush, topLeft = rightTopLeft, size = leftSize, alpha = edgeAlpha)
 
-                    // Moving corner blooms
-                    val corners = listOf(
-                        Offset(0f, 0f) to ((topAlpha + leftAlpha) * 0.55f),
-                        Offset(size.width, 0f) to ((topAlpha + rightAlpha) * 0.55f),
-                        Offset(size.width, size.height) to ((bottomAlpha + rightAlpha) * 0.55f),
-                        Offset(0f, size.height) to ((bottomAlpha + leftAlpha) * 0.55f)
-                    )
-                    corners.forEach { (pt, cAlpha) ->
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(blueCore.copy(alpha = cAlpha.coerceIn(0.25f, 0.78f)), Color.Transparent),
-                                center = pt,
-                                radius = cornerRadiusPx
-                            ),
-                            radius = cornerRadiusPx,
-                            center = pt
-                        )
+                        val cosT = kotlin.math.cos(t)
+                        val sinT = kotlin.math.sin(t)
+                        val ax = w * (0.5f + 0.42f * cosT)
+                        val ay = h * (0.5f + 0.42f * sinT)
+                        val bx = w * (0.5f - 0.42f * cosT)
+                        val by = h * (0.5f - 0.42f * sinT)
+
+                        translate(left = ax, top = ay) {
+                            drawCircle(brush = spotBrush, radius = spotRadius, center = Offset.Zero)
+                        }
+                        translate(left = bx, top = by) {
+                            drawCircle(brush = spotBrush, radius = spotRadius, center = Offset.Zero)
+                        }
                     }
-
-                    // Crisp moving perimeter highlight
-                    val shader = android.graphics.SweepGradient(
-                        center.x,
-                        center.y,
-                        intArrayOf(
-                            0x335A9BFF,
-                            0x99A8C7FA.toInt(),
-                            0xFF5A9BFF.toInt(),
-                            0x44A8C7FA,
-                            0xCC5A9BFF.toInt(),
-                            0x335A9BFF
-                        ),
-                        floatArrayOf(0.0f, 0.2f, 0.4f, 0.6f, 0.8f, 1.0f)
-                    )
-                    val matrix = android.graphics.Matrix()
-                    matrix.setRotate(angle, center.x, center.y)
-                    shader.setLocalMatrix(matrix)
-                    val inset = 1.5.dp.toPx()
-                    drawRoundRect(
-                        brush = androidx.compose.ui.graphics.ShaderBrush(shader),
-                        topLeft = Offset(inset, inset),
-                        size = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2),
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        style = Stroke(width = 3.dp.toPx())
-                    )
                 }
         )
     }
@@ -1352,102 +1335,10 @@ private fun WorkspaceBrowserView(initialUrl: String) {
         if (pendingAccess != null) isPanelExpanded = true
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         val tabInfos = remember(tabIds, activeTabId, urlInput) {
             com.shado.localai.tools.WebViewController.listTabs()
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            tabInfos.forEach { tab ->
-                val selected = tab.tabId == activeTabId
-                val label = tab.title.trim()
-                    .takeIf { it.isNotBlank() && it != "about:blank" }
-                    ?.take(18)
-                    ?: runCatching { android.net.Uri.parse(tab.url).host?.removePrefix("www.") }
-                        .getOrNull()
-                        ?.takeIf { !it.isNullOrBlank() }
-                    ?: "New Tab"
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (selected) Color(0xFF1F2633) else Color(0xFF13151A),
-                    modifier = Modifier.clickable {
-                        com.shado.localai.tools.WebViewController.switchTab(tab.tabId)
-                    }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
-                        if (tabInfos.size > 1) {
-                            Text(
-                                text = "×",
-                                color = Color(0xFF9EA3AA),
-                                fontSize = 12.sp,
-                                modifier = Modifier.clickable {
-                                    com.shado.localai.tools.WebViewController.closeTab(tab.tabId)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color(0xFF13151A),
-                modifier = Modifier.clickable {
-                    com.shado.localai.tools.WebViewController.openTab("https://www.google.com")
-                }
-            ) {
-                Text(
-                    text = "+",
-                    color = Color(0xFF9AA0A6),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                )
-            }
-        }
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (showTabSwitcher) Color(0xFF2B2D31) else Color(0xFF1E1F22),
-            modifier = Modifier.clickable {
-                if (!showTabSwitcher) {
-                    com.shado.localai.tools.WebViewController.captureTabPreview(activeTabId)
-                }
-                showBrowserSettings = false
-                showTabSwitcher = !showTabSwitcher
-            }
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-            ) {
-                Icon(
-                    imageVector = appIcon(Lucide.LayoutGrid, Icons.Rounded.AddBox),
-                    contentDescription = "Tabs",
-                    tint = if (showTabSwitcher) Color(0xFFF5F5F7) else Color(0xFF9AA0A6),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
         }
         Surface(
             shape = RoundedCornerShape(16.dp),
@@ -1463,14 +1354,14 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            IconButton(onClick = { com.shado.localai.tools.WebViewController.goBack(activeTabId) }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { com.shado.localai.tools.WebViewController.goBack(activeTabId) }, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
                     contentDescription = "Back",
                     tint = Color(0xFFF5F5F7),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Surface(
@@ -1484,18 +1375,12 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (com.shado.localai.tools.WebViewController.onionModeEnabled) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = Color(0xFF282A2C)
-                        ) {
-                            Text(
-                                text = "ONION",
-                                color = Color(0xFFF5F5F7),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = OnionIcon,
+                            contentDescription = "Onion mode",
+                            tint = Color(0xFFF5F5F7),
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                     BasicTextField(
                         value = urlInput,
@@ -1509,20 +1394,58 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                     )
                 }
             }
-            IconButton(onClick = { com.shado.localai.tools.WebViewController.reload(activeTabId) }, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = { com.shado.localai.tools.WebViewController.reload(activeTabId) }, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = appIcon(Lucide.RotateCcw, Icons.Rounded.Refresh),
                     contentDescription = "Reload",
                     tint = Color(0xFFF5F5F7),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            IconButton(onClick = { showOverflowMenu = !showOverflowMenu }, modifier = Modifier.size(32.dp)) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clickable {
+                        if (!showTabSwitcher) {
+                            com.shado.localai.tools.WebViewController.captureTabPreview(activeTabId)
+                        }
+                        showBrowserSettings = false
+                        showTabSwitcher = !showTabSwitcher
+                    }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(5.dp),
+                    color = if (showTabSwitcher) AppColors.accent.copy(alpha = 0.18f) else Color.Transparent,
+                    border = BorderStroke(1.4.dp, if (showTabSwitcher) AppColors.accent else Color(0xFFF5F5F7)),
+                    modifier = Modifier.size(18.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${tabIds.size.coerceAtLeast(1)}",
+                            style = TextStyle(
+                                color = if (showTabSwitcher) AppColors.accent else Color(0xFFF5F5F7),
+                                fontSize = 10.sp,
+                                lineHeight = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = { showOverflowMenu = !showOverflowMenu }, modifier = Modifier.size(34.dp)) {
                 Icon(
                     imageVector = appIcon(Lucide.EllipsisVertical, Icons.Rounded.MoreVert),
                     contentDescription = "Browser Menu",
                     tint = Color(0xFFF5F5F7),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -2435,135 +2358,6 @@ private fun WorkspaceBrowserView(initialUrl: String) {
                 }
             }
         }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = showOverflowMenu,
-            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = tween(140)),
-            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.94f, animationSpec = tween(120)),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 6.dp, end = 8.dp)
-        ) {
-            val currentUrl = com.shado.localai.tools.WebViewController.currentUrl(activeTabId).ifBlank { urlInput }
-            val isStarred = com.shado.localai.tools.WebViewController.isBookmarked(currentUrl)
-            val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1E1F22),
-                shadowElevation = 8.dp,
-                modifier = Modifier.width(200.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = {
-                                com.shado.localai.tools.WebViewController.goBack(activeTabId)
-                                showOverflowMenu = false
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
-                                contentDescription = "Back",
-                                tint = Color(0xFFF5F5F7),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                com.shado.localai.tools.WebViewController.goForward(activeTabId)
-                                showOverflowMenu = false
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = appIcon(Lucide.ArrowRight, Icons.AutoMirrored.Rounded.ArrowForward),
-                                contentDescription = "Forward",
-                                tint = Color(0xFFF5F5F7),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                com.shado.localai.tools.WebViewController.toggleBookmark(
-                                    url = currentUrl,
-                                    title = com.shado.localai.tools.WebViewController.currentTitle(activeTabId)
-                                )
-                            },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = appIcon(Lucide.Star, Icons.Rounded.Star),
-                                contentDescription = "Bookmark",
-                                tint = if (isStarred) Color(0xFFF5F5F7) else Color(0xFF9EA3AA),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = Color(0xFF2B2D31), thickness = 1.dp)
-                    BrowserMenuOptionRow(
-                        label = "Downloads",
-                        icon = appIcon(Lucide.Download, Icons.Rounded.Download),
-                        onClick = {
-                            showOverflowMenu = false
-                            showBookmarks = false
-                            showBrowserSettings = false
-                            showTabSwitcher = false
-                            showDownloads = true
-                        }
-                    )
-                    BrowserMenuOptionRow(
-                        label = "Bookmarks",
-                        icon = appIcon(Lucide.Bookmark, Icons.Rounded.Bookmark),
-                        onClick = {
-                            showOverflowMenu = false
-                            showDownloads = false
-                            showBrowserSettings = false
-                            showTabSwitcher = false
-                            showBookmarks = true
-                        }
-                    )
-                    val onionOn = com.shado.localai.tools.WebViewController.onionModeEnabled
-                    BrowserMenuOptionRow(
-                        label = "Onion browser",
-                        icon = appIcon(Lucide.Globe, Icons.Rounded.Language),
-                        trailing = if (onionOn) "On" else "Off",
-                        onClick = {
-                            com.shado.localai.tools.WebViewController.setOnionMode(!onionOn)
-                            showOverflowMenu = false
-                        }
-                    )
-                    BrowserMenuOptionRow(
-                        label = "Desktop site",
-                        icon = appIcon(Lucide.Monitor, Icons.Rounded.DesktopWindows),
-                        trailing = if (desktopOn) "On" else "Off",
-                        onClick = {
-                            com.shado.localai.tools.WebViewController.setDesktopMode(!desktopOn, activeTabId)
-                            showOverflowMenu = false
-                        }
-                    )
-                    BrowserMenuOptionRow(
-                        label = "Settings",
-                        icon = appIcon(Lucide.Settings, Icons.Rounded.Settings),
-                        onClick = {
-                            showOverflowMenu = false
-                            showDownloads = false
-                            showBookmarks = false
-                            showTabSwitcher = false
-                            showBrowserSettings = true
-                        }
-                    )
-                }
-            }
-        }
         }
             }
         }
@@ -2621,6 +2415,222 @@ private fun WorkspaceBrowserView(initialUrl: String) {
             }
         )
     }
+
+    if (showOverflowMenu) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null
+                ) { showOverflowMenu = false }
+        )
+    }
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showOverflowMenu,
+        enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.94f, animationSpec = tween(140)),
+        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.94f, animationSpec = tween(120)),
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .padding(top = 52.dp, end = 14.dp)
+    ) {
+        val currentUrl = com.shado.localai.tools.WebViewController.currentUrl(activeTabId).ifBlank { urlInput }
+        val isStarred = com.shado.localai.tools.WebViewController.isBookmarked(currentUrl)
+        val desktopOn = com.shado.localai.tools.WebViewController.desktopMode
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF1E1F22),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .width(210.dp)
+                .heightIn(max = 320.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.goBack(activeTabId)
+                            showOverflowMenu = false
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(Lucide.ArrowLeft, Icons.AutoMirrored.Rounded.ArrowBack),
+                            contentDescription = "Back",
+                            tint = Color(0xFFF5F5F7),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.goForward(activeTabId)
+                            showOverflowMenu = false
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(Lucide.ArrowRight, Icons.AutoMirrored.Rounded.ArrowForward),
+                            contentDescription = "Forward",
+                            tint = Color(0xFFF5F5F7),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.reload(activeTabId)
+                            showOverflowMenu = false
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(Lucide.RotateCcw, Icons.Rounded.Refresh),
+                            contentDescription = "Reload",
+                            tint = Color(0xFFF5F5F7),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            com.shado.localai.tools.WebViewController.toggleBookmark(
+                                url = currentUrl,
+                                title = com.shado.localai.tools.WebViewController.currentTitle(activeTabId)
+                            )
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = appIcon(Lucide.Star, Icons.Rounded.Star),
+                            contentDescription = "Bookmark",
+                            tint = if (isStarred) Color(0xFFF5F5F7) else Color(0xFF9EA3AA),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(color = Color(0xFF2B2D31), thickness = 1.dp)
+                BrowserMenuOptionRow(
+                    label = "Downloads",
+                    icon = appIcon(Lucide.Download, Icons.Rounded.Download),
+                    onClick = {
+                        showOverflowMenu = false
+                        showBookmarks = false
+                        showBrowserSettings = false
+                        showTabSwitcher = false
+                        showDownloads = true
+                    }
+                )
+                BrowserMenuOptionRow(
+                    label = "Bookmarks",
+                    icon = appIcon(Lucide.Bookmark, Icons.Rounded.Bookmark),
+                    onClick = {
+                        showOverflowMenu = false
+                        showDownloads = false
+                        showBrowserSettings = false
+                        showTabSwitcher = false
+                        showBookmarks = true
+                    }
+                )
+                val onionOn = com.shado.localai.tools.WebViewController.onionModeEnabled
+                BrowserMenuOptionRow(
+                    label = "Onion browser",
+                    icon = OnionIcon,
+                    trailing = if (onionOn) "On" else "Off",
+                    onClick = {
+                        com.shado.localai.tools.WebViewController.setOnionMode(!onionOn)
+                        showOverflowMenu = false
+                    }
+                )
+                BrowserMenuOptionRow(
+                    label = "Desktop site",
+                    icon = appIcon(Lucide.Monitor, Icons.Rounded.DesktopWindows),
+                    trailing = if (desktopOn) "On" else "Off",
+                    onClick = {
+                        com.shado.localai.tools.WebViewController.setDesktopMode(!desktopOn, activeTabId)
+                        showOverflowMenu = false
+                    }
+                )
+                BrowserMenuOptionRow(
+                    label = "Settings",
+                    icon = appIcon(Lucide.Settings, Icons.Rounded.Settings),
+                    onClick = {
+                        showOverflowMenu = false
+                        showDownloads = false
+                        showBookmarks = false
+                        showTabSwitcher = false
+                        showBrowserSettings = true
+                    }
+                )
+            }
+        }
+    }
+    }
+}
+
+private val OnionIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Onion",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Outer bulb contour
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 3f)
+            curveTo(12f, 6f, 5f, 8.5f, 5f, 14f)
+            curveTo(5f, 18.2f, 8.1f, 21f, 12f, 21f)
+            curveTo(15.9f, 21f, 19f, 18.2f, 19f, 14f)
+            curveTo(19f, 8.5f, 12f, 6f, 12f, 3f)
+            close()
+        }
+        // Inner left layer
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 6.2f)
+            curveTo(10.2f, 8.6f, 8.6f, 11.1f, 8.6f, 14.3f)
+            curveTo(8.6f, 17.1f, 10.1f, 19.6f, 12f, 20.8f)
+        }
+        // Inner right layer
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 6.2f)
+            curveTo(13.8f, 8.6f, 15.4f, 11.1f, 15.4f, 14.3f)
+            curveTo(15.4f, 17.1f, 13.9f, 19.6f, 12f, 20.8f)
+        }
+        // Center seam
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.5f,
+            strokeLineCap = StrokeCap.Round
+        ) {
+            moveTo(12f, 6.2f)
+            lineTo(12f, 21f)
+        }
+    }.build()
 }
 
 @Composable
@@ -2770,13 +2780,13 @@ private fun WorkspaceTaskTerminalView(
         ) {
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = if (ctrlActive) Color(0xFF282A2C) else Color(0xFF1A1B1E),
+                color = if (ctrlActive) Color(0xFF1B3A6B) else Color(0xFF1A1B1E),
                 modifier = Modifier.clickable { ctrlActive = !ctrlActive }
             ) {
                 Text(
                     text = "Ctrl",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (ctrlActive) Color(0xFFFFFFFF) else Color(0xFFF5F5F7),
+                    color = if (ctrlActive) Color(0xFFFFFFFF) else Color(0xFFA8C7FA),
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }

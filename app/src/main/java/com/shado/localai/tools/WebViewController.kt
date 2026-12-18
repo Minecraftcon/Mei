@@ -57,6 +57,8 @@ object WebViewController : WebBrowserController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tabCounter = AtomicInteger(0)
+    @Volatile
+    private var tabsRestored = false
     private val evalCounter = AtomicInteger(0)
     private val tabSessions = LinkedHashMap<String, TabSessionState>()
     private val pendingJsCalls = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
@@ -881,24 +883,32 @@ object WebViewController : WebBrowserController {
 
     fun restoreTabsState() {
         val ctx = appContext ?: return
+        if (tabsRestored) return
+        tabsRestored = true
         val prefs = ctx.getSharedPreferences("mei_browser_tabs", Context.MODE_PRIVATE)
         val raw = prefs.getString("tabs_json", null) ?: return
         val savedActive = prefs.getString("active_tab_id", null)
         runCatching {
             val arr = JSONArray(raw)
+            var maxNum = tabCounter.get()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("tab_id").trim()
                 val url = obj.optString("url").trim()
                 if (id.isNotEmpty() && !tabSessions.containsKey(id)) {
-                    getOrCreateSessionState(ctx, id)
+                    val num = id.removePrefix("tab_").toIntOrNull()
+                    if (num != null && num > maxNum) maxNum = num
+                    val st = getOrCreateSessionState(ctx, id)
                     if (url.isNotEmpty() && url != "about:blank") {
+                        st.url = url
                         navigate(url, tabId = id)
                     }
                 }
             }
+            if (maxNum > tabCounter.get()) tabCounter.set(maxNum)
             if (!savedActive.isNullOrBlank() && tabSessions.containsKey(savedActive)) {
                 activeTabId = savedActive
+                activeDisplayUrl = tabSessions[savedActive]?.url.orEmpty()
             }
         }
     }
@@ -928,6 +938,9 @@ object WebViewController : WebBrowserController {
             ) {
                 val clean = uri.orEmpty()
                 state.url = clean
+                if (clean.isNotBlank() && clean != "about:blank") {
+                    saveTabsState()
+                }
                 if (activeTabId == targetId && clean.isNotBlank()) {
                     activeDisplayUrl = clean
                     onActiveUrlChanged?.invoke(targetId, clean)
@@ -1043,6 +1056,9 @@ object WebViewController : WebBrowserController {
 
     private fun getOrCreateSessionState(context: Context, tabId: String? = null): TabSessionState {
         init(context)
+        if (!tabsRestored && tabId == null && tabSessions.isEmpty()) {
+            restoreTabsState()
+        }
         val targetId = tabId ?: activeTabId ?: nextTabId()
         synchronized(tabSessions) {
             tabSessions[targetId]?.let {
@@ -1193,6 +1209,7 @@ object WebViewController : WebBrowserController {
             captureTabPreview(activeTabId)
         }
         activeTabId = id
+        saveTabsState()
         return JSONObject().put("active_tab", id)
     }
 

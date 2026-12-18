@@ -1,5 +1,6 @@
 package com.shado.localai.ui
 
+import com.shado.localai.ui.theme.AppColors
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.Stop
 import com.shado.localai.ui.theme.appIcon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -85,13 +87,18 @@ import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Menu
 import com.composables.icons.lucide.MessageCirclePlus
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Square
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
+import com.shado.localai.tools.browser.AgentChatEntry
+import com.shado.localai.tools.browser.BrowserAgentManager
 import com.shado.localai.tools.browser.BrowserAgentSession
 import com.shado.localai.tools.browser.BrowserAgentState
 import com.shado.localai.tools.browser.PendingAccessRequest
@@ -121,6 +128,45 @@ fun BrowserAgentPanel(
     var dragOffset by remember { mutableStateOf(0f) }
     var msgInput by remember { mutableStateOf("") }
     var showAgentMenu by remember { mutableStateOf(false) }
+    var expandedEntryId by remember(session?.agentId) { mutableStateOf<Long?>(null) }
+    var editingEntry by remember(session?.agentId) { mutableStateOf<AgentChatEntry?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+
+    editingEntry?.let { entryToEdit ->
+        if (session != null) {
+            var editDraft by remember(entryToEdit.id) { mutableStateOf(entryToEdit.text) }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { editingEntry = null },
+                containerColor = Color(0xFF14161B),
+                title = { Text("Edit message", color = Color(0xFFF5F5F7), style = MaterialTheme.typography.titleMedium) },
+                text = {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = editDraft,
+                        onValueChange = { editDraft = it },
+                        minLines = 2,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            BrowserAgentManager.editAndRetryEntry(session.agentId, entryToEdit.id, editDraft)
+                            editingEntry = null
+                        },
+                        enabled = editDraft.isNotBlank()
+                    ) {
+                        Text("Save", color = AppColors.accent, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { editingEntry = null }) {
+                        Text("Cancel", color = Color(0xFFA8ACB3))
+                    }
+                }
+            )
+        }
+    }
     var pendingTabSwitch by remember { mutableStateOf<PendingTabSwitch?>(null) }
     val selectedAgentIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     LaunchedEffect(isExpanded) {
@@ -151,7 +197,7 @@ fun BrowserAgentPanel(
         Column(modifier = Modifier.fillMaxWidth()) {
             AnimatedVisibility(visible = isRunning) {
                 LinearProgressIndicator(
-                    color = Color(0xFFF5F5F7),
+                    color = Color(0xFF4C8DF6),
                     trackColor = Color(0xFF1A1D24),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -264,7 +310,7 @@ fun BrowserAgentPanel(
                     if (isRunning && !isExpanded) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = Color(0xFFA8C7FA),
+                            color = AppColors.accent,
                             modifier = Modifier
                                 .height(28.dp)
                                 .clickable { onInterrupt() }
@@ -369,7 +415,7 @@ fun BrowserAgentPanel(
                                 text = "Assign agent",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFFF5F5F7),
+                                color = Color(0xFFA8C7FA),
                                 modifier = Modifier.alpha(assignAlpha)
                             )
                         }
@@ -407,30 +453,73 @@ fun BrowserAgentPanel(
                         ) {
                     items(session.messages.size) { idx ->
                         val entry = session.messages[idx]
-                            val fromSubagent = entry.sender == session.agentId
-                            if (!fromSubagent) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
+                        val fromSubagent = entry.sender == session.agentId
+                        val isEntryExpanded = expandedEntryId == entry.id
+                        if (!fromSubagent) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0xFF1E1F20),
+                                    modifier = Modifier
+                                        .widthIn(max = 260.dp)
+                                        .clickable {
+                                            expandedEntryId = if (isEntryExpanded) null else entry.id
+                                        }
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = Color(0xFF1E1F20),
-                                        modifier = Modifier.widthIn(max = 260.dp)
+                                    Text(
+                                        text = entry.text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFFF5F5F7),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                                AnimatedVisibility(visible = isEntryExpanded) {
+                                    Row(
+                                        modifier = Modifier.padding(top = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Text(
-                                            text = entry.text,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFFF5F5F7),
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                        )
+                                        IconButton(
+                                            onClick = {
+                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(entry.text))
+                                                expandedEntryId = null
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Lucide.Copy, contentDescription = "Copy", tint = Color(0xFFA8ACB3), modifier = Modifier.size(15.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                editingEntry = entry
+                                                expandedEntryId = null
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Lucide.Pencil, contentDescription = "Edit", tint = Color(0xFFA8ACB3), modifier = Modifier.size(15.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                BrowserAgentManager.retryEntry(session.agentId, entry.id)
+                                                expandedEntryId = null
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Lucide.RotateCcw, contentDescription = "Retry", tint = Color(0xFFA8ACB3), modifier = Modifier.size(15.dp))
+                                        }
                                     }
                                 }
-                            } else {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        expandedEntryId = if (isEntryExpanded) null else entry.id
+                                    },
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                     if (entry.thinking.isNotBlank() || (entry.isStreaming && entry.text.isBlank() && entry.toolLogs.isEmpty())) {
                                         var thoughtExpanded by remember(entry.id) { mutableStateOf(false) }
                                         Row(
@@ -536,6 +625,40 @@ fun BrowserAgentPanel(
                                             }
                                         }
                                     }
+                                    AnimatedVisibility(visible = isEntryExpanded && !entry.isStreaming) {
+                                        Row(
+                                            modifier = Modifier.padding(top = 2.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            IconButton(
+                                                onClick = {
+                                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(entry.text))
+                                                    expandedEntryId = null
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Lucide.Copy, contentDescription = "Copy", tint = Color(0xFFA8ACB3), modifier = Modifier.size(15.dp))
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    editingEntry = entry
+                                                    expandedEntryId = null
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Lucide.Pencil, contentDescription = "Edit", tint = Color(0xFFA8ACB3), modifier = Modifier.size(15.dp))
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    BrowserAgentManager.retryEntry(session.agentId, entry.id)
+                                                    expandedEntryId = null
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(Lucide.RotateCcw, contentDescription = "Retry", tint = Color(0xFFA8ACB3), modifier = Modifier.size(15.dp))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -617,7 +740,7 @@ fun BrowserAgentPanel(
                                 onValueChange = { msgInput = it },
                                 singleLine = false,
                                 maxLines = 6,
-                                cursorBrush = SolidColor(Color(0xFFF5F5F7)),
+                                cursorBrush = SolidColor(Color(0xFFA8C7FA)),
                                 textStyle = agentInputStyle,
                                 decorationBox = { inner ->
                                     Box(
@@ -646,8 +769,8 @@ fun BrowserAgentPanel(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (isRunning) Color(0xFFA8C7FA)
-                                    else if (msgInput.isNotBlank()) Color(0xFFF5F5F7)
+                                    color = if (isRunning) AppColors.accent
+                                    else if (msgInput.isNotBlank()) AppColors.accent
                                     else Color(0xFF2B2D31),
                                     modifier = Modifier
                                         .size(36.dp)
@@ -884,7 +1007,7 @@ private fun GeminiStarIcon(
             brush = Brush.radialGradient(
                 colors = listOf(
                     Color(0xFF7CACF8).copy(alpha = 0.42f * pulse),
-                    Color(0xFFF5F5F7).copy(alpha = 0.16f * pulse),
+                    Color(0xFF4C8DF6).copy(alpha = 0.16f * pulse),
                     Color.Transparent
                 ),
                 center = androidx.compose.ui.geometry.Offset(cx, cy),
@@ -908,7 +1031,7 @@ private fun GeminiStarIcon(
                 colors = listOf(
                     Color(0xFFD3E3FD),
                     Color(0xFF8AB4F8),
-                    Color(0xFFF5F5F7)
+                    Color(0xFF4C8DF6)
                 )
             )
         )

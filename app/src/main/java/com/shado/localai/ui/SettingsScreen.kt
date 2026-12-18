@@ -97,17 +97,18 @@ import com.shado.localai.data.ApiConfig
 import com.shado.localai.data.BuiltInProvider
 import com.shado.localai.data.ModelConfig
 import com.shado.localai.data.WebSearchProvider
+import com.shado.localai.ui.theme.AppColors
 
 private object SettingsTokens {
-    val Background = Color(0xFF000000)
-    val SurfacePill = Color(0xFF121316)
+    val Background: Color get() = AppColors.bg
+    val SurfacePill: Color get() = AppColors.surface
     val SurfaceTrack = Color(0xFF1E1F22)
     val Divider = Color(0xFF1F2023)
     val Border = Color(0xFF26282C)
-    val TextPrimary = Color(0xFFF5F5F7)
+    val TextPrimary: Color get() = AppColors.text
     val TextSecondary = Color(0xFFA8ACB3)
     val TextMuted = Color(0xFF6E7175)
-    val AccentBlue = Color(0xFFA8C7FA)
+    val AccentBlue: Color get() = AppColors.accent
     val OnAccentBlue = Color(0xFF061326)
 }
 
@@ -304,7 +305,9 @@ internal fun SettingsScreen(
                 .padding(padding)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-        ) { (currentPage, _, _) ->
+        ) { (currentPage, currentSelectedApiId, currentEditingApiId) ->
+            val currentApi = currentSelectedApiId?.let { id -> viewModel.apis.firstOrNull { it.id == id } }
+            val currentEditingApi = currentEditingApiId?.let { id -> viewModel.apis.firstOrNull { it.id == id } }
             val scrollablePage = currentPage in setOf(
                 SettingsPage.MAIN,
                 SettingsPage.CUSTOMIZATION,
@@ -666,7 +669,7 @@ internal fun SettingsScreen(
 
                 SettingsPage.API_EDITOR -> {
                     ApiEditorView(
-                        initial = editingApi,
+                        initial = currentEditingApi,
                         onSave = { api ->
                             viewModel.saveApi(api)
                             editingApi = null
@@ -676,7 +679,6 @@ internal fun SettingsScreen(
                 }
 
                 SettingsPage.MODELS -> {
-                    val currentApi = liveSelectedApi
                     if (currentApi == null) {
                         if (viewModel.apis.isEmpty()) {
                             Text(
@@ -738,8 +740,8 @@ internal fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Define model", color = Color(0xFFF5F5F7), style = MaterialTheme.typography.titleMedium)
-                            Icon(Lucide.Plus, contentDescription = "Define model", tint = Color(0xFFF5F5F7), modifier = Modifier.size(20.dp))
+                            Text("Define model", color = SettingsTokens.AccentBlue, style = MaterialTheme.typography.titleMedium)
+                            Icon(Lucide.Plus, contentDescription = "Define model", tint = SettingsTokens.AccentBlue, modifier = Modifier.size(20.dp))
                         }
 
                         val savedForApi = viewModel.models.filter { it.apiId == currentApi.id }
@@ -767,7 +769,7 @@ internal fun SettingsScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 m.displayName,
-                                                color = if (isActive) Color(0xFFF5F5F7) else Color(0xFFF5F5F7),
+                                                color = if (isActive) SettingsTokens.AccentBlue else SettingsTokens.TextPrimary,
                                                 style = MaterialTheme.typography.bodyLarge
                                             )
                                             val flags = buildList {
@@ -779,7 +781,7 @@ internal fun SettingsScreen(
                                             Text("${m.modelId} • $flags", color = Color(0xFFA8ACB3), style = MaterialTheme.typography.bodySmall)
                                         }
                                         if (isActive) {
-                                            Icon(Lucide.Check, contentDescription = "Active", tint = Color(0xFFF5F5F7), modifier = Modifier.size(18.dp))
+                                            Icon(Lucide.Check, contentDescription = "Active", tint = SettingsTokens.AccentBlue, modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(onClick = { editingModel = m }) {
                                             Icon(Lucide.Pencil, contentDescription = "Edit", tint = Color(0xFFA8ACB3), modifier = Modifier.size(16.dp))
@@ -810,7 +812,7 @@ internal fun SettingsScreen(
 
                             if (viewModel.isFetchingModels) {
                                 item {
-                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(22.dp), strokeWidth = 2.dp, color = Color(0xFFF5F5F7))
+                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(22.dp), strokeWidth = 2.dp, color = SettingsTokens.AccentBlue)
                                 }
                             } else if (viewModel.fetchError != null) {
                                 item {
@@ -1334,7 +1336,7 @@ internal fun SettingsScreen(
                             resetStatusText = "Reset failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
                         }
                     }
-                }) { Text("Reset", color = Color(0xFFF5F5F7)) }
+                }) { Text("Reset", color = SettingsTokens.AccentBlue, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) {
@@ -1524,7 +1526,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 color = Color(0xFFA8ACB3)
             )
             TextButton(onClick = { refreshKey++ }, enabled = !loading) {
-                Text("Refresh", color = Color(0xFFF5F5F7))
+                Text("Refresh", color = SettingsTokens.AccentBlue)
             }
         }
 
@@ -1534,7 +1536,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color(0xFFF5F5F7))
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = SettingsTokens.AccentBlue)
                 Text("Walking the rootfs...", style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8ACB3))
             }
         } else if (loadError != null && stats == null) {
@@ -1545,7 +1547,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 modifier = Modifier.padding(vertical = 12.dp)
             )
             TextButton(onClick = { refreshKey++ }) {
-                Text("Retry", color = Color(0xFFF5F5F7))
+                Text("Retry", color = SettingsTokens.AccentBlue)
             }
         }
 
@@ -1684,8 +1686,8 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                 enabled = !guestLoading && s.installed && !viewModel.isGenerating,
                 modifier = Modifier.padding(top = 10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFF5F5F7),
-                    contentColor = Color(0xFF000000)
+                    containerColor = SettingsTokens.AccentBlue,
+                    contentColor = SettingsTokens.OnAccentBlue
                 )
             ) {
                 Text(if (guestInfo == null) "Load guest info" else "Refresh guest info")
@@ -1699,7 +1701,7 @@ private fun SandboxStatsView(viewModel: ChatViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color(0xFFF5F5F7))
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = SettingsTokens.AccentBlue)
                     Text("Running commands in guest...", style = MaterialTheme.typography.bodySmall, color = Color(0xFFA8ACB3))
                 }
             }
@@ -1795,7 +1797,7 @@ private fun StatsUsageBar(fraction: Float) {
                 modifier = Modifier
                     .fillMaxWidth(f)
                     .height(6.dp)
-                    .background(Color(0xFFF5F5F7), RoundedCornerShape(999.dp))
+                    .background(SettingsTokens.AccentBlue, RoundedCornerShape(999.dp))
             )
         }
     }
@@ -2111,7 +2113,7 @@ private fun ApiEditorView(
                 )
                 if (initial == null) {
                     TextButton(onClick = { selectedProvider = null }) {
-                        Text("Change", color = Color(0xFFF5F5F7))
+                        Text("Change", color = SettingsTokens.AccentBlue)
                     }
                 }
             }

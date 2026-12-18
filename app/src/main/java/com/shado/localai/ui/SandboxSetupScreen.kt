@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shado.localai.tools.AlpineSandbox
 import com.shado.localai.ui.theme.AccentPrimary
+import com.shado.localai.ui.theme.AppColors
 import com.shado.localai.ui.theme.AccentSecondary
 import com.shado.localai.ui.theme.ErrorRed
 import com.shado.localai.ui.theme.ObsidianBackground
@@ -245,7 +246,7 @@ fun SandboxSetupScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF000000))
+            .background(AppColors.bg)
     ) {
         val phase = SandboxSetupPhase.entries[phaseOrdinal]
         when {
@@ -406,7 +407,7 @@ fun SandboxSetupScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(lowerRightShape)
-                        .background(Color(0xFFA8C7FA))
+                        .background(AppColors.accent)
                         .statusBarsPadding()
                         .navigationBarsPadding()
                         .padding(horizontal = 24.dp, vertical = 20.dp)
